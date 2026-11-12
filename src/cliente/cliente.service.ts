@@ -324,6 +324,8 @@ export class ClienteService {
       where: { id: data.id, empresaId: data.empresaId },
     });
     if (!cliente) throw new NotFoundException('Cliente no encontrado');
+    if (data.nombre !== undefined && data.nombre !== cliente.nombre)
+      this.protegerClientesVarios(cliente, 'renombrar');
 
     const nroDoc =
       data.tipoDoc && data.nroDoc
@@ -363,6 +365,18 @@ export class ClienteService {
     });
   }
 
+  // Las ventas sin cliente elegido buscan este registro por nombre: si se borra,
+  // se desactiva o se renombra, la empresa ya no puede emitir a CLIENTES VARIOS.
+  private protegerClientesVarios(
+    cliente: { nombre: string },
+    accion: 'eliminar' | 'desactivar' | 'renombrar',
+  ) {
+    if (cliente.nombre !== 'CLIENTES VARIOS') return;
+    throw new ConflictException(
+      `No se puede ${accion} CLIENTES VARIOS: lo usan las ventas sin cliente.`,
+    );
+  }
+
   async cambiarEstado(
     id: number,
     empresaId: number,
@@ -372,6 +386,7 @@ export class ClienteService {
       where: { id, empresaId },
     });
     if (!cliente) throw new NotFoundException('Cliente no encontrado');
+    if (estado !== 'ACTIVO') this.protegerClientesVarios(cliente, 'desactivar');
     return this.prisma.cliente.update({ where: { id }, data: { estado } });
   }
 
@@ -383,6 +398,7 @@ export class ClienteService {
       where: { id, empresaId },
     });
     if (!cliente) throw new NotFoundException('Cliente no encontrado');
+    this.protegerClientesVarios(cliente, 'eliminar');
 
     const [compras, comprobantes, detalles, vehiculos] = await Promise.all([
       this.prisma.compra.count({ where: { proveedorId: id } }),
