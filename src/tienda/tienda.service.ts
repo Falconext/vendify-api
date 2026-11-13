@@ -12,6 +12,10 @@ import axios from 'axios';
 import { EstadoProductoReview, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { S3Service } from '../s3/s3.service';
+import {
+  cambiaCobrosTienda,
+  esAdministradorEmpresa,
+} from './config-tienda.guard';
 import { ConfigurarTiendaDto } from './dto/configurar-tienda.dto';
 import { CrearPedidoDto } from './dto/crear-pedido.dto';
 import { ActualizarEstadoPedidoDto } from './dto/actualizar-pedido.dto';
@@ -443,7 +447,15 @@ export class TiendaService {
 
   // ==================== CONFIGURACIÓN DE TIENDA ====================
 
-  async configurarTienda(empresaId: number, dto: ConfigurarTiendaDto) {
+  /**
+   * `rol` = quién guarda. Sin rol (llamadas internas y tests) no se restringe;
+   * desde el controlador siempre llega.
+   */
+  async configurarTienda(
+    empresaId: number,
+    dto: ConfigurarTiendaDto,
+    rol?: string,
+  ) {
     // Verificar que la empresa tenga plan con tienda
     const empresa = await this.prisma.empresa.findUnique({
       where: { id: empresaId },
@@ -452,6 +464,18 @@ export class TiendaService {
 
     if (!empresa) {
       throw new NotFoundException('Empresa no encontrada');
+    }
+
+    // Yape/Plin: a qué número le pagan los clientes. Igual que en
+    // PUT /empresa/mia, solo el administrador lo cambia.
+    if (
+      rol !== undefined &&
+      !esAdministradorEmpresa(rol) &&
+      cambiaCobrosTienda(dto as Record<string, unknown>, empresa)
+    ) {
+      throw new ForbiddenException(
+        'Solo el administrador de la empresa puede cambiar los números y QR de Yape/Plin.',
+      );
     }
 
     if (!empresa.plan.tieneTienda) {

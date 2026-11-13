@@ -22,9 +22,23 @@ import { ActualizarEstadoPedidoDto } from './dto/actualizar-pedido.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
+import {
+  ConfigTienda,
+  ConfigTiendaGuard,
+  SUBMODULO_BLOG,
+  SUBMODULO_CONFIGURACION,
+  SUBMODULO_TEMPLATE,
+} from './config-tienda.guard';
+
+/** Diseño, imágenes del template y del blog. */
+const SUBMODULOS_DISENO = [
+  SUBMODULO_CONFIGURACION,
+  SUBMODULO_TEMPLATE,
+  SUBMODULO_BLOG,
+];
 
 @Controller('tienda')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ConfigTiendaGuard)
 export class TiendaController {
   constructor(
     private readonly tiendaService: TiendaService,
@@ -40,12 +54,14 @@ export class TiendaController {
   }
 
   @Patch('config')
+  @ConfigTienda(SUBMODULO_CONFIGURACION)
   async configurarTienda(@Req() req: any, @Body() dto: ConfigurarTiendaDto) {
     const empresaId = req.user.empresaId;
-    return this.tiendaService.configurarTienda(empresaId, dto);
+    return this.tiendaService.configurarTienda(empresaId, dto, req.user.rol);
   }
 
   @Patch('diseno')
+  @ConfigTienda(...SUBMODULOS_DISENO)
   async actualizarDiseno(@Req() req: any, @Body() body: Record<string, any>) {
     return this.tiendaService.actualizarDiseno(req.user.empresaId, body);
   }
@@ -234,6 +250,7 @@ export class TiendaController {
   }
 
   @Patch('config-envio')
+  @ConfigTienda(SUBMODULO_CONFIGURACION)
   async actualizarConfigEnvio(@Req() req: any, @Body() dto: any) {
     const empresaId = req.user.empresaId;
     return this.tiendaService.actualizarConfiguracionEnvio(empresaId, dto);
@@ -241,7 +258,10 @@ export class TiendaController {
 
   // ==================== UPLOAD QR ====================
 
+  // QR de Yape/Plin: a dónde le pagan al negocio. Solo el administrador.
   @Post('qr/:tipo')
+  @UseGuards(RolesGuard)
+  @Roles('ADMIN_EMPRESA')
   @UseInterceptors(FileInterceptor('file', imageUploadOptions))
   async subirQr(
     @Req() req: any,
@@ -261,6 +281,7 @@ export class TiendaController {
   // ==================== UPLOAD LOGO ====================
 
   @Post('logo')
+  @ConfigTienda(SUBMODULO_CONFIGURACION, SUBMODULO_TEMPLATE)
   @UseInterceptors(FileInterceptor('file', imageUploadOptions))
   async subirLogo(@Req() req: any, @UploadedFile() file: Express.Multer.File) {
     const empresaId = req.user.empresaId;
@@ -271,6 +292,7 @@ export class TiendaController {
   }
 
   @Post('template/imagen/:campo')
+  @ConfigTienda(...SUBMODULOS_DISENO)
   @UseInterceptors(FileInterceptor('file', imageUploadOptions))
   async subirImagenTemplate(
     @Req() req: any,
@@ -288,6 +310,7 @@ export class TiendaController {
   // escribirla en una clave fija del diseño. El frontend guarda la URL dentro
   // de estructuras dinámicas (falconBlogPosts) y persiste vía PATCH /tienda/diseno.
   @Post('template/media')
+  @ConfigTienda(...SUBMODULOS_DISENO)
   @UseInterceptors(FileInterceptor('file', imageUploadOptions))
   async subirMediaTemplate(
     @Req() req: any,

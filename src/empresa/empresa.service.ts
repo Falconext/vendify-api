@@ -12,7 +12,12 @@ import { PrismaService } from '../prisma/prisma.service';
 import bcrypt from 'bcrypt';
 import { CreateEmpresaDto } from './dto/create-empresa.dto';
 import { UpdateEmpresaDto } from './dto/update-empresa.dto';
-import { camposDeMiEmpresa, empresaSinSecretos } from './empresa-mia';
+import {
+  camposDeMiEmpresa,
+  empresaSinSecretos,
+  validarComprobanteDefault,
+} from './empresa-mia';
+import { MARCADOR_SECRETO } from '../common/security/secretos-empresa';
 import {
   CreateCuentaBancariaDto,
   UpdateCuentaBancariaDto,
@@ -1434,10 +1439,16 @@ export class EmpresaService {
         updateData.contrasenaPse = dto.contrasenaPse;
       if (dto.sunatClientId !== undefined)
         updateData.sunatClientId = dto.sunatClientId || null;
-      if (dto.sunatClientSecret !== undefined)
+      // El marcador "••••" que ve la empresa en lugar del secret nunca se guarda.
+      if (
+        dto.sunatClientSecret !== undefined &&
+        dto.sunatClientSecret?.trim() !== MARCADOR_SECRETO
+      )
         updateData.sunatClientSecret = dto.sunatClientSecret || null;
       // SIRE: la clave SOL se guarda CIFRADA (el sistema necesita leerla para
-      // pedir el token, así que no sirve un hash). Mandar cadena vacía la borra.
+      // pedir el token, así que no sirve un hash). Desde sistema, cadena vacía
+      // la borra; desde Mi Perfil (`PUT /empresa/mia`) vacío es "sin cambio" y
+      // se borra con `null` (ver camposDeMiEmpresa).
       if (dto.sireClientId !== undefined)
         updateData.sireClientId = dto.sireClientId || null;
       if (dto.sireClientSecret !== undefined)
@@ -1988,12 +1999,21 @@ export class EmpresaService {
   ) {
     const datos = camposDeMiEmpresa(cuerpo, rol);
     const numero = datos.whatsappPhoneNumberId;
-    if (typeof numero === 'string' && numero) {
+    const validarNumero = typeof numero === 'string' && numero !== '';
+    const validarComprobante = datos.posComprobanteDefault !== undefined;
+    if (validarNumero || validarComprobante) {
       const actual = await this.prisma.empresa.findUnique({
         where: { id: empresaId },
-        select: { whatsappPhoneNumberId: true },
+        select: { whatsappPhoneNumberId: true, regimenTributario: true },
       });
-      if (actual?.whatsappPhoneNumberId !== numero) {
+      if (validarComprobante) {
+        validarComprobanteDefault(
+          datos,
+          (datos.regimenTributario as string | undefined) ??
+            actual?.regimenTributario,
+        );
+      }
+      if (validarNumero && actual?.whatsappPhoneNumberId !== numero) {
         await this.validarNumeroWhatsappLibre(empresaId, numero);
       }
     }

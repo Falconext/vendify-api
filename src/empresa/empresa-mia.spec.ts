@@ -1,5 +1,10 @@
-import { ForbiddenException } from '@nestjs/common';
-import { camposDeMiEmpresa, empresaSinSecretos } from './empresa-mia';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  camposDeMiEmpresa,
+  empresaSinSecretos,
+  validarComprobanteDefault,
+} from './empresa-mia';
+import { MARCADOR_SECRETO } from '../common/security/secretos-empresa';
 
 describe('PUT /empresa/mia: qué puede cambiar cada rol', () => {
   it.each([
@@ -58,6 +63,69 @@ describe('PUT /empresa/mia: qué puede cambiar cada rol', () => {
   it('un cuerpo vacío no rompe', () => {
     expect(camposDeMiEmpresa(undefined, 'ADMIN_EMPRESA')).toEqual({});
   });
+
+  it.each([
+    'sunatClientSecret',
+    'sireClientSecret',
+    'sireClaveSol',
+    'contrasenaPse',
+    'culqiSecretKey',
+    'niubizPassword',
+    'whatsappApiToken',
+    'shalomPassword',
+  ])('%s en blanco o con el marcador conserva el guardado', (campo) => {
+    for (const valor of ['', '   ', MARCADOR_SECRETO]) {
+      expect(
+        camposDeMiEmpresa(
+          { [campo]: valor, sireClientId: 'ID' },
+          'ADMIN_EMPRESA',
+        ),
+      ).toEqual({ sireClientId: 'ID' });
+    }
+  });
+
+  it('guardar el SIRE sin reescribir el secret no lo borra', () => {
+    // Lo que manda el web al guardar solo el client id y el usuario SOL.
+    expect(
+      camposDeMiEmpresa(
+        { sireClientId: 'ID', sireClientSecret: '', sireUsuarioSol: 'USR01' },
+        'ADMIN_EMPRESA',
+      ),
+    ).toEqual({ sireClientId: 'ID', sireUsuarioSol: 'USR01' });
+  });
+
+  it('un secreto nuevo sí pasa, y null lo borra a propósito', () => {
+    expect(
+      camposDeMiEmpresa(
+        { sireClientSecret: 'nuevo', sireClaveSol: null },
+        'ADMIN_EMPRESA',
+      ),
+    ).toEqual({ sireClientSecret: 'nuevo', sireClaveSol: null });
+  });
+
+  it('un empleado sigue sin poder tocar secretos, aunque vengan vacíos', () => {
+    expect(() =>
+      camposDeMiEmpresa({ sireClientSecret: '' }, 'USUARIO_EMPRESA'),
+    ).toThrow(ForbiddenException);
+  });
+});
+
+describe('comprobante con el que arranca el POS', () => {
+  it('una empresa RUS no puede quedar en Siempre Factura', () => {
+    expect(() =>
+      validarComprobanteDefault({ posComprobanteDefault: 'FACTURA' }, 'RUS'),
+    ).toThrow(BadRequestException);
+  });
+
+  it.each([
+    [{ posComprobanteDefault: 'BOLETA' }, 'RUS'],
+    [{ posComprobanteDefault: 'NOTA_DE_VENTA' }, 'RUS'],
+    [{ posComprobanteDefault: 'FACTURA' }, 'GENERAL'],
+    [{ posComprobanteDefault: 'FACTURA' }, null],
+    [{}, 'RUS'],
+  ])('%p con régimen %p se acepta', (datos, regimen) => {
+    expect(() => validarComprobanteDefault(datos, regimen)).not.toThrow();
+  });
 });
 
 describe('empresaSinSecretos', () => {
@@ -89,6 +157,13 @@ describe('empresaSinSecretos', () => {
   it('no deja salir ningún secreto y conserva lo demás', () => {
     const limpia = empresaSinSecretos(empresa);
     expect(JSON.stringify(limpia)).not.toContain('"s"');
+    expect(limpia).toMatchObject({
+      tieneSunatClientSecret: true,
+      tieneSireClientSecret: true,
+      tieneSireClaveSol: true,
+      tieneContrasenaPse: true,
+      tieneMpAccessToken: true,
+    });
     expect(limpia).toMatchObject({
       id: 1,
       usuarioPse: 'visible',

@@ -13,6 +13,7 @@ import { S3Service } from '../s3/s3.service';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 import { planBloqueado } from '../common/utils/fecha-lima';
+import { ocultarSecretosEmpresa } from '../common/security/secretos-empresa';
 
 interface LoginPayload {
   email: string;
@@ -494,6 +495,8 @@ export class AuthService {
             // Aviso "te faltan X días" / prórroga en el layout del POS.
             fechaExpiracion: true,
             tipoEmpresa: true,
+            // Nuevo RUS solo emite boletas: el POS no debe arrancar en Factura.
+            regimenTributario: true,
             rubroId: true,
             cuentasBancarias: {
               where: { activo: true },
@@ -713,6 +716,15 @@ export class AuthService {
             permitirFechaAnteriorEnSerie: true,
             directorTecnico: true,
             sunatClientId: true,
+            // Del SIRE se expone lo no sensible: el id de cliente y el usuario
+            // SOL. El secret y la clave SOL se leen solo para responder
+            // `tieneSireClientSecret`/`tieneSireClaveSol` (ocultarSecretosEmpresa).
+            sireClientId: true,
+            sireClientSecret: true,
+            sireUsuarioSol: true,
+            sireClaveSol: true,
+            // Sale como `tieneSunatClientSecret` (+ marcador para la app ya
+            // publicada); nunca el valor.
             sunatClientSecret: true,
             whatsappProvider: true,
             whatsappApiToken: true,
@@ -728,6 +740,7 @@ export class AuthService {
             // Precio mensual que el reseller le cobra a este cliente (si lo definió).
             // Se muestra en "Plan Actual → Precio" en vez del costo base del plan.
             precioClienteFinal: true,
+            regimenTributario: true,
             rubroId: true,
             departamento: true,
             provincia: true,
@@ -857,6 +870,9 @@ export class AuthService {
       // firmados para que puedan mostrarse (p. ej. en el formato de cotización).
       usuario.empresa.yapeQrUrl = await this.signIfS3(usuario.empresa.yapeQrUrl);
       usuario.empresa.plinQrUrl = await this.signIfS3(usuario.empresa.plinQrUrl);
+
+      // Ningún secret sale de aquí: `tiene<Campo>` en su lugar.
+      usuario.empresa = ocultarSecretosEmpresa(usuario.empresa);
     }
 
     return usuario;

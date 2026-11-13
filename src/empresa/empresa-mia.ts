@@ -1,4 +1,9 @@
-import { ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  SECRETOS_EMPRESA,
+  ocultarSecretosEmpresa,
+  secretoSinCambio,
+} from '../common/security/secretos-empresa';
 
 /**
  * Lo que una empresa puede cambiar de sí misma por `PUT /empresa/mia`. El cuerpo
@@ -95,27 +100,7 @@ const CAMPOS_SOLO_ADMIN = [
   'shalomPassword',
 ] as const;
 
-const SECRETOS = [
-  'providerToken',
-  'billingApiToken',
-  'billingApiPassword',
-  'whatsappApiToken',
-  'takiyAppKey',
-  'takiyAuthKey',
-  'instagramToken',
-  'tiktokToken',
-  'tiktokRefreshToken',
-  'facebookPageToken',
-  'shalomPassword',
-  'culqiSecretKey',
-  'niubizPassword',
-  'contrasenaPse',
-  'sunatClientSecret',
-  'sireClientSecret',
-  'sireClaveSol',
-  'mpAccessToken',
-  'mpRefreshToken',
-] as const;
+const ES_SECRETO: ReadonlySet<string> = new Set(SECRETOS_EMPRESA);
 
 export function camposDeMiEmpresa(
   cuerpo: Record<string, unknown> | null | undefined,
@@ -132,14 +117,42 @@ export function camposDeMiEmpresa(
 
   const permitidos: Record<string, unknown> = {};
   for (const campo of [...CAMPOS_PREFERENCIA, ...CAMPOS_SOLO_ADMIN]) {
-    if (presente(campo)) permitidos[campo] = datos[campo];
+    if (!presente(campo)) continue;
+    // Un secreto en blanco (o el marcador que devolvimos) es "no lo toqué":
+    // los formularios nunca reciben el valor guardado, así que si se mandara
+    // tal cual borraría la credencial. Para borrarla a propósito: `null`.
+    if (ES_SECRETO.has(campo) && secretoSinCambio(datos[campo])) continue;
+    permitidos[campo] = datos[campo];
   }
   return permitidos;
 }
 
-/** La empresa como se le entrega al navegador: los secretos salen como booleanos, igual que en auth/me. */
+/**
+ * Una empresa del Nuevo RUS solo emite boletas: el POS no puede arrancar en
+ * Factura. `regimen` es el que quedará guardado (el nuevo si cambia ahora).
+ */
+export function validarComprobanteDefault(
+  datos: Record<string, unknown>,
+  regimen: string | null | undefined,
+): void {
+  if (
+    String(datos.posComprobanteDefault ?? '').toUpperCase() === 'FACTURA' &&
+    String(regimen ?? '').toUpperCase() === 'RUS'
+  ) {
+    throw new BadRequestException(
+      'Una empresa del Nuevo RUS no emite facturas: elige Boleta o Nota de Venta.',
+    );
+  }
+}
+
+/**
+ * La empresa como se le entrega al navegador: los secretos salen como
+ * booleanos `tiene<Campo>` (ver secretos-empresa.ts), igual que en auth/perfil.
+ * `whatsappApiTokenConfigured` y `shalomConfigured` se mantienen porque el web
+ * y la app ya los leen.
+ */
 export function empresaSinSecretos<T extends Record<string, any>>(empresa: T) {
-  const copia: Record<string, any> = {
+  return ocultarSecretosEmpresa({
     ...empresa,
     whatsappApiTokenConfigured: Boolean(
       empresa.whatsappApiToken ||
@@ -147,7 +160,5 @@ export function empresaSinSecretos<T extends Record<string, any>>(empresa: T) {
           empresa.whatsappPhoneNumberId),
     ),
     shalomConfigured: Boolean(empresa.shalomPassword),
-  };
-  for (const secreto of SECRETOS) delete copia[secreto];
-  return copia;
+  });
 }
