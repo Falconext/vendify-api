@@ -161,9 +161,11 @@ export class ClienteController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const actualizado = await this.service.actualizar({
+      // El cuerpo va primero: así un `id` o `empresaId` mandado en la petición
+      // no pisa los de la ruta y la sesión (se editaba un cliente de otra empresa).
+      ...body,
       id,
       empresaId: user.empresaId,
-      ...body,
     });
     res.locals.message = 'Cliente actualizado correctamente';
     return actualizado;

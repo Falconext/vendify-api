@@ -47,9 +47,13 @@ export class ProveedoresController {
   @Put(':id')
   async actualizar(@Request() req, @Param('id') id: string, @Body() body: any) {
     return this.clienteService.actualizar({
+      // El cuerpo va PRIMERO y la identidad de la sesión después, para que la
+      // sobreescriba. Al revés, un `empresaId` mandado en el body pisaba el del
+      // token, y como el servicio busca el registro por ese valor, se podía
+      // editar un cliente o proveedor de OTRA empresa indicando su id.
+      ...body,
       id: Number(id),
       empresaId: req.user.empresaId,
-      ...body,
       persona: PersonaType.PROVEEDOR,
     });
   }

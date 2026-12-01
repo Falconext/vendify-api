@@ -51,7 +51,7 @@ import {
   type ContextoStockTienda,
 } from './stock-tienda';
 import type { DisponibilidadCarritoDto } from './dto/disponibilidad-carrito.dto';
-import { envioPublico } from './envio-tienda.util';
+import { envioPublico, soloCamposDeEnvio } from './envio-tienda.util';
 import { filtroBusquedaTienda, sinTildes } from './busqueda-tienda.util';
 import { contarOrganosSistemas, filtroOrganosSistemas } from './organos-sistemas';
 
@@ -3519,13 +3519,12 @@ export class TiendaService {
   async actualizarConfiguracionEnvio(empresaId: number, dto: any) {
     // La config de stock por sede solo entra por PATCH /tienda/config, que la
     // valida (sedes de la empresa y activas).
-    const {
-      tiendaStockModo: _modo,
-      tiendaSedeId: _sede,
-      tiendaSedesIds: _sedes,
-      tiendaStockModoElegidoEn: _elegido,
-      ...datos
-    } = dto ?? {};
+    //
+    // Solo pasan los campos de envío. El cuerpo llega sin tipar y antes iba
+    // casi entero a `empresa.update`: con esta ruta se podía escribir
+    // cualquier columna de la empresa (plan, fecha de vencimiento, estado,
+    // credenciales) con solo mandarla en la petición.
+    const datos = soloCamposDeEnvio(dto);
     return this.prisma.empresa.update({
       where: { id: empresaId },
       data: datos,

@@ -28,3 +28,30 @@ export const envioPublico = <T extends EnvioEmpresa>(empresa: T): T =>
   empresa.envioACoordinar
     ? ({ ...empresa, costoEnvioFijo: 0, envioGratisDesdeSoles: 0 } as T)
     : empresa;
+
+/**
+ * Lo único que la pantalla de envío puede cambiar en la empresa. Es la misma
+ * lista que devuelve `obtenerConfiguracionEnvio`.
+ */
+export const CAMPOS_CONFIG_ENVIO = [
+  'costoEnvioFijo',
+  'envioGratisDesdeSoles',
+  'envioACoordinar',
+  'minimoCompra',
+  'aceptaRecojo',
+  'aceptaEnvio',
+  'tiendaVentaSinStock',
+  'direccionRecojo',
+  'tiempoPreparacionMin',
+  'couriersTienda',
+] as const;
+
+/** Del cuerpo de la petición quedan solo los campos de envío; el resto se descarta. */
+export function soloCamposDeEnvio(dto: unknown): Record<string, any> {
+  const origen = dto && typeof dto === 'object' ? (dto as Record<string, any>) : {};
+  const datos: Record<string, any> = {};
+  for (const campo of CAMPOS_CONFIG_ENVIO) {
+    if (origen[campo] !== undefined) datos[campo] = origen[campo];
+  }
+  return datos;
+}
