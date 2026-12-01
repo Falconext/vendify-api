@@ -21,6 +21,8 @@ import {
   ConfigInstanciaDto,
   CrearGuiaDto,
 } from './dto/shalom.dto';
+import { Auditar } from '../auditoria/auditar.decorator';
+import { AUD } from '../auditoria/reglas';
 
 @UseGuards(JwtAuthGuard)
 @Controller('shalom')
@@ -69,12 +71,14 @@ export class ShalomController {
   }
 
   @Post('instancia')
+  @Auditar(AUD.shalomConectar)
   @HttpCode(200)
   conectarInstancia(@Body() dto: ConectarInstanciaDto, @User() user: any) {
     return this.service.conectarInstancia(user.empresaId, dto);
   }
 
   @Patch('instancia')
+  @Auditar(AUD.shalomEditar)
   actualizarInstancia(@Body() dto: ConfigInstanciaDto, @User() user: any) {
     return this.service.actualizarConfigInstancia(user.empresaId, dto);
   }
@@ -86,6 +90,7 @@ export class ShalomController {
   }
 
   @Delete('instancia')
+  @Auditar(AUD.shalomDesconectar)
   desconectarInstancia(@User() user: any) {
     return this.service.desconectarInstancia(user.empresaId);
   }

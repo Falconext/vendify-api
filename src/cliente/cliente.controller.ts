@@ -28,6 +28,8 @@ import { ListClienteDto } from './dto/list-cliente.dto';
 import { UpdateClienteDto } from './dto/update-cliente.dto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { excelUploadOptions } from '../common/utils/multer.config';
+import { Auditar } from '../auditoria/auditar.decorator';
+import { AUD } from '../auditoria/reglas';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @UsePipes(new ValidationPipe({ transform: true }))
@@ -172,6 +174,7 @@ export class ClienteController {
   }
 
   @Patch(':id/estado')
+  @Auditar(AUD.clienteEstado)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async cambiarEstado(
     @Param('id', ParseIntPipe) id: number,
@@ -189,6 +192,7 @@ export class ClienteController {
   }
 
   @Delete(':id')
+  @Auditar(AUD.clienteEliminar)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async eliminar(
     @Param('id', ParseIntPipe) id: number,

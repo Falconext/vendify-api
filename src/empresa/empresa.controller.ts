@@ -27,6 +27,8 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { User } from '../common/decorators/user.decorator';
+import { Auditar } from '../auditoria/auditar.decorator';
+import { AUD } from '../auditoria/reglas';
 
 @Controller('empresa')
 export class EmpresaController {
@@ -73,6 +75,7 @@ export class EmpresaController {
   }
 
   @Put('mia')
+  @Auditar(AUD.empresaEditar)
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async actualizarMiEmpresa(
@@ -442,6 +445,7 @@ export class EmpresaController {
   }
 
   @Post('cuentas-bancarias')
+  @Auditar(AUD.cuentaCrear)
   @UseGuards(JwtAuthGuard)
   async crearCuentaBancaria(
     @User() user: any,
@@ -457,6 +461,7 @@ export class EmpresaController {
   }
 
   @Put('cuentas-bancarias/:id')
+  @Auditar(AUD.cuentaEditar)
   @UseGuards(JwtAuthGuard)
   async actualizarCuentaBancaria(
     @User() user: any,
@@ -474,6 +479,7 @@ export class EmpresaController {
   }
 
   @Delete('cuentas-bancarias/:id')
+  @Auditar(AUD.cuentaEliminar)
   @UseGuards(JwtAuthGuard)
   async eliminarCuentaBancaria(
     @User() user: any,

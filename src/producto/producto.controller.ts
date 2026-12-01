@@ -43,6 +43,8 @@ import { ProductoLoteService } from './producto-lote.service';
 import { CrearLoteDto } from './dto/lote.dto';
 import { KardexService } from '../kardex/kardex.service';
 import { parseFechaSoloDia } from '../common/utils/fecha';
+import { Auditar } from '../auditoria/auditar.decorator';
+import { AUD } from '../auditoria/reglas';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @UseInterceptors(SoloFotosInterceptor)
@@ -1191,6 +1193,7 @@ export class ProductoController {
   }
 
   @Delete('eliminar-todo')
+  @Auditar(AUD.productoEliminarTodo)
   @Roles('ADMIN_EMPRESA')
   async eliminarTodo(
     @User() user: any,
@@ -1225,6 +1228,7 @@ export class ProductoController {
   }
 
   @Put(':id')
+  @Auditar(AUD.productoEditar)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async actualizar(
     @Param('id', ParseIntPipe) id: number,
@@ -1324,6 +1328,7 @@ export class ProductoController {
   }
 
   @Patch(':id/estado')
+  @Auditar(AUD.productoEstado)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async cambiarEstado(
     @Param('id', ParseIntPipe) id: number,
@@ -1341,6 +1346,7 @@ export class ProductoController {
   }
 
   @Delete(':id')
+  @Auditar(AUD.productoEliminar)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async eliminarProducto(
     @Param('id', ParseIntPipe) id: number,
@@ -1353,6 +1359,7 @@ export class ProductoController {
   }
 
   @Post('importar')
+  @Auditar(AUD.productoImportar)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   @UseInterceptors(FileInterceptor('file', excelUploadOptions))
   async cargarMasivo(

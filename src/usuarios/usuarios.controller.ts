@@ -24,6 +24,8 @@ import { ChangeStateDto } from './dto/change-state.dto';
 import { EditProfileDto } from './dto/edit-profile.dto';
 import type { Response } from 'express';
 import { User } from '../common/decorators/user.decorator';
+import { Auditar } from '../auditoria/auditar.decorator';
+import { AUD } from '../auditoria/reglas';
 
 @UseGuards(JwtAuthGuard)
 @Controller('usuario')
@@ -53,6 +55,7 @@ export class UsersController {
   }
 
   @Post()
+  @Auditar(AUD.usuarioCrear)
   async crear(
     @Body() dto: CreateUserDto,
     @User() user: any,
@@ -85,6 +88,7 @@ export class UsersController {
   }
 
   @Patch(':id/estado')
+  @Auditar(AUD.usuarioEstado)
   async cambiarEstado(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: ChangeStateDto,
@@ -102,6 +106,7 @@ export class UsersController {
   }
 
   @Put(':id')
+  @Auditar(AUD.usuarioEditar)
   async editar(
     @Param('id', ParseIntPipe) id: number,
     @Body() body: Omit<UpdateUserDto, 'id'>,
@@ -141,6 +146,7 @@ export class UsersController {
   }
 
   @Patch('password')
+  @Auditar(AUD.usuarioPasswordPropia)
   async cambiarPassword(
     @User() user: any,
     @Body() body: { actual: string; nueva: string },

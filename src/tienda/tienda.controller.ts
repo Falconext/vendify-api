@@ -29,6 +29,8 @@ import {
   SUBMODULO_CONFIGURACION,
   SUBMODULO_TEMPLATE,
 } from './config-tienda.guard';
+import { Auditar } from '../auditoria/auditar.decorator';
+import { AUD } from '../auditoria/reglas';
 
 /** Diseño, imágenes del template y del blog. */
 const SUBMODULOS_DISENO = [
@@ -54,6 +56,7 @@ export class TiendaController {
   }
 
   @Patch('config')
+  @Auditar(AUD.tiendaEditar)
   @ConfigTienda(SUBMODULO_CONFIGURACION)
   async configurarTienda(@Req() req: any, @Body() dto: ConfigurarTiendaDto) {
     const empresaId = req.user.empresaId;
@@ -250,6 +253,7 @@ export class TiendaController {
   }
 
   @Patch('config-envio')
+  @Auditar(AUD.tiendaEditar)
   @ConfigTienda(SUBMODULO_CONFIGURACION)
   async actualizarConfigEnvio(@Req() req: any, @Body() dto: any) {
     const empresaId = req.user.empresaId;

@@ -417,6 +417,7 @@ model Empresa {
   notas                   NotaEmpresa[]
   seguimientos            SeguimientoEmpresa[]
   logs                    EmpresaLog[]
+  auditorias              Auditoria[]
   gastosOperativos        GastoOperativo[]
   conciliacionesGuardadas ConciliacionBancariaGuardada[]
   ingresosManual          IngresoManual[]
@@ -2907,6 +2908,34 @@ model EmpresaLog {
 
   @@index([empresaId])
   @@index([creadoEn])
+}
+
+// Auditoría central del negocio: quién hizo qué y cuándo, con el antes y el después.
+// Solo se anota lo que mueve plata, tiene efecto legal o da acceso: anulaciones,
+// precios, ajustes de stock, caja, usuarios y permisos, configuración y eliminaciones.
+// `usuarioNombre` va copiado (no es relación) para que el rastro sobreviva si el
+// usuario se elimina. No es `EmpresaLog`: ese lo escribe el panel de sistema.
+model Auditoria {
+  id            Int      @id @default(autoincrement())
+  empresaId     Int
+  empresa       Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  sedeId        Int?
+  usuarioId     Int?
+  usuarioNombre String
+  modulo        String // COMPROBANTES, PRODUCTOS, INVENTARIO, CAJA, USUARIOS, CONFIGURACION, CLIENTES, PROVEEDORES
+  accion        String // CREAR, EDITAR, ELIMINAR, ANULAR, AJUSTAR, ABRIR, CERRAR, ...
+  entidad       String?
+  entidadId     String?
+  descripcion   String
+  antes         Json?
+  despues       Json?
+  ip            String?
+  creadoEn      DateTime @default(now())
+
+  @@index([empresaId, creadoEn])
+  @@index([empresaId, modulo, creadoEn])
+  @@index([empresaId, usuarioId, creadoEn])
+  @@index([empresaId, entidad, entidadId])
 }
 
 // Bitácora de seguimiento postventa/retención por empresa. Cada entrada registra un

@@ -46,6 +46,8 @@ import { verificarPuedeAnularComprobante } from './puede-anular-comprobante.util
 import { verificarPuedeVenderEnSede } from '../usuarios/puede-vender-en-sede.util';
 import { verificarSinDescuentos } from '../usuarios/sin-descuentos.util';
 import { IdempotenciaPanelInterceptor } from '../integraciones/idempotencia/idempotencia-panel.interceptor';
+import { Auditar } from '../auditoria/auditar.decorator';
+import { AUD } from '../auditoria/reglas';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('comprobante')
@@ -488,6 +490,7 @@ export class ComprobanteController {
 
   // Estado y pagos
   @Patch(':id/descartar')
+  @Auditar(AUD.comprobanteDescartar)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async descartarComprobante(
     @Param('id', ParseIntPipe) id: number,
@@ -558,6 +561,7 @@ export class ComprobanteController {
   }
 
   @Patch(':comprobanteId/anular')
+  @Auditar(AUD.comprobanteAnular)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async anularComprobante(
     @Param('comprobanteId', ParseIntPipe) comprobanteId: number,
@@ -837,6 +841,7 @@ export class ComprobanteController {
     }
   }
   @Post('nota-credito')
+  @Auditar(AUD.notaCredito)
   @UseInterceptors(IdempotenciaPanelInterceptor)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async crearNotaCredito(@User() user: any, @Body() dto: CrearComprobanteDto) {

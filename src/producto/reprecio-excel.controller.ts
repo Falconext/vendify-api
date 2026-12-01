@@ -18,6 +18,8 @@ import { User } from '../common/decorators/user.decorator';
 import { excelUploadOptions } from '../common/utils/multer.config';
 import { ReprecioExcelService } from './reprecio-excel.service';
 import { plantillaReprecio } from './reprecio-excel';
+import { Auditar } from '../auditoria/auditar.decorator';
+import { AUD } from '../auditoria/reglas';
 
 /** Reprecio del Kardex con Excel (precio normal o precios por volumen). */
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -50,6 +52,7 @@ export class ReprecioExcelController {
   }
 
   @Post('aplicar')
+  @Auditar(AUD.reprecioExcel)
   @Roles('ADMIN_EMPRESA')
   @UseInterceptors(FileInterceptor('file', excelUploadOptions))
   aplicar(@UploadedFile() file: any, @User() user: any) {

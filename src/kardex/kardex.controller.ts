@@ -26,6 +26,8 @@ import {
   AjusteMasivoDto,
 } from './dto/ajuste-inventario.dto';
 import { TrasladoKardexDto } from './dto/traslado-kardex.dto';
+import { Auditar } from '../auditoria/auditar.decorator';
+import { AUD } from '../auditoria/reglas';
 
 @Controller('kardex')
 @UseGuards(JwtAuthGuard, ModuleAccessGuard)
@@ -80,6 +82,7 @@ export class KardexController {
    * Realiza un ajuste de inventario individual
    */
   @Post('ajuste')
+  @Auditar(AUD.stockAjustar)
   async realizarAjusteInventario(
     @Body(ValidationPipe) ajusteDto: AjusteInventarioDto,
     @Request() req,
@@ -103,6 +106,7 @@ export class KardexController {
    * Realiza ajuste masivo de inventario
    */
   @Post('ajuste-masivo')
+  @Auditar(AUD.stockAjustarMasivo)
   async realizarAjusteMasivo(
     @Body(ValidationPipe) ajusteMasivoDto: AjusteMasivoDto,
     @Request() req,

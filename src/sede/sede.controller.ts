@@ -14,6 +14,8 @@ import { SedeService } from './sede.service';
 import { CreateSedeDto } from './dto/create-sede.dto';
 import { UpdateSedeDto } from './dto/update-sede.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { Auditar } from '../auditoria/auditar.decorator';
+import { AUD } from '../auditoria/reglas';
 
 @UseGuards(JwtAuthGuard)
 @Controller('sede')
@@ -36,6 +38,7 @@ export class SedeController {
   }
 
   @Patch(':id')
+  @Auditar(AUD.sedeEditar)
   update(
     @Param('id') id: string,
     @Body() updateSedeDto: UpdateSedeDto,
@@ -45,6 +48,7 @@ export class SedeController {
   }
 
   @Delete(':id')
+  @Auditar(AUD.sedeEliminar)
   remove(@Param('id') id: string, @Request() req) {
     return this.sedeService.remove(+id, req.user.empresaId);
   }

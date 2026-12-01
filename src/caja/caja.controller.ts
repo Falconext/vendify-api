@@ -29,6 +29,8 @@ import {
 } from './dto/caja.dto';
 import type { Response } from 'express';
 import * as XLSX from 'xlsx';
+import { Auditar } from '../auditoria/auditar.decorator';
+import { AUD } from '../auditoria/reglas';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('caja')
@@ -36,6 +38,7 @@ export class CajaController {
   constructor(private readonly cajaService: CajaService) {}
 
   @Post('abrir')
+  @Auditar(AUD.cajaAbrir)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async abrirCaja(@User() user: any, @Body() aperturaCajaDto: AperturaCajaDto) {
     return await this.cajaService.abrirCaja(
@@ -79,6 +82,7 @@ export class CajaController {
   }
 
   @Post('cerrar')
+  @Auditar(AUD.cajaCerrar)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async cerrarCaja(@User() user: any, @Body() cierreCajaDto: CierreCajaDto) {
     return await this.cajaService.cerrarCaja(
@@ -298,6 +302,7 @@ export class CajaController {
   }
 
   @Post('egreso')
+  @Auditar(AUD.cajaEgreso)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async registrarEgreso(@User() user: any, @Body() dto: RegistrarEgresoDto) {
     return await this.cajaService.registrarEgreso(
@@ -312,12 +317,14 @@ export class CajaController {
   // ── Aprobación de gastos (maker-checker) ── solo ADMIN_EMPRESA ────────
 
   @Patch('egreso/:id/aprobar')
+  @Auditar(AUD.cajaEgresoAprobar)
   @Roles('ADMIN_EMPRESA')
   async aprobarEgreso(@User() user: any, @Param('id', ParseIntPipe) id: number) {
     return await this.cajaService.aprobarEgreso(user.empresaId, id, user.id);
   }
 
   @Patch('egreso/:id/rechazar')
+  @Auditar(AUD.cajaEgresoRechazar)
   @Roles('ADMIN_EMPRESA')
   async rechazarEgreso(
     @User() user: any,
@@ -327,6 +334,7 @@ export class CajaController {
   }
 
   @Post('transferir')
+  @Auditar(AUD.cajaTransferir)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async transferirCaja(@User() user: any, @Body() dto: TransferenciaCajaDto) {
     return await this.cajaService.transferirCaja(
@@ -338,6 +346,7 @@ export class CajaController {
   }
 
   @Patch('egreso/:id')
+  @Auditar(AUD.cajaEgresoEditar)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async editarEgreso(
     @User() user: any,
@@ -353,6 +362,7 @@ export class CajaController {
   }
 
   @Delete('egreso/:id')
+  @Auditar(AUD.cajaEgresoEliminar)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async eliminarEgreso(
     @User() user: any,
@@ -370,6 +380,7 @@ export class CajaController {
   // ── Ingresos de caja: plata que entra al cajón sin ser una venta ──────
 
   @Post('ingreso')
+  @Auditar(AUD.cajaIngreso)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async registrarIngreso(
     @User() user: any,
@@ -384,6 +395,7 @@ export class CajaController {
   }
 
   @Delete('ingreso/:id')
+  @Auditar(AUD.cajaIngresoEliminar)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async eliminarIngreso(
     @User() user: any,

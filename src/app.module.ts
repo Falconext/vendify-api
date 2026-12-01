@@ -4,6 +4,7 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { PrismaModule } from './prisma/prisma.module';
 import { AlertasModule } from './alertas/alertas.module';
+import { AuditoriaModule } from './auditoria/auditoria.module';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './usuarios/usuarios.module';
 import { EmpresaModule } from './empresa/empresa.module';
@@ -66,6 +67,7 @@ import { AgendaModule } from './agenda/agenda.module';
     ConfigModule.forRoot({ isGlobal: true }),
     PrismaModule,
     AlertasModule,
+    AuditoriaModule, // Auditoría central (global): @Auditar en las rutas
     AuthModule,
     UsersModule,
     EmpresaModule,
