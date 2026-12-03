@@ -489,6 +489,8 @@ export class AuthService {
             boletaFormatoConfig: true,
             mostrarQrSunat: true,
             mostrarMarcaSistema: true,
+            // Usuario principal: el panel limita también a los demás admins.
+            usuarioPrincipalId: true,
             formatoImpresionDefault: true,
             imprimirAutomatico: true,
             permitirFechaAnteriorEnSerie: true,
@@ -711,6 +713,8 @@ export class AuthService {
             boletaFormatoConfig: true,
             mostrarQrSunat: true,
             mostrarMarcaSistema: true,
+            // Usuario principal: el panel limita también a los demás admins.
+            usuarioPrincipalId: true,
             formatoImpresionDefault: true,
             imprimirAutomatico: true,
             permitirFechaAnteriorEnSerie: true,

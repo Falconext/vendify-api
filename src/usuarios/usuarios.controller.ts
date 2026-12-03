@@ -100,6 +100,7 @@ export class UsersController {
       dto.estado,
       user.empresaId,
       user?.rol,
+      user?.id ?? user?.sub,
     );
     res.locals.message = `Usuario ${dto.estado === 'ACTIVO' ? 'activado' : 'desactivado'} correctamente`;
     return result;

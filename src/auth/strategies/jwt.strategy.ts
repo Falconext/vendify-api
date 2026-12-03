@@ -47,6 +47,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
           select: {
             estado: true,
             fechaExpiracion: true,
+            usuarioPrincipalId: true,
           },
         },
       },
@@ -86,6 +87,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       rol: user.rol,
       permisos,
       empresaId: user.empresaId ?? null,
+      // Usuario principal de la empresa (usuario-principal.ts): con él marcado,
+      // los permisos también limitan a los demás administradores.
+      principalId: user.empresa?.usuarioPrincipalId ?? null,
+      esPrincipal: !!user.empresa?.usuarioPrincipalId && user.empresa.usuarioPrincipalId === user.id,
       sedeId: payload.sedeId ?? null,
       sistemaNegocio: user.sistemaNegocio ?? payload.sistemaNegocio ?? null,
       sistemaProducto: user.sistemaProducto ?? payload.sistemaProducto ?? null,

@@ -4,12 +4,14 @@ import {
   ForbiddenException,
   Injectable,
 } from '@nestjs/common';
+import { adminConModulosLimitados } from '../../usuarios/usuario-principal';
 import { Reflector } from '@nestjs/core';
 import { PERMISSION_KEY } from '../decorators/permission.decorator';
 
 /**
  * Autoriza por permiso fino de usuario, reflejando la lógica del frontend
- * (`hasPermission`): ADMIN_SISTEMA y ADMIN_EMPRESA siempre pasan; un
+ * (`hasPermission`): ADMIN_SISTEMA y ADMIN_EMPRESA pasan (salvo un admin al
+ * que el usuario principal le limitó los módulos, usuario-principal.ts); un
  * USUARIO_EMPRESA pasa si su `permisos` incluye '*' o el código exigido.
  * Requiere que JwtStrategy exponga `user.permisos` como string[].
  */
@@ -29,11 +31,12 @@ export class PermissionsGuard implements CanActivate {
     const { user } = context.switchToHttp().getRequest();
     if (!user) return false;
 
-    if (user.rol === 'ADMIN_SISTEMA' || user.rol === 'ADMIN_EMPRESA') {
+    const adminLimitado = adminConModulosLimitados(user, user.principalId);
+    if (user.rol === 'ADMIN_SISTEMA' || (user.rol === 'ADMIN_EMPRESA' && !adminLimitado)) {
       return true;
     }
 
-    if (user.rol === 'USUARIO_EMPRESA') {
+    if (user.rol === 'USUARIO_EMPRESA' || adminLimitado) {
       const permisos: string[] = Array.isArray(user.permisos)
         ? user.permisos
         : [];

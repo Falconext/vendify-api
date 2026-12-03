@@ -4,6 +4,10 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import {
+  exigirPuedeTocarAlPrincipal,
+  exigirSoloPrincipalLimitaAdmins,
+} from './usuario-principal';
 import { PrismaService } from '../prisma/prisma.service';
 import * as bcrypt from 'bcrypt';
 import { CreateUserDto } from './dto/create-user.dto';
@@ -269,17 +273,25 @@ export class UsersService {
     return { total, page, limit, items: itemsConSedes };
   }
 
+  /** Usuario principal de la empresa (null si no tiene uno marcado). */
+  private async principalDe(empresaId: number): Promise<number | null> {
+    const e = await this.prisma.empresa.findUnique({ where: { id: empresaId }, select: { usuarioPrincipalId: true } });
+    return e?.usuarioPrincipalId ?? null;
+  }
+
   async changeState(
     id: number,
     estado: 'ACTIVO' | 'INACTIVO',
     empresaId: number,
     editorRol?: string,
+    editorId?: number,
   ) {
     const exists = await this.prisma.usuario.findUnique({ where: { id } });
     if (!exists) throw new NotFoundException('Usuario no encontrado');
     if (exists.empresaId !== empresaId)
       throw new ForbiddenException('Empresa no identificada');
     exigirPuedeGestionar(editorRol, exists.rol);
+    exigirPuedeTocarAlPrincipal(editorId, exists.id, await this.principalDe(empresaId));
     return this.prisma.usuario.update({ where: { id }, data: { estado } });
   }
 
@@ -291,6 +303,9 @@ export class UsersService {
     if (usuario.empresaId !== empresaId)
       throw new ForbiddenException('Empresa no identificada');
     exigirPuedeGestionar(editor?.rol, usuario.rol);
+    const principalId = await this.principalDe(empresaId);
+    exigirPuedeTocarAlPrincipal(editor?.id, usuario.id, principalId);
+    exigirSoloPrincipalLimitaAdmins(editor?.id, usuario.rol, principalId, dtoPedido);
     const dto = sinCamposDelAdmin(
       editor?.rol,
       editor?.id,
