@@ -17,6 +17,7 @@ import { UsersService } from './usuarios.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
+import { cumplePermiso } from '../common/guards/permissions.guard';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { ListUsersDto } from './dto/list-users.dto';
@@ -80,6 +81,21 @@ export class UsersController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const empresaId = user.empresaId;
+    // Sin el módulo "Usuarios" no se entrega la ficha completa (permisos, DNI,
+    // celular, comisiones): solo la lista reducida que usan los filtros de
+    // vendedor del panel de ventas, comprobantes y finanzas.
+    if (!cumplePermiso(user, ['usuarios'])) {
+      const directorio = await this.usersService.directorio({
+        empresaId,
+        search: query.search,
+        page: query.page,
+        limit: query.limit,
+        sort: query.sort,
+        order: query.order,
+      });
+      res.locals.message = 'Usuarios listados correctamente';
+      return directorio;
+    }
     const resultado = await this.usersService.list({
       empresaId,
       search: query.search,

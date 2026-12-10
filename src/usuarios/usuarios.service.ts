@@ -288,6 +288,62 @@ export class UsersService {
     return { total, page, limit, items: itemsConSedes };
   }
 
+  /**
+   * Lista reducida de usuarios para los filtros de vendedor (panel de ventas,
+   * comprobantes, finanzas): solo quién es, sin permisos, DNI, celular ni
+   * comisiones. Es lo que recibe quien ve las ventas de todos pero no tiene el
+   * módulo "Usuarios" (PUNTO FERRETERO 10-12: Julia, administradora con
+   * módulos limitados, veía "Error al cargar usuarios" en el panel).
+   */
+  async directorio(params: {
+    empresaId: number;
+    search?: string;
+    page?: number;
+    limit?: number;
+    sort?: 'id' | 'nombre' | 'email';
+    order?: 'asc' | 'desc';
+  }) {
+    const { empresaId, search, page = 1, limit = 10, sort = 'id', order = 'desc' } = params;
+    const where: any = { empresaId };
+    if (search) {
+      where.OR = [
+        { nombre: { contains: search, mode: 'insensitive' } },
+        { email: { contains: search, mode: 'insensitive' } },
+      ];
+    }
+    const [total, items] = await this.prisma.$transaction([
+      this.prisma.usuario.count({ where }),
+      this.prisma.usuario.findMany({
+        where,
+        orderBy: { [sort]: order },
+        skip: (page - 1) * limit,
+        take: limit,
+        select: {
+          id: true,
+          nombre: true,
+          email: true,
+          rol: true,
+          estado: true,
+          sedeId: true,
+          sedesAsignadas: {
+            select: { puedeVender: true, sede: { select: { id: true, nombre: true, codigo: true, esPrincipal: true } } },
+          },
+        },
+      }),
+    ]);
+    const activos = await this.prisma.usuario.count({ where: { empresaId, estado: 'ACTIVO' } });
+    return {
+      total,
+      activos,
+      page,
+      limit,
+      items: items.map(({ sedesAsignadas, ...u }) => ({
+        ...u,
+        sedes: (sedesAsignadas || []).map((us: any) => ({ ...us.sede, puedeVender: us.puedeVender })),
+      })),
+    };
+  }
+
   /** Usuario principal de la empresa (null si no tiene uno marcado). */
   private async principalDe(empresaId: number): Promise<number | null> {
     const e = await this.prisma.empresa.findUnique({ where: { id: empresaId }, select: { usuarioPrincipalId: true } });

@@ -15,6 +15,23 @@ import { PERMISSION_KEY } from '../decorators/permission.decorator';
  * USUARIO_EMPRESA pasa si su `permisos` incluye '*' o el código exigido.
  * Requiere que JwtStrategy exponga `user.permisos` como string[].
  */
+/**
+ * ¿El usuario tiene alguno de esos permisos? Misma regla que el guard, para
+ * los endpoints que deciden qué responder según el permiso (lista de usuarios).
+ */
+export function cumplePermiso(user: any, required: string[]): boolean {
+  if (!user) return false;
+  const adminLimitado = adminConModulosLimitados(user, user.principalId);
+  if (user.rol === 'ADMIN_SISTEMA' || (user.rol === 'ADMIN_EMPRESA' && !adminLimitado)) {
+    return true;
+  }
+  if (user.rol === 'USUARIO_EMPRESA' || adminLimitado) {
+    const permisos: string[] = Array.isArray(user.permisos) ? user.permisos : [];
+    return permisos.includes('*') || required.some((r) => permisos.includes(r));
+  }
+  return false;
+}
+
 @Injectable()
 export class PermissionsGuard implements CanActivate {
   constructor(private reflector: Reflector) {}
@@ -31,18 +48,7 @@ export class PermissionsGuard implements CanActivate {
     const { user } = context.switchToHttp().getRequest();
     if (!user) return false;
 
-    const adminLimitado = adminConModulosLimitados(user, user.principalId);
-    if (user.rol === 'ADMIN_SISTEMA' || (user.rol === 'ADMIN_EMPRESA' && !adminLimitado)) {
-      return true;
-    }
-
-    if (user.rol === 'USUARIO_EMPRESA' || adminLimitado) {
-      const permisos: string[] = Array.isArray(user.permisos)
-        ? user.permisos
-        : [];
-      if (permisos.includes('*') || required.some((r) => permisos.includes(r)))
-        return true;
-    }
+    if (cumplePermiso(user, required)) return true;
 
     throw new ForbiddenException(
       `No tienes el permiso requerido: ${required[0]}`,
