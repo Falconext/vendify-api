@@ -1,7 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 // Force rebuild to regenerate Prisma Client with new schema columns
-import { Logger, ValidationPipe } from '@nestjs/common'; // rebuilt
+import { ForbiddenException, Logger, ValidationPipe } from '@nestjs/common'; // rebuilt
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import * as express from 'express';
@@ -83,7 +83,9 @@ async function bootstrap() {
         callback(null, true);
       } else {
         logger.warn(`CORS bloqueado para origin: ${origin}`);
-        callback(new Error('Not allowed by CORS'), false);
+        // 403 y no un Error simple: ese caía en 500 y avisaba al equipo como
+        // si el servidor hubiera fallado, cuando es un rechazo correcto.
+        callback(new ForbiddenException('Origen no permitido'), false);
       }
     },
     credentials: true,
