@@ -13,7 +13,10 @@ import { ComprobanteService } from '../comprobante/comprobante.service';
 import { CajaService } from '../caja/caja.service';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import { CrearComprobanteDto } from '../comprobante/dto/crear-comprobante.dto';
-import { verificarSinDescuentos } from '../usuarios/sin-descuentos.util';
+import {
+  VentaNoPermitidaException,
+  verificarPermisosVenta,
+} from '../usuarios/permisos-venta.util';
 import {
   AperturaCajaDto,
   CierreCajaDto,
@@ -35,7 +38,9 @@ interface UsuarioToken {
   rol: string;
   sedeId?: number | null;
   puedeAnularComprobantes?: boolean;
+  // Permisos del cajero que JwtStrategy relee en cada request.
   bloquearDescuentos?: boolean;
+  sedesSinVenta?: number[];
 }
 
 /**
@@ -54,6 +59,12 @@ interface UsuarioToken {
  *    ejecutarse (y sin persistirse, para reintentarla después).
  * 4. Un error en una operación no detiene el lote: queda registrado con su
  *    motivo; si el error es de validación la app lo muestra para revisión.
+ * 5. Una venta pasa por los mismos permisos del cajero que la venta en línea
+ *    (`verificarPermisosVenta`: sede sin venta y descuentos), con los permisos
+ *    vigentes al sincronizar. Si no los cumple NO se crea el comprobante:
+ *    queda en ERROR `RECHAZADA` con `motivo`, la app no la reintenta sola y se
+ *    avisa al administrador (la mercadería ya salió). Se resuelve reintentando
+ *    cuando el admin habilita el permiso, o descartándola.
  */
 @Injectable()
 export class OperacionesMovilService {
@@ -142,8 +153,20 @@ export class OperacionesMovilService {
     }
 
     // 3) Sede y fecha
-    const sedeId = await this.resolverSede(user, op.sedeId);
     const { realizadoEn, avisoReloj } = this.resolverFecha(op.realizadoEn);
+    let sedeId: number | undefined;
+    try {
+      sedeId = await this.resolverSede(user, op.sedeId);
+    } catch (e: any) {
+      // Una venta de una sede que ya no es del cajero (lo sacaron de ella
+      // mientras estaba sin señal) no debe tumbar el lote entero con un 403:
+      // queda en ERROR y el resto sigue (regla 4).
+      if (!(e instanceof HttpException)) throw e;
+      const codigo = e instanceof BadRequestException ? 'VALIDACION' : 'RECHAZADA';
+      const mensaje = String(e.message);
+      await this.guardar(user, dispositivoId, op, undefined, realizadoEn, hash, 'ERROR', null, mensaje);
+      return this.error(op, codigo, mensaje);
+    }
 
     // 4) Segunda red de idempotencia: si el servidor cayó entre aplicar la
     //    operación y grabar OperacionSync, el registro de negocio ya tiene el uuid.
@@ -187,6 +210,15 @@ export class OperacionesMovilService {
           : String(e?.message ?? 'Error al aplicar la operación');
       this.logger.warn(`[sync-movil] ${op.tipo} ${op.uuid} → ${codigo}: ${mensaje}`);
       await this.guardar(user, dispositivoId, op, sedeId, realizadoEn, hash, 'ERROR', null, mensaje);
+      if (e instanceof VentaNoPermitidaException) {
+        // Un aviso por rechazo, no uno por cada reintento con el mismo motivo.
+        if (previa?.estado !== 'ERROR' || previa.error !== mensaje) {
+          void this.avisarRechazo(user.empresaId, op, mensaje);
+        }
+        // `codigo` sigue siendo RECHAZADA: las apps ya publicadas no reintentan
+        // ese código solas; `motivo` es el detalle para las que lo lean.
+        return { uuid: op.uuid, estado: 'ERROR', codigo, motivo: e.motivo, mensaje };
+      }
       return { uuid: op.uuid, estado: 'ERROR', codigo, mensaje };
     }
   }
@@ -207,8 +239,12 @@ export class OperacionesMovilService {
             'Los comprobantes electrónicos no se sincronizan en esta versión (Fase 2).',
           );
         }
-        // La venta offline también respeta "No permitir dar descuentos".
-        verificarSinDescuentos(user, payload);
+        // Antes de crear nada: el comprobante no nace si el cajero no podía
+        // venderlo así. La sede es donde se vendió, no la del token.
+        verificarPermisosVenta(
+          { ...user, sedeId: sedeId ?? user.sedeId ?? null },
+          payload,
+        );
         const comp: any = await this.comprobantes.crearInformal(
           payload,
           user.empresaId,
@@ -500,6 +536,32 @@ export class OperacionesMovilService {
       }),
     ]);
     return { dispositivos, ultimas, conteo };
+  }
+
+  private async avisarRechazo(
+    empresaId: number,
+    op: OperacionSyncDto,
+    mensaje: string,
+  ) {
+    try {
+      const cuando = new Date(op.realizadoEn).toLocaleString('es-PE', {
+        timeZone: 'America/Lima',
+        dateStyle: 'short',
+        timeStyle: 'short',
+      });
+      await this.notificaciones.notificarAdminsEmpresa({
+        empresaId,
+        tipo: 'WARNING',
+        titulo: 'Venta sin conexión rechazada',
+        mensaje:
+          `Una venta hecha sin conexión (${cuando}) no se registró: ${mensaje} ` +
+          'La mercadería ya salió: revísala con el vendedor. Si la venta era correcta, ' +
+          'habilítale el permiso y que la reintente desde Sincronización; si no, descártala.',
+        metaData: { origen: 'sync-movil', uuid: op.uuid, tipo: op.tipo, rechazada: true },
+      });
+    } catch (e) {
+      this.logger.warn(`No se pudo notificar el rechazo de sync: ${(e as Error).message}`);
+    }
   }
 
   private async avisarAdmins(

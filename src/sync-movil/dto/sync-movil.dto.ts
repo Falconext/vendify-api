@@ -118,6 +118,8 @@ export interface ResultadoOperacionSync {
   duplicado?: boolean;
   bloqueante?: boolean;
   codigo?: string;
+  /** Con `codigo` RECHAZADA por permisos del cajero: SEDE_SIN_VENTA | DESCUENTO_BLOQUEADO. */
+  motivo?: string;
   mensaje?: string;
   resultado?: {
     comprobanteId?: number;
