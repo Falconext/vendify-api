@@ -52,7 +52,10 @@ describe('paqueteSinSugerencia', () => {
       volumenCm3: null,
       completos: false,
       sinDatos: [],
+      sinPeso: [],
       shalomTamano: null,
+      tamanoSegun: null,
+      excedeShalom: false,
       shalomTipoProducto: null,
       nroPaquetes: null,
     });
@@ -124,7 +127,7 @@ describe('EnvioDespachoService: paquete sugerido según el interruptor', () => {
   it('encendido: el carrito del POS trae peso, medidas y tamaño de Shalom', async () => {
     const { service } = armar(true);
     const r = await service.paqueteSugeridoDeItems(7, [{ productoId: 1, cantidad: 1 }]);
-    expect(r).toMatchObject({ pesoKg: 2, altoCm: 10, anchoCm: 20, largoCm: 30, completos: true, shalomTamano: 'XS' });
+    expect(r).toMatchObject({ pesoKg: 2, altoCm: 10, anchoCm: 20, largoCm: 30, completos: true, shalomTamano: 'S' });
     expect(r.shalomTipoProducto).toEqual(expect.any(Number));
   });
 
@@ -139,7 +142,7 @@ describe('EnvioDespachoService: paquete sugerido según el interruptor', () => {
   it('encendido: la venta guardada trae el paquete de sus productos', async () => {
     const { service } = armar(true);
     expect(await service.paqueteSugeridoDeComprobante(9, 7)).toMatchObject({
-      pesoKg: 2, altoCm: 10, anchoCm: 20, largoCm: 30, shalomTamano: 'XS',
+      pesoKg: 2, altoCm: 10, anchoCm: 20, largoCm: 30, shalomTamano: 'S',
     });
   });
 

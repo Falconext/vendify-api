@@ -1,4 +1,5 @@
 import { nombreDeOtraAgencia } from '../envio-despacho/agencia-transporte';
+import { tamanoShalomPara } from '../envio-despacho/paquete-sugerido';
 import {
   BadRequestException,
   ForbiddenException,
@@ -1303,6 +1304,7 @@ export class ShalomService {
         select: { nroOrden: true, claveOrden: true, claveEnvio: true },
       })
       .catch(() => null);
+    await this.exigirQueEntreEnPaqueteShalom(comprobanteId, empresaId);
     try {
       const r = await this.crearGuiaAhora(comprobanteId, empresaId, dto);
       await this.anotarGuiaEnHistorial(comprobanteId, empresaId, previo, r, opts.user);
@@ -1333,6 +1335,29 @@ export class ShalomService {
         'La guía quedó pendiente: la reintentamos sola cada 10 minutos (hasta 2 horas) y te avisamos cuando salga. Si es urgente, genérala en la web de Shalom y pega aquí el N° de orden.',
       );
     }
+  }
+
+  /**
+   * Más de 10 kg o más grande que el Paquete L: en Shalom va como "Otra
+   * medida", que la guía automática no admite (solo sobre a L). Crearla con un
+   * tamaño menor la cobra mal y la agencia la rechaza (PUNTO FERRETERO 03-12:
+   * combo de 21 kg). La venta queda guardada; la guía se hace en Shalom Pro.
+   */
+  private async exigirQueEntreEnPaqueteShalom(comprobanteId: number, empresaId: number) {
+    const envio = await this.prisma.envioDespacho
+      .findFirst({
+        where: { comprobanteId, comprobante: { empresaId } },
+        select: { pesoKg: true, altoCm: true, anchoCm: true, largoCm: true },
+      })
+      .catch(() => null);
+    const peso = Number(envio?.pesoKg) || 0;
+    if (!peso) return;
+    const lados = [envio?.largoCm, envio?.anchoCm, envio?.altoCm].map((v) => Number(v) || 0);
+    if (tamanoShalomPara(peso, lados.every((l) => l > 0) ? (lados as [number, number, number]) : null)) return;
+    throw new BadRequestException({
+      codigo: 'PAQUETE_EXCEDE_SHALOM',
+      message: `El paquete pesa ${Math.round(peso * 100) / 100} kg y no entra en ningún paquete de Shalom (el L es hasta 10 kg y 42×30×23 cm). En Shalom va como "Otra medida": regístralo en Shalom Pro y pega aquí el N° de orden y la clave. La venta quedó guardada.`,
+    });
   }
 
   /** Deja en el historial del despacho quién generó la guía y cuál reemplazó. Nunca tumba la guía. */

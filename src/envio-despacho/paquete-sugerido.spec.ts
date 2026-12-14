@@ -21,7 +21,9 @@ describe('paqueteSugerido', () => {
     expect(p.volumenCm3).toBe(6000);
     expect(p.completos).toBe(true);
     expect(p.sinDatos).toEqual([]);
-    expect(p.shalomTamano).toBe('XS');
+    expect(p.shalomTamano).toBe('S');
+    expect(p.tamanoSegun).toBe('PESO_Y_MEDIDAS');
+    expect(p.excedeShalom).toBe(false);
   });
 
   it('redondea el peso a 2 decimales y acepta Decimal o texto', () => {
@@ -61,6 +63,56 @@ describe('paqueteSugerido', () => {
     expect(p.shalomTamano).toBeNull();
   });
 
+  it('tabla de Shalom Pro (registro individual, 03-12): XXS 250 g … L 10 kg y 42×30×23', () => {
+    expect(LIMITES_TAMANO_SHALOM.map((t) => [t.key, t.pesoMaxKg, t.ladosCm.join('x')])).toEqual([
+      ['XXS', 0.25, '15x10x10'],
+      ['XS', 0.5, '15x20x12'],
+      ['S', 2, '20x30x12'],
+      ['M', 5, '24x30x20'],
+      ['L', 10, '42x30x23'],
+    ]);
+  });
+
+  it('sin medidas pero con todos los pesos: elige el tamaño por peso', () => {
+    const p = paqueteSugerido([
+      { cantidad: 2, descripcion: 'Disco de corte', pesoGramos: 600 },
+      { cantidad: 1, descripcion: 'Guantes', pesoGramos: 300, altoCm: 2, anchoCm: 10, largoCm: 20 },
+    ]);
+    expect(p.pesoKg).toBe(1.5);
+    expect(p.completos).toBe(false);
+    expect(p.sinPeso).toEqual([]);
+    expect(p.sinDatos).toEqual(['Disco de corte']);
+    expect(p.shalomTamano).toBe('S');
+    expect(p.tamanoSegun).toBe('PESO');
+  });
+
+  it('PUNTO FERRETERO: cortadora 20 kg + máscara 1 kg = 21 kg, no entra en el L → Otra medida', () => {
+    const p = paqueteSugerido([
+      { cantidad: 1, descripcion: 'CORTADORA DE PLASMA CUT 60 REDBO', pesoGramos: 20000 },
+      { cantidad: 1, descripcion: 'MASCARAS DE SOLDAR XTD', pesoGramos: 1000 },
+    ]);
+    expect(p.pesoKg).toBe(21);
+    expect(p.shalomTamano).toBeNull();
+    expect(p.tamanoSegun).toBe('PESO');
+    expect(p.excedeShalom).toBe(true);
+  });
+
+  it('liviano pero más grande que la caja L → Otra medida', () => {
+    const p = paqueteSugerido([{ cantidad: 1, descripcion: 'Escalera', pesoGramos: 4000, altoCm: 10, anchoCm: 40, largoCm: 150 }]);
+    expect(p.shalomTamano).toBeNull();
+    expect(p.excedeShalom).toBe(true);
+  });
+
+  it('a un producto le falta el peso: no se adivina tamaño ni se avisa exceso', () => {
+    const p = paqueteSugerido([
+      { cantidad: 1, descripcion: 'Taladro', pesoGramos: 1200 },
+      { cantidad: 1, descripcion: 'Brocas' },
+    ]);
+    expect(p.sinPeso).toEqual(['Brocas']);
+    expect(p.shalomTamano).toBeNull();
+    expect(p.excedeShalom).toBe(false);
+  });
+
   it('sin ningún dato devuelve todo en null', () => {
     const p = paqueteSugerido([{ cantidad: 2, descripcion: 'Clavo' }, { cantidad: 1, descripcion: 'Clavo' }]);
     expect(p).toEqual({
@@ -71,7 +123,10 @@ describe('paqueteSugerido', () => {
       volumenCm3: null,
       completos: false,
       sinDatos: ['Clavo'],
+      sinPeso: ['Clavo'],
       shalomTamano: null,
+      tamanoSegun: null,
+      excedeShalom: false,
       nroPaquetes: null,
     });
   });
@@ -127,12 +182,15 @@ describe('tamanoShalomPara', () => {
   });
 
   it('elige el más chico en el que entra, girando la caja', () => {
-    expect(tamanoShalomPara(0.5, [12, 20, 15])).toBe('XXS');
-    expect(tamanoShalomPara(0.5, [10, 10, 25])).toBe('XS');
+    expect(tamanoShalomPara(0.2, [9, 14, 10])).toBe('XXS');
+    expect(tamanoShalomPara(0.2, [10, 10, 18])).toBe('XS');
+    expect(tamanoShalomPara(1.5, [12, 30, 20])).toBe('S');
   });
 
   it('el peso también sube de tamaño', () => {
-    expect(tamanoShalomPara(5, [10, 10, 10])).toBe('S');
+    expect(tamanoShalomPara(3, [10, 10, 10])).toBe('M');
+    expect(tamanoShalomPara(10, [10, 10, 10])).toBe('L');
+    expect(tamanoShalomPara(10.01, [10, 10, 10])).toBeNull();
   });
 
   it('nunca sugiere SOBRE y devuelve null si no entra en ninguno', () => {
@@ -152,7 +210,7 @@ describe('camposDesdePaquete', () => {
       altoCm: 8,
       anchoCm: 20,
       largoCm: 25,
-      shalomTipoProducto: 900003,
+      shalomTipoProducto: 900004,
     });
   });
 

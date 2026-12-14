@@ -11,8 +11,11 @@
  *   simple (no acomoda productos lado a lado): la caja real puede ser menor,
  *   nunca debería ser mayor.
  * - Una variante sin dato propio usa el de su producto padre (`padre`).
- * - El tamaño de Shalom solo se sugiere con TODOS los datos completos: con un
- *   producto sin peso o sin medidas no se adivina.
+ * - El tamaño de Shalom se sugiere cuando TODOS los productos tienen peso: con
+ *   medidas completas, por peso y caja; si a alguno le faltan medidas, solo por
+ *   peso (PUNTO FERRETERO 03-12). Con un producto sin peso no se adivina.
+ * - Si no entra en ningún tamaño (más de 10 kg o más grande que el L), Shalom
+ *   lo cobra como "Otra medida": no se sugiere tamaño y se avisa (`excedeShalom`).
  * - N° de paquetes: cada unidad de un producto con `paquetesEnvio` va en esos
  *   paquetes propios (una escalera en 2 bultos); los productos sin ese dato
  *   van juntos en UNA caja común. Solo se sugiere si algún producto lo tiene.
@@ -50,22 +53,24 @@ export interface PaqueteSugerido {
   completos: boolean;
   /** Productos a los que les falta el peso o alguna medida. */
   sinDatos: string[];
+  /** Productos sin peso (sin él no se sugiere tamaño). */
+  sinPeso: string[];
   /** Tamaño de Shalom sugerido; null si faltan datos o no entra en ninguno. */
   shalomTamano: TamanoShalomKey | null;
+  /** Con qué se eligió el tamaño: peso y caja, o solo peso (faltan medidas). */
+  tamanoSegun: 'PESO_Y_MEDIDAS' | 'PESO' | null;
+  /** Pesa o mide más que el Paquete L: en Shalom va como "Otra medida". */
+  excedeShalom: boolean;
   /** N° de paquetes del envío; null si ningún producto dice en cuántos viaja. */
   nroPaquetes: number | null;
 }
 
 /**
  * Tope de cada tamaño de Shalom: lados de la caja (cm, en cualquier orden) y
- * peso (kg).
- *
- * APROXIMACIÓN A AJUSTAR: en el código no hay límites reales por tamaño (ni
- * `TAMANOS_SHALOM`, ni la tarifa, ni el catálogo de la cuenta traen medidas).
- * Los lados salen de las cajas que Shalom publica para su paquetería y el
- * peso es un tope prudente puesto por nosotros; hay que confirmarlos con
- * Shalom o con el negocio antes de tomarlos por exactos. Están de menor a
- * mayor: se sugiere el primero en el que entra el paquete.
+ * peso (kg). Tal como los muestra Shalom Pro en "Registro individual"
+ * (pro.shalom.pe/registroindividual, 03-12-2026). Están de menor a mayor: se
+ * sugiere el primero en el que entra el paquete. Lo que no entra en el L va
+ * como "Otra medida" (con sus medidas), que la creación automática no admite.
  *
  * SOBRE no está: es para documentos y no se sugiere para productos.
  */
@@ -74,11 +79,11 @@ export const LIMITES_TAMANO_SHALOM: {
   ladosCm: [number, number, number];
   pesoMaxKg: number;
 }[] = [
-  { key: 'XXS', ladosCm: [20, 15, 12], pesoMaxKg: 1 },
-  { key: 'XS', ladosCm: [30, 20, 12], pesoMaxKg: 3 },
-  { key: 'S', ladosCm: [40, 30, 20], pesoMaxKg: 8 },
-  { key: 'M', ladosCm: [50, 40, 30], pesoMaxKg: 15 },
-  { key: 'L', ladosCm: [60, 50, 40], pesoMaxKg: 25 },
+  { key: 'XXS', ladosCm: [15, 10, 10], pesoMaxKg: 0.25 },
+  { key: 'XS', ladosCm: [15, 20, 12], pesoMaxKg: 0.5 },
+  { key: 'S', ladosCm: [20, 30, 12], pesoMaxKg: 2 },
+  { key: 'M', ladosCm: [24, 30, 20], pesoMaxKg: 5 },
+  { key: 'L', ladosCm: [42, 30, 23], pesoMaxKg: 10 },
 ];
 
 const positivo = (v: Medida): number | null => {
@@ -89,12 +94,15 @@ const positivo = (v: Medida): number | null => {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-/** El tamaño más chico en el que entra la caja (girándola) con ese peso. */
+/**
+ * El tamaño más chico en el que entra la caja (girándola) con ese peso. Sin
+ * medidas (`ladosCm` null) se elige solo por peso.
+ */
 export function tamanoShalomPara(
   pesoKg: number,
-  ladosCm: [number, number, number],
+  ladosCm: [number, number, number] | null,
 ): TamanoShalomKey | null {
-  const lados = [...ladosCm].sort((a, b) => b - a);
+  const lados = ladosCm ? [...ladosCm].sort((a, b) => b - a) : [0, 0, 0];
   for (const t of LIMITES_TAMANO_SHALOM) {
     const tope = [...t.ladosCm].sort((a, b) => b - a);
     if (pesoKg <= t.pesoMaxKg && lados.every((lado, i) => lado <= tope[i])) return t.key;
@@ -114,6 +122,7 @@ export function paqueteSugerido(lineas: LineaPaquete[]): PaqueteSugerido {
   let hayPaquetes = false;
   let hayCajaComun = false;
   const sinDatos: string[] = [];
+  const sinPeso: string[] = [];
 
   for (const l of lineas ?? []) {
     const cantidad = Number(l.cantidad);
@@ -145,6 +154,7 @@ export function paqueteSugerido(lineas: LineaPaquete[]): PaqueteSugerido {
     if (peso === null || !conMedidas) {
       const nombre = String(l.descripcion ?? '').trim() || 'Producto sin nombre';
       if (!sinDatos.includes(nombre)) sinDatos.push(nombre);
+      if (peso === null && !sinPeso.includes(nombre)) sinPeso.push(nombre);
     }
   }
 
@@ -153,6 +163,11 @@ export function paqueteSugerido(lineas: LineaPaquete[]): PaqueteSugerido {
   const altoCm = hayMedidas ? r2(alto) : null;
   const anchoCm = hayMedidas ? r2(ancho) : null;
   const largoCm = hayMedidas ? r2(largo) : null;
+  const conPeso = contadas > 0 && sinPeso.length === 0 && pesoKg !== null;
+  const tamanoSegun = !conPeso ? null : completos && hayMedidas ? ('PESO_Y_MEDIDAS' as const) : ('PESO' as const);
+  const shalomTamano = !tamanoSegun
+    ? null
+    : tamanoShalomPara(gramos / 1000, tamanoSegun === 'PESO_Y_MEDIDAS' ? [largo, ancho, alto] : null);
   return {
     pesoKg,
     altoCm,
@@ -161,10 +176,10 @@ export function paqueteSugerido(lineas: LineaPaquete[]): PaqueteSugerido {
     volumenCm3: hayMedidas ? r2(alto * ancho * largo) : null,
     completos,
     sinDatos,
-    shalomTamano:
-      completos && pesoKg !== null && hayMedidas
-        ? tamanoShalomPara(pesoKg, [largo, ancho, alto])
-        : null,
+    sinPeso,
+    shalomTamano,
+    tamanoSegun,
+    excedeShalom: tamanoSegun !== null && shalomTamano === null,
     nroPaquetes: hayPaquetes ? paquetesPropios + (hayCajaComun ? 1 : 0) : null,
   };
 }
