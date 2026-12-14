@@ -433,6 +433,7 @@ model Empresa {
   programaPuntosTienda          ProgramaPuntosTienda?
   configDevolucionesTienda      ConfigDevolucionesTienda?
   avisosStockTienda             AvisoStockTienda[]
+  eventosTienda                 EventoTienda[]
   devolucionesTienda            DevolucionTienda[]
   movimientosPuntosTienda       MovimientoPuntosTienda[]
   promocionesTienda             PromocionTienda[]
@@ -1592,6 +1593,12 @@ model PedidoTienda {
 
   /// Devoluciones y cambios que pidió el comprador (tienda/devoluciones).
   devoluciones DevolucionTienda[]
+
+  /// Analítica (tienda/analitica): de qué canal llegó la visita que compró
+  /// (facebook, instagram, google, tiktok, whatsapp, directo, otro) y el id
+  /// anónimo del navegador, para cruzar el pedido con su embudo.
+  origenVisita String?
+  visitanteId  String?
 
   /// Cuenta del comprador con la que se hizo el pedido (tienda/retencion).
   /// Null = invitado. "Mis pedidos" también muestra los pedidos con su
@@ -4492,4 +4499,35 @@ model AvisoStockTienda {
 
   @@unique([productoId, celular])
   @@index([empresaId, avisadoEn])
+}
+
+enum TipoEventoTienda {
+  VISITA
+  VER_PRODUCTO
+  AGREGAR_CARRITO
+  INICIAR_CHECKOUT
+}
+
+/// Eventos anónimos del embudo de la tienda (tienda/analitica): uno por
+/// visitante, sesión y paso (y producto). La compra no es un evento: sale de
+/// los pedidos. Sin datos personales: `visitanteId` es un id al azar del navegador.
+model EventoTienda {
+  id          Int              @id @default(autoincrement())
+  empresaId   Int
+  empresa     Empresa          @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  tipo        TipoEventoTienda
+  visitanteId String
+  sesionId    String
+  productoId  Int?
+  /// facebook, instagram, google, tiktok, whatsapp, directo u otro.
+  origen      String
+  /// MOVIL o ESCRITORIO.
+  dispositivo String
+  /// sesión:tipo:producto — el mismo paso de la misma sesión cuenta una vez.
+  clave       String
+  creadoEn    DateTime         @default(now())
+
+  @@unique([empresaId, clave])
+  @@index([empresaId, creadoEn])
+  @@index([empresaId, tipo, creadoEn])
 }

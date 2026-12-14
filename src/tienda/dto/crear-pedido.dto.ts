@@ -216,4 +216,18 @@ export class CrearPedidoDto {
   @Min(0)
   @Max(1_000_000)
   puntosCanjear?: number;
+
+  /**
+   * Analítica (tienda/analitica): canal de la visita que compra y el id
+   * anónimo del navegador. No cambian nada del pedido.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  origenVisita?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{8,64}$/)
+  visitanteId?: string;
 }

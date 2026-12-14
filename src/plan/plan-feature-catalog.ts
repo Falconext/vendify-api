@@ -43,7 +43,8 @@ export type PlanFeatureKey =
   | 'tieneGiftCardsTienda'
   | 'tienePuntosTienda'
   | 'tieneDevolucionesTienda'
-  | 'tienePreventaTienda';
+  | 'tienePreventaTienda'
+  | 'tieneAnaliticaTienda';
 
 
 export interface PlanFeatureCatalogItem {
@@ -315,6 +316,15 @@ export const PLAN_FEATURE_CATALOG: PlanFeatureCatalogItem[] = [
       'Vende productos en preventa aunque no tengan stock, con su fecha de llegada, y deja que el comprador pida "Avísame cuando llegue" en un producto agotado: le llega un WhatsApp apenas vuelve el stock.',
     group: 'tienda',
     icon: 'solar:bell-bing-bold-duotone',
+    dependsOn: 'tieneTienda',
+  },
+  {
+    key: 'tieneAnaliticaTienda',
+    label: 'Analítica de conversión',
+    description:
+      'Embudo de la tienda por visitante (visitas → ven productos → agregan al carrito → checkout → compran), por día, por canal (Facebook, Instagram, Google, TikTok, WhatsApp, directo) y dispositivo, y los productos que más se ven y se venden.',
+    group: 'tienda',
+    icon: 'solar:chart-2-bold-duotone',
     dependsOn: 'tieneTienda',
   },
 ];

@@ -40,6 +40,11 @@ const DEVOLUCION_REGLA = { limit: 10, onlyFailed: true };
 const AVISAME_RE = /^\/api\/public\/store\/[^/]+\/products\/\d+\/avisame\/?$/;
 const AVISAME_REGLA = { limit: 10, onlyFailed: false };
 
+// Eventos de analítica: una sesión manda pocos lotes; esto frena a quien
+// quiera inflar las métricas de una tienda desde una IP.
+const EVENTOS_RE = /^\/api\/public\/store\/[^/]+\/eventos\/?$/;
+const EVENTOS_REGLA = { limit: 120, onlyFailed: false };
+
 // Cupones de la tienda: contra la fuerza bruta de códigos. Solo cuentan los
 // intentos con un código que no sirvió (validar responde 200 con
 // `valido: false` y lo marca en `res.locals.cuponRechazado`; un pedido con
@@ -201,9 +206,10 @@ export function authRateLimit() {
     const esLibro = req.method === 'POST' && LIBRO_RECLAMACIONES_RE.test(path);
     const esDevolucion = req.method === 'POST' && DEVOLUCION_RE.test(path);
     const esAvisame = req.method === 'POST' && AVISAME_RE.test(path);
+    const esEventos = req.method === 'POST' && EVENTOS_RE.test(path);
     const esCupon = esIntentoDeCupon(req, path);
     const isSensitive =
-      esLibro || esCupon || esDevolucion || esAvisame || SENSITIVE_PATHS.some((item) => path.startsWith(item));
+      esLibro || esCupon || esDevolucion || esAvisame || esEventos || SENSITIVE_PATHS.some((item) => path.startsWith(item));
     if (!isSensitive) return next();
 
     const ip = clientIp(req);
@@ -223,7 +229,9 @@ export function authRateLimit() {
           ? `${ip}:devolucion-tienda`
           : esAvisame
             ? `${ip}:avisame-tienda`
-            : `${ip}:${path}`;
+            : esEventos
+              ? `${ip}:eventos-tienda`
+              : `${ip}:${path}`;
     const { limit, onlyFailed } = esLibro
       ? LIBRO_RECLAMACIONES_REGLA
       : esCupon
@@ -232,7 +240,9 @@ export function authRateLimit() {
           ? DEVOLUCION_REGLA
           : esAvisame
             ? AVISAME_REGLA
-            : ruleFor(path);
+            : esEventos
+              ? EVENTOS_REGLA
+              : ruleFor(path);
 
     const current = buckets.get(key);
     const count = current && current.resetAt > now ? current.count : 0;

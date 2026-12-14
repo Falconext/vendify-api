@@ -84,6 +84,7 @@ import { GiftCardNoValidaException, GiftCardsTiendaService } from './gift-cards/
 import { PuntosTiendaService } from './puntos/puntos-tienda.service';
 import { PreventaTiendaService } from './preventa/preventa-tienda.service';
 import { pedidoEntregado } from './puntos/puntos-tienda';
+import { normalizarOrigen } from './analitica/analitica-tienda';
 import { repartirGiftCards, sumaGiftCards } from './gift-cards/gift-card-tienda';
 import type { PromocionParaEvaluar } from './promociones/promocion-tienda';
 import {
@@ -3250,6 +3251,9 @@ export class TiendaService {
         saldoPendiente,
         ...(montoGiftCard > 0 ? { montoGiftCard, giftCardsAplicadas: giftCardsAplicadas as unknown as Prisma.InputJsonValue } : {}),
         ...(canjePuntos.puntos > 0 ? { puntosCanjeados: canjePuntos.puntos, descuentoPuntos } : {}),
+        // Analítica: de qué canal llegó (normalizado) y el visitante anónimo.
+        ...(dto.origenVisita ? { origenVisita: normalizarOrigen(dto.origenVisita) } : {}),
+        ...(dto.visitanteId ? { visitanteId: dto.visitanteId } : {}),
         estadoEntrega: 'PENDIENTE',
         estadoEnvio: estadoEnvioInicial,
         agenciaEnvio: envioAgencia?.agenciaEnvio ?? agenciaEnvioInicial,

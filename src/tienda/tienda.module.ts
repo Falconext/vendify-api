@@ -26,6 +26,8 @@ import { DevolucionesTiendaService } from './devoluciones/devoluciones-tienda.se
 import { PreventaTiendaController } from './preventa/preventa-tienda.controller';
 import { PreventaPublicController } from './preventa/preventa-public.controller';
 import { PreventaTiendaService } from './preventa/preventa-tienda.service';
+import { AnaliticaPublicController, AnaliticaTiendaController } from './analitica/analitica-tienda.controller';
+import { AnaliticaTiendaService } from './analitica/analitica-tienda.service';
 import { KardexModule } from '../kardex/kardex.module';
 import { PromocionesTiendaController } from './promociones/promociones-tienda.controller';
 import { PromocionesTiendaService } from './promociones/promociones-tienda.service';
@@ -64,6 +66,8 @@ import { EnvioRetencionService } from './retencion/envio-retencion.service';
     DevolucionesPublicController,
     PreventaTiendaController,
     PreventaPublicController,
+    AnaliticaTiendaController,
+    AnaliticaPublicController,
     // Retención (tienda/retencion): cuenta del comprador, carritos abandonados, popup.
     RetencionPublicController,
     CarritosAbandonadosController,
@@ -77,6 +81,7 @@ import { EnvioRetencionService } from './retencion/envio-retencion.service';
     PuntosTiendaService,
     DevolucionesTiendaService,
     PreventaTiendaService,
+    AnaliticaTiendaService,
     RolesGuard,
     EnvioRetencionService,
     CuentaClienteService,
