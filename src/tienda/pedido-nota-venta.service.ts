@@ -10,6 +10,7 @@ import {
   lineasDeNotaVenta,
   MEDIOS_PAGO_NV,
   textoCuponDelPedido,
+  textoPromocionesDelPedido,
   transportistaDelPedido,
   type MedioPagoNv,
 } from './pedido-nota-venta';
@@ -49,7 +50,7 @@ export class PedidoNotaVentaService {
   ) {
     const pedido = await this.prisma.pedidoTienda.findFirst({
       where: { id: pedidoId, empresaId },
-      include: { items: { include: { producto: { select: { descripcion: true } } } } },
+      include: { items: { include: { producto: { select: { descripcion: true, tipoAfectacionIGV: true } } } } },
     });
     if (!pedido) throw new NotFoundException('Pedido no encontrado');
     if (pedido.comprobanteId) {
@@ -106,8 +107,9 @@ export class PedidoNotaVentaService {
               : `Entrega: ${pedido.clienteDireccion || 'por coordinar'}`
             : 'Recojo en tienda',
           !clienteId ? `Cliente: ${pedido.clienteNombre}${doc ? ` · DNI ${doc}` : ''}` : '',
-          // El descuento ya va repartido en las líneas (lineasDeNotaVenta);
-          // esto deja dicho de dónde salió.
+          // El descuento ya va en las líneas (lineasDeNotaVenta); esto deja
+          // dicho de dónde salió.
+          textoPromocionesDelPedido(pedido),
           textoCuponDelPedido(pedido),
         ]
           .filter(Boolean)

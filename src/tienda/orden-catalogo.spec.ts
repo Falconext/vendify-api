@@ -159,6 +159,7 @@ function armar(
       undefined,
       '',
       false,
+      '',
       undefined,
       '',
       '',
@@ -324,7 +325,7 @@ describe('catálogo · orden en el servidor', () => {
     const { prisma, listar } = armar();
     await listar('precio_asc', { limit: 2, page: 2 });
     const pagina = prisma.producto.findMany.mock.calls.find(
-      (c: any) => c[0].select?.categoria,
+      (c: any) => c[0].where?.id?.in,
     )[0];
     expect(pagina.where).toEqual({ id: { in: [2, 4] }, empresaId: 9 });
   });

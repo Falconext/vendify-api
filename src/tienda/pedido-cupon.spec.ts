@@ -243,6 +243,11 @@ describe('Validar cupón (endpoint público)', () => {
       descuento: 15,
       subtotalElegible: 150,
       envioGratis: false,
+      // Sin promociones que lo excluyan, el cupón queda aplicado.
+      aplicado: true,
+      // Con varios cupones el checkout repinta con esto (tampoco lleva ids).
+      cupones: [{ codigo: 'BIENVENIDA', valido: true, aplicado: true, tipo: 'PORCENTAJE', descuento: 15, envioGratis: false }],
+      descuentoCupon: 15,
     });
   });
 

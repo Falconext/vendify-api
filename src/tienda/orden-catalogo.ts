@@ -17,7 +17,7 @@
  * debe romper la tienda.
  */
 
-import { precioComprador } from './precio-tienda';
+import { ofertaEnFechas, precioComprador } from './precio-tienda';
 
 export const SORTS_CATALOGO = [
   'relevancia',
@@ -81,8 +81,12 @@ const fecha = (v: unknown): Date | null => {
   return Number.isNaN(d.getTime()) ? null : d;
 };
 
-/** Regla única del precio que ve el comprador: ver precio-tienda.ts. */
-export { precioComprador };
+/**
+ * Regla única del precio que ve el comprador y de la vigencia de la oferta:
+ * ver precio-tienda.ts. Se re-exportan para los módulos que ya las importaban
+ * desde aquí (filtros, carritos abandonados, piso de precio del cajero).
+ */
+export { precioComprador, ofertaEnFechas };
 
 const nombre = (p: CandidatoCatalogo) => String(p.descripcion ?? '');
 const comparaNombre = (a: CandidatoCatalogo, b: CandidatoCatalogo) =>

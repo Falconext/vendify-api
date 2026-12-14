@@ -31,7 +31,16 @@ export type PlanFeatureKey =
   // Guías recibidas (Comprobantes → Guías de remisión → Recibidas): la foto de
   // la guía que entrega el cliente con su equipo. El backfill la enciende en
   // los planes Corporativo; el resto, desde Sistema → Planes.
-  | 'tieneGuiasRecibidas';
+  | 'tieneGuiasRecibidas'
+  // ── Tienda virtual: funciones vendibles ────────────────────────────────────
+  // Nacen APAGADAS en todos los planes (no hay fila en PlanFeature ni columna
+  // en Plan): el administrador las enciende plan por plan. El servidor las
+  // relee en cada petición (ver src/tienda/funciones-tienda.ts).
+  | 'tienePromocionesTienda'
+  | 'tieneCuponesAvanzados'
+  | 'tieneRetencionTienda'
+  | 'tienePortadaConfigurable';
+
 
 export interface PlanFeatureCatalogItem {
   key: PlanFeatureKey;
@@ -230,6 +239,43 @@ export const PLAN_FEATURE_CATALOG: PlanFeatureCatalogItem[] = [
       'Pestaña "Recibidas" en Guías de remisión: guarda con foto la guía que entrega el cliente al dejar un equipo para reparar o darle servicio, con su número, fecha y equipo.',
     group: 'operaciones',
     icon: 'solar:document-text-bold-duotone',
+  },
+  // ── Tienda virtual: funciones vendibles ────────────────────────────────────
+  {
+    key: 'tienePromocionesTienda',
+    label: 'Promociones automáticas',
+    description:
+      'Panel Promociones: descuentos automáticos por producto o categoría, compra X lleva Y (2x1, 2do al 50 %), monto fijo por pedido, insignias en la tienda y reporte de ventas por promoción. Los pedidos que ya llevaban promoción no cambian si se apaga.',
+    group: 'tienda',
+    icon: 'solar:tag-price-bold-duotone',
+    dependsOn: 'tieneTienda',
+  },
+  {
+    key: 'tieneCuponesAvanzados',
+    label: 'Cupones avanzados',
+    description:
+      'Lotes de códigos únicos (hasta 10 000 con CSV), dos cupones por pedido (descuento + envío gratis) y reporte de ventas por cupón. El cupón simple (un código, un cupón por pedido) sigue incluido con la tienda.',
+    group: 'tienda',
+    icon: 'solar:ticket-sale-bold-duotone',
+    dependsOn: 'tieneTienda',
+  },
+  {
+    key: 'tieneRetencionTienda',
+    label: 'Retención de clientes',
+    description:
+      'Cuenta del comprador sin contraseña (código por WhatsApp o correo), recordatorios de carrito abandonado con panel de seguimiento y popup de bienvenida con cupón. La baja de avisos sigue funcionando siempre.',
+    group: 'tienda',
+    icon: 'solar:users-group-rounded-bold-duotone',
+    dependsOn: 'tieneTienda',
+  },
+  {
+    key: 'tienePortadaConfigurable',
+    label: 'Portada configurable',
+    description:
+      'Pestaña Secciones del editor en vivo: reordenar y ocultar los bloques de la portada. Sin la función, la portada se ve en el orden de la plantilla.',
+    group: 'tienda',
+    icon: 'solar:widget-5-bold-duotone',
+    dependsOn: 'tieneTienda',
   },
 ];
 

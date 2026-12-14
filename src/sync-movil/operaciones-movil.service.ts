@@ -211,7 +211,8 @@ export class OperacionesMovilService {
           ? this.mensajeInterno(e)
           : String(e?.message ?? 'Error al aplicar la operación');
       this.logger.warn(`[sync-movil] ${op.tipo} ${op.uuid} → ${codigo}: ${mensaje}`);
-      await this.guardar(user, dispositivoId, op, sedeId, realizadoEn, hash, 'ERROR', null, mensaje);
+      const motivo = e instanceof VentaNoPermitidaException ? e.motivo : undefined;
+      await this.guardar(user, dispositivoId, op, sedeId, realizadoEn, hash, 'ERROR', null, mensaje, motivo);
       if (e instanceof VentaNoPermitidaException) {
         // Un aviso por rechazo, no uno por cada reintento con el mismo motivo.
         if (previa?.estado !== 'ERROR' || previa.error !== mensaje) {
@@ -416,6 +417,7 @@ export class OperacionesMovilService {
     estado: 'OK' | 'ERROR' | 'DESCARTADA',
     resultado: any,
     error?: string,
+    motivo?: string,
   ) {
     await this.prisma.operacionSync.upsert({
       where: { uuid: op.uuid },
@@ -430,12 +432,15 @@ export class OperacionesMovilService {
         estado,
         resultado: resultado ?? undefined,
         error: error ?? null,
+        motivo: motivo ?? null,
         payloadHash: hash,
       },
       update: {
         estado,
         resultado: resultado ?? undefined,
         error: error ?? null,
+        // Al aplicarse o fallar por otra causa, el rechazo anterior ya no vale.
+        motivo: motivo ?? null,
         recibidoEn: new Date(),
       },
     });
@@ -514,6 +519,8 @@ export class OperacionesMovilService {
       'DESCARTADA',
       { motivo: dto.motivo, descartadaPor: user.id },
       previa?.error ?? undefined,
+      // Se conserva por qué la había rechazado el servidor.
+      previa?.motivo ?? undefined,
     );
     return { uuid: dto.uuid, estado: 'DESCARTADA' };
   }
@@ -530,7 +537,7 @@ export class OperacionesMovilService {
         orderBy: { recibidoEn: 'desc' },
         take: 50,
         select: {
-          uuid: true, tipo: true, estado: true, error: true, realizadoEn: true,
+          uuid: true, tipo: true, estado: true, error: true, motivo: true, realizadoEn: true,
           recibidoEn: true, dispositivoId: true, sedeId: true, resultado: true,
         },
       }),

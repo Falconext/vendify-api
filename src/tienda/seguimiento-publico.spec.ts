@@ -122,6 +122,28 @@ describe('seguimiento público del pedido', () => {
     expect(r.entrega.agencia).toEqual({ courier: 'Olva Courier', agencia: 'Olva Arequipa', numeroOrden: null, tieneClave: false, estado: null });
   });
 
+  it('cupón y promociones del pedido', () => {
+    const r = seguimientoPublico(
+      base({
+        descuentoCupon: 10,
+        cuponCodigo: 'BIENVENIDA',
+        descuentoPromociones: 15.5,
+        promocionesAplicadas: [
+          { promocionId: 3, nombre: '2x1 polos', descuento: 15.5, lineas: [] },
+          { promocionId: 4, nombre: 'Sin efecto', descuento: 0 },
+        ],
+        total: 74.5,
+      }),
+      null,
+    );
+    expect(r).toMatchObject({
+      descuentoCupon: 10,
+      cuponCodigo: 'BIENVENIDA',
+      descuentoPromociones: 15.5,
+      promociones: [{ nombre: '2x1 polos', descuento: 15.5 }],
+      total: 74.5,
+    });
+  });
   it('cupón del pedido: descuento, código y total cobrado', () => {
     const r = seguimientoPublico(
       base({ descuentoCupon: '10.00', cuponCodigo: 'BIENVENIDA', total: '90.00', subtotal: '100.00' }),
@@ -196,7 +218,8 @@ describe('seguimiento público del pedido', () => {
     );
     for (const k of [
       'codigoSeguimiento', 'estado', 'estadoEntrega', 'tipoEntrega', 'creadoEn', 'subtotal', 'igv', 'total',
-      'costoEnvio', 'descuentoCupon', 'cuponCodigo', 'items', 'empresa', 'sede', 'historialEstados', 'entrega',
+      'costoEnvio', 'descuentoCupon', 'cuponCodigo', 'descuentoPromociones', 'promociones',
+      'items', 'empresa', 'sede', 'historialEstados', 'entrega',
     ]) {
       expect(r).toHaveProperty(k);
     }

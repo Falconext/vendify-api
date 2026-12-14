@@ -16,6 +16,14 @@ import { EnvioDespachoModule } from '../envio-despacho/envio-despacho.module';
 import { PedidoNotaVentaService } from './pedido-nota-venta.service';
 import { CuponesTiendaController } from './cupones/cupones-tienda.controller';
 import { CuponesTiendaService } from './cupones/cupones-tienda.service';
+import { PromocionesTiendaController } from './promociones/promociones-tienda.controller';
+import { PromocionesTiendaService } from './promociones/promociones-tienda.service';
+import { RetencionPublicController } from './retencion/retencion-public.controller';
+import { CarritosAbandonadosController } from './retencion/carritos-abandonados.controller';
+import { CuentaClienteService } from './retencion/cuenta-cliente.service';
+import { CarritosAbandonadosService } from './retencion/carritos-abandonados.service';
+import { SuscripcionService } from './retencion/suscripcion.service';
+import { EnvioRetencionService } from './retencion/envio-retencion.service';
 
 @Module({
   imports: [
@@ -32,8 +40,26 @@ import { CuponesTiendaService } from './cupones/cupones-tienda.service';
     ComprobanteModule,
     EnvioDespachoModule,
   ],
-  controllers: [TiendaController, TiendaPublicController, CuponesTiendaController],
-  providers: [TiendaService, PedidoNotaVentaService, CuponesTiendaService, RolesGuard],
+  controllers: [
+    TiendaController,
+    TiendaPublicController,
+    CuponesTiendaController,
+    PromocionesTiendaController,
+    // Retención (tienda/retencion): cuenta del comprador, carritos abandonados, popup.
+    RetencionPublicController,
+    CarritosAbandonadosController,
+  ],
+  providers: [
+    TiendaService,
+    PedidoNotaVentaService,
+    CuponesTiendaService,
+    PromocionesTiendaService,
+    RolesGuard,
+    EnvioRetencionService,
+    CuentaClienteService,
+    CarritosAbandonadosService,
+    SuscripcionService,
+  ],
   exports: [TiendaService],
 })
 export class TiendaModule {}

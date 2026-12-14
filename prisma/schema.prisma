@@ -422,6 +422,7 @@ model Empresa {
   /// panel invita a las empresas con varias sedes a revisarlo.
   tiendaStockModoElegidoEn      DateTime?
   cuponesTienda                 CuponTienda[]
+  promocionesTienda             PromocionTienda[]
   sireClientSecret        String?
   sireUsuarioSol          String?
   /// Clave SOL cifrada (AES-256-GCM). Nunca se devuelve al frontend.
@@ -468,6 +469,13 @@ model Empresa {
   librosReclamaciones        LibroReclamacion[]
   libroReclamacionContadores LibroReclamacionContador[]
   agendaEventos              AgendaEvento[]
+  // Retención de la tienda virtual (src/tienda/retencion).
+  clientesTienda          ClienteTienda[]
+  codigosAccesoTienda     CodigoAccesoTienda[]
+  carritosAbandonados     CarritoAbandonadoTienda[]
+  suscriptoresTienda      SuscriptorTienda[]
+  bajasMensajesTienda     BajaMensajesTienda[]
+  configRetencionTienda   ConfigRetencionTienda?
 
   @@index([providerToken])
   @@index([slugTienda])
@@ -1529,8 +1537,31 @@ model PedidoTienda {
   cuponCodigo    String?
   descuentoCupon Decimal      @default(0) @db.Decimal(10, 2)
 
+  /// Promociones automáticas (tienda/promociones): `total` = subtotal −
+  /// descuentoPromociones − descuentoCupon + envío. El descuento de cada línea
+  /// queda en ItemPedidoTienda.descuentoPromocion (el comprobante lo pliega en
+  /// el precio de esa línea) y el desglose para auditar en `promocionesAplicadas`.
+  /// `promocionIds` sirve para contar usos y saber si una promo ya tiene pedidos.
+  descuentoPromociones Decimal @default(0) @db.Decimal(10, 2)
+  promocionesAplicadas Json?
+  promocionIds         Int[]   @default([])
+  /// Hasta dos cupones: `cuponIds` cuenta los usos de todos y
+  /// `cuponesAplicados` = [{ cuponId, codigo, tipo, descuento, envioGratis }].
+  /// `cuponId`/`cuponCodigo` siguen siendo el primero y `descuentoCupon` la suma.
+  cuponIds         Int[] @default([])
+  cuponesAplicados Json?
+
+  /// Cuenta del comprador con la que se hizo el pedido (tienda/retencion).
+  /// Null = invitado. "Mis pedidos" también muestra los pedidos con su
+  /// celular o correo verificados, aunque se hayan hecho sin cuenta.
+  clienteTiendaId Int?
+  clienteTienda   ClienteTienda? @relation(fields: [clienteTiendaId], references: [id], onDelete: SetNull)
+
   @@index([empresaId, estado])
+  @@index([clienteTiendaId])
   @@index([cuponId])
+  @@index([cuponIds], type: Gin)
+  @@index([promocionIds], type: Gin)
   @@index([empresaId, estadoEntrega])
   @@index([empresaId, estadoEnvio])
   @@index([creadoEn])
@@ -1549,6 +1580,8 @@ model ItemPedidoTienda {
   comboId       Int?
   comboSnapshot String?
   esCombo       Boolean      @default(false)
+  /// Lo que las promociones descontaron de esta línea (unidades gratis o rebajadas).
+  descuentoPromocion Decimal @default(0) @db.Decimal(10, 2)
   combo         Combo?       @relation(fields: [comboId], references: [id])
   pedido        PedidoTienda @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
   producto      Producto     @relation(fields: [productoId], references: [id])
@@ -2276,11 +2309,93 @@ model CuponTienda {
   alcance           AlcanceCuponTienda @default(TODO)
   categoriaIds      Int[]              @default([])
   productoIds       Int[]              @default([])
+  /// Combinación (cupon-tienda.ts → motivoNoCombinables): con promociones
+  /// automáticas, con otro cupón de descuento y con un cupón de envío gratis.
+  combinaConPromociones Boolean          @default(true)
+  combinaConCupones     Boolean          @default(false)
+  combinaConEnvioGratis Boolean          @default(true)
+  /// Lote de códigos únicos: la fila padre (`esLote`) guarda las reglas y no
+  /// se canjea; cada código es una fila hija con `cuponPadreId` (así la
+  /// unicidad por empresa la garantiza el mismo índice) y sus propios usos.
+  esLote            Boolean            @default(false)
+  /// Del padre: { prefijo, longitud, cantidad, usosPorCodigo }.
+  loteConfig        Json?
+  cuponPadreId      Int?
+  cuponPadre        CuponTienda?       @relation("LoteCuponTienda", fields: [cuponPadreId], references: [id], onDelete: Cascade)
+  codigosLote       CuponTienda[]      @relation("LoteCuponTienda")
   creadoEn          DateTime           @default(now())
   actualizadoEn     DateTime           @updatedAt
   pedidos           PedidoTienda[]
 
   @@unique([empresaId, codigo])
+  @@index([empresaId, activo])
+  @@index([cuponPadreId])
+}
+
+enum TipoPromocionTienda {
+  AUTOMATICO_PORCENTAJE
+  AUTOMATICO_MONTO
+  COMPRA_X_LLEVA_Y
+  /// Monto fijo del pedido entero ("S/ 20 en compras desde S/ 150").
+  AUTOMATICO_MONTO_PEDIDO
+}
+
+enum BeneficioPromocionTienda {
+  GRATIS
+  PORCENTAJE
+  PRECIO_FIJO
+}
+
+enum AlcancePromocionTienda {
+  TODO
+  CATEGORIAS
+  PRODUCTOS
+}
+
+/// Promoción automática de la tienda (sin código): descuento por porcentaje o
+/// monto, o "compra X, lleva Y". Las reglas viven en tienda/promociones.
+model PromocionTienda {
+  id                 Int                      @id @default(autoincrement())
+  empresaId          Int
+  empresa            Empresa                  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  /// Lo que ve el comprador ("2x1 en polos").
+  nombre             String
+  /// Nota interna del dueño.
+  descripcion        String?
+  tipo               TipoPromocionTienda
+  activo             Boolean                  @default(true)
+  /// Desempate cuando dos promos ahorran lo mismo: gana la mayor.
+  prioridad          Int                      @default(0)
+  /// Vigencia en hora de Lima (00:00 del inicio a 23:59:59.999 del fin).
+  fechaInicio        DateTime?
+  fechaFin           DateTime?
+  /// AUTOMATICO_PORCENTAJE: % (1–100). AUTOMATICO_MONTO: soles por unidad.
+  /// COMPRA_X_LLEVA_Y: % de descuento (PORCENTAJE) o precio (PRECIO_FIJO) de lo que se lleva.
+  valor              Decimal                  @default(0) @db.Decimal(10, 2)
+  /// Subtotal bruto del carrito mínimo para activarla.
+  montoMinimo        Decimal?                 @db.Decimal(10, 2)
+  /// Pedidos (no cancelados) que pueden llevarla.
+  usosMaximos        Int?
+  combinableConCupon Boolean                  @default(false)
+  /// AUTOMATICO_MONTO_PEDIDO: ¿se suma a las promos de línea o compite con ellas?
+  combinableConPromociones Boolean            @default(true)
+  /// Automático: a qué aplica. Compra X lleva Y: lo que hay que comprar.
+  alcance            AlcancePromocionTienda   @default(TODO)
+  categoriaIds       Int[]                    @default([])
+  productoIds        Int[]                    @default([])
+  cantidadCompra     Int                      @default(1)
+  cantidadLleva      Int                      @default(1)
+  /// Lo que se lleva es de lo mismo que se compra (2x1, 3x2).
+  llevaIgualCompra   Boolean                  @default(true)
+  llevaAlcance       AlcancePromocionTienda   @default(TODO)
+  llevaCategoriaIds  Int[]                    @default([])
+  llevaProductoIds   Int[]                    @default([])
+  beneficio          BeneficioPromocionTienda @default(GRATIS)
+  /// Veces que se aplica en un mismo pedido (null = sin tope).
+  maxAplicaciones    Int?
+  creadoEn           DateTime                 @default(now())
+  actualizadoEn      DateTime                 @updatedAt
+
   @@index([empresaId, activo])
 }
 
@@ -3581,6 +3696,9 @@ model OperacionSync {
   estado        String // OK | ERROR | DESCARTADA
   resultado     Json? // { comprobanteId, serie, correlativo, movimientoCajaId, avisos }
   error         String?
+  /// Por qué el servidor rechazó la venta (VentaNoPermitidaException):
+  /// PRECIO_BLOQUEADO | DESCUENTO_BLOQUEADO | SEDE_SIN_VENTA. Null en el resto.
+  motivo        String?
   payloadHash   String // sha256 del payload: mismo uuid con otro hash => 409
   empresa       Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
 
@@ -3946,4 +4064,189 @@ model BajaSunat {
   @@unique([empresaId, tipo, fechaGeneracion, correlativo])
   @@index([comprobanteId])
   @@index([estado])
+}
+
+// ── Retención de la tienda virtual (src/tienda/retencion) ──────────────────
+// Cuenta del comprador sin contraseña, carritos abandonados con consentimiento
+// y suscriptores del popup de bienvenida. Nada de esto toca al personal: la
+// sesión del comprador es otro token, con otra clave, que solo abre
+// /public/store/:slug/cuenta/*.
+
+/// Comprador registrado en UNA tienda (la misma persona en otra tienda es
+/// otra cuenta). Entra con un código de un solo uso; `celular` y `email`
+/// solo dan acceso a pedidos si están verificados.
+model ClienteTienda {
+  id                  Int       @id @default(autoincrement())
+  empresaId           Int
+  empresa             Empresa   @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  nombre              String?
+  /// Últimos 9 dígitos (celular peruano).
+  celular             String?
+  celularVerificadoEn DateTime?
+  /// En minúsculas.
+  email               String?
+  emailVerificadoEn   DateTime?
+  /// DNI/CE/RUC opcional para precargar el checkout. No se usa para dar
+  /// acceso a pedidos: nadie lo verifica.
+  documento           String?
+  /// Consentimiento para el recordatorio de carrito abandonado.
+  avisosCarrito       Boolean   @default(false)
+  avisosCarritoEn     DateTime?
+  /// Subirlo invalida todas las sesiones abiertas (cerrar sesión en todos).
+  sesionVersion       Int       @default(0)
+  ultimoAccesoEn      DateTime?
+  creadoEn            DateTime  @default(now())
+  actualizadoEn       DateTime  @updatedAt
+  direcciones         DireccionClienteTienda[]
+  pedidos             PedidoTienda[]
+  carritos            CarritoAbandonadoTienda[]
+
+  @@unique([empresaId, celular])
+  @@unique([empresaId, email])
+}
+
+model DireccionClienteTienda {
+  id              Int           @id @default(autoincrement())
+  clienteTiendaId Int
+  cliente         ClienteTienda @relation(fields: [clienteTiendaId], references: [id], onDelete: Cascade)
+  etiqueta        String?
+  direccion       String
+  referencia      String?
+  predeterminada  Boolean       @default(false)
+  creadoEn        DateTime      @default(now())
+  actualizadoEn   DateTime      @updatedAt
+
+  @@index([clienteTiendaId])
+}
+
+enum CanalRetencionTienda {
+  WHATSAPP
+  EMAIL
+}
+
+/// Código de acceso de un solo uso (OTP). Solo se guarda su hash.
+model CodigoAccesoTienda {
+  id         Int                  @id @default(autoincrement())
+  empresaId  Int
+  empresa    Empresa              @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  canal      CanalRetencionTienda
+  /// Celular (9 dígitos) o correo normalizado.
+  destino    String
+  codigoHash String
+  intentos   Int                  @default(0)
+  expiraEn   DateTime
+  usadoEn    DateTime?
+  /// Hash de la IP (no la IP): sirve para el límite y no identifica a nadie.
+  ipHash     String?
+  creadoEn   DateTime             @default(now())
+
+  @@index([empresaId, destino, creadoEn])
+  @@index([ipHash, creadoEn])
+  @@index([creadoEn])
+}
+
+enum EstadoCarritoAbandonado {
+  /// Guardado, esperando las horas configuradas.
+  PENDIENTE
+  /// Ya se le mandó al menos un recordatorio.
+  RECORDADO
+  /// Compró después de un recordatorio.
+  RECUPERADO
+  /// Compró antes de que hiciera falta recordarle.
+  COMPRADO
+  /// Pidió no recibir más avisos.
+  BAJA
+  /// Pasó la ventana sin compra.
+  VENCIDO
+}
+
+/// Carrito guardado en el servidor SOLO con consentimiento explícito
+/// ("Avísame si dejo mi carrito") o por una cuenta que lo aceptó.
+model CarritoAbandonadoTienda {
+  id                   Int                     @id @default(autoincrement())
+  empresaId            Int
+  empresa              Empresa                 @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  /// Hash del token con el que el navegador actualiza este carrito.
+  tokenHash            String                  @unique
+  clienteTiendaId      Int?
+  cliente              ClienteTienda?          @relation(fields: [clienteTiendaId], references: [id], onDelete: Cascade)
+  canal                CanalRetencionTienda
+  nombre               String?
+  celular              String?
+  email                String?
+  /// Líneas saneadas: [{ productoId, cantidad, varianteId?, presentacionCodigo?, descripcion, precioUnitario, imagenUrl? }].
+  items                Json
+  unidades             Int                     @default(0)
+  /// Con precios del servidor al guardar.
+  subtotal             Decimal                 @default(0) @db.Decimal(10, 2)
+  estado               EstadoCarritoAbandonado @default(PENDIENTE)
+  /// Prueba del consentimiento: cuándo y con qué texto.
+  consentimientoEn     DateTime
+  consentimientoTexto  String
+  recordatorios        Int                     @default(0)
+  ultimoRecordatorioEn DateTime?
+  ultimoError          String?
+  /// Abrió el enlace de recuperación.
+  abiertoEn            DateTime?
+  recuperadoEn         DateTime?
+  pedidoId             Int?
+  /// Última vez que cambió el carrito: desde aquí se cuentan las horas.
+  actividadEn          DateTime                @default(now())
+  creadoEn             DateTime                @default(now())
+  actualizadoEn        DateTime                @updatedAt
+
+  @@index([empresaId, estado])
+  @@index([estado, actividadEn])
+  @@index([empresaId, celular])
+  @@index([empresaId, email])
+}
+
+/// Contacto captado por el popup de bienvenida (con consentimiento).
+model SuscriptorTienda {
+  id                  Int       @id @default(autoincrement())
+  empresaId           Int
+  empresa             Empresa   @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  email               String?
+  celular             String?
+  nombre              String?
+  origen              String    @default("POPUP")
+  consentimientoEn    DateTime
+  consentimientoTexto String
+  /// Cupón entregado (el existente o el de un solo uso creado para él).
+  cuponId             Int?
+  cuponCodigo         String?
+  bajaEn              DateTime?
+  creadoEn            DateTime  @default(now())
+
+  @@unique([empresaId, email])
+  @@unique([empresaId, celular])
+}
+
+/// "No me escriban más" por correo (la baja por WhatsApp vive en
+/// LeadBajaAvisos, la misma que respeta la IA de Ventas).
+model BajaMensajesTienda {
+  id        Int      @id @default(autoincrement())
+  empresaId Int
+  empresa   Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  /// Correo en minúsculas.
+  destino   String
+  motivo    String?
+  creadoEn  DateTime @default(now())
+
+  @@unique([empresaId, destino])
+}
+
+/// Configuración de los recordatorios de carrito abandonado.
+model ConfigRetencionTienda {
+  id                    Int      @id @default(autoincrement())
+  empresaId             Int      @unique
+  empresa               Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  carritoActivo         Boolean  @default(false)
+  /// Horas sin actividad antes del primer recordatorio (1–48).
+  carritoHoras          Int      @default(2)
+  /// Segundo recordatorio a las 24 h (opcional).
+  carritoSegundo        Boolean  @default(false)
+  /// Cupón que va en el recordatorio (opcional; debe estar activo y vigente).
+  carritoCuponId        Int?
+  actualizadoEn         DateTime @updatedAt
 }

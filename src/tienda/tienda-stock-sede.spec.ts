@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import { TiendaService } from './tienda.service';
 import { MENSAJES_STOCK_TIENDA } from './stock-tienda';
+import { planConFunciones } from './funciones-tienda.mock';
 
 const CENTRO = {
   id: 1,
@@ -206,6 +207,7 @@ function armar(
       findMany: jest.fn().mockResolvedValue([]),
     },
     historialEstadoPedido: { create: jest.fn().mockResolvedValue({}) },
+    promocionTienda: { findMany: jest.fn().mockResolvedValue([]) },
     pedidoTienda: {
       create: jest.fn().mockImplementation(({ data }: any) => {
         Object.assign(creado, data);
@@ -260,7 +262,7 @@ function armar(
     obtenerDisenoPorEmpresa: jest.fn().mockResolvedValue({}),
   };
   const service = new TiendaService(prisma, s3, diseno, noop, noop, noop, noop);
-  return { service, prisma, creado, actualizado };
+  return { service, prisma, creado, actualizado, diseno };
 }
 
 const pedido = (items: any[], extra: any = {}) =>
@@ -295,6 +297,7 @@ describe('Tienda por sede · catálogo', () => {
       undefined,
       '',
       false,
+      '',
       '2',
     );
     expect(stockDe(r, 7).stock).toBe(2);
@@ -312,6 +315,7 @@ describe('Tienda por sede · catálogo', () => {
       undefined,
       '',
       false,
+      '',
       '2',
     );
     expect(stockDe(r, 7)).toMatchObject({ stock: 8, vendible: true });
@@ -349,6 +353,7 @@ describe('Tienda por sede · catálogo', () => {
       undefined,
       '',
       false,
+      '',
       '2',
     );
     const whereListado = prisma.producto.count.mock.calls[1][0].where;
@@ -356,6 +361,7 @@ describe('Tienda por sede · catálogo', () => {
     await service.obtenerCategoriasTienda('krezka', '2');
     await service.obtenerMarcasTienda('krezka', '2');
     await service.obtenerRangoPreciosTienda('krezka', '2');
+    // El rango sale del universo del catálogo (precio del comprador).
     const [cats, marcas, precios] = prisma.producto.findMany.mock.calls
       .slice(-3)
       .map((c: any[]) => c[0].where);
@@ -649,6 +655,35 @@ describe('Tienda por sede · combos y tienda pública', () => {
   });
 });
 
+describe('GET tienda · funciones vendibles del plan', () => {
+  const DISENO = {
+    plantillaId: 'maison',
+    esencialLooksHidden: true,
+    secciones: [{ id: 'looks', visible: false, orden: 0 }],
+    popupBienvenida: { activo: true },
+  };
+
+  it('plan sin funciones: todas en false y el diseño sin secciones ni popup (ni las filas del plan)', async () => {
+    const { service, diseno } = armar();
+    diseno.obtenerDisenoPorEmpresa.mockResolvedValue(DISENO);
+    const t: any = await service.obtenerTiendaPorSlug('krezka');
+    expect(t.funciones).toEqual({ promociones: false, cuponesAvanzados: false, retencion: false, portadaConfigurable: false });
+    expect(t.diseno).toEqual({ plantillaId: 'maison', esencialLooksHidden: true });
+    expect(t.plan).toEqual({ tieneTienda: true });
+  });
+
+  it('plan con todo: el diseño sale completo', async () => {
+    const { service, diseno, prisma } = armar();
+    diseno.obtenerDisenoPorEmpresa.mockResolvedValue(DISENO);
+    const empresa = await prisma.empresa.findUnique();
+    prisma.empresa.findUnique.mockResolvedValue({ ...empresa, plan: planConFunciones() });
+    const t: any = await service.obtenerTiendaPorSlug('krezka');
+    expect(t.funciones).toEqual({ promociones: true, cuponesAvanzados: true, retencion: true, portadaConfigurable: true });
+    expect(t.diseno).toEqual(DISENO);
+    expect(t.plan).toEqual({ tieneTienda: true });
+  });
+});
+
 describe('Tienda por sede · vincular comprobante del punto de venta', () => {
   it('pedido de Norte y comprobante de Centro → 409', async () => {
     const { service, prisma } = armar({
@@ -784,14 +819,21 @@ describe('Facetas de precio · precio que ve el comprador (precio-tienda.ts)', (
     );
   };
 
-  it('el rango usa la oferta vigente (y una vencida no cuenta)', async () => {
+  // Un servicio por escenario: el universo del catálogo se cachea unos
+  // segundos por tienda (filtros-catalogo), así que el mismo servicio
+  // devolvería el catálogo anterior.
+  const rango = async (productos: any[]) => {
     const { service, prisma } = armar();
-    conCatalogo(prisma, conOferta);
-    await expect(service.obtenerRangoPreciosTienda('krezka')).resolves.toEqual({ min: 15, max: 20 });
-    conCatalogo(prisma, [{ ...conOferta[0], fechaFinOferta: new Date(Date.now() - 1000) }, conOferta[1]]);
-    await expect(service.obtenerRangoPreciosTienda('krezka')).resolves.toEqual({ min: 20, max: 50 });
-    conCatalogo(prisma, []);
-    await expect(service.obtenerRangoPreciosTienda('krezka')).resolves.toEqual({ min: 0, max: 1000 });
+    conCatalogo(prisma, productos);
+    return service.obtenerRangoPreciosTienda('krezka');
+  };
+
+  it('el rango usa la oferta vigente (y una vencida no cuenta)', async () => {
+    await expect(rango(conOferta)).resolves.toEqual({ min: 15, max: 20 });
+    await expect(
+      rango([{ ...conOferta[0], fechaFinOferta: new Date(Date.now() - 1000) }, conOferta[1]]),
+    ).resolves.toEqual({ min: 20, max: 50 });
+    await expect(rango([])).resolves.toEqual({ min: 0, max: 1000 });
   });
 
   it('minPrice/maxPrice filtran por el precio con oferta, no por el regular', async () => {

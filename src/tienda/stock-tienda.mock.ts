@@ -39,5 +39,7 @@ export function prismaStockUnaSede() {
     },
     reserva: { groupBy: jest.fn().mockResolvedValue([]) },
     ubigeo: { findMany: jest.fn().mockResolvedValue([]) },
+    // Tienda sin promociones activas (tienda/promociones): el pedido de siempre.
+    promocionTienda: { findMany: jest.fn().mockResolvedValue([]) },
   };
 }

@@ -32,17 +32,29 @@ const fecha = (v: unknown): Date | null => {
   return Number.isNaN(d.getTime()) ? null : d;
 };
 
+/**
+ * ¿La oferta está dentro de sus fechas? Ambas son opcionales. Es la regla de
+ * vigencia de la tienda, el SEO, el ERP y el piso de precio del cajero.
+ */
+export function ofertaEnFechas(
+  inicioOferta: unknown,
+  finOferta: unknown,
+  ahora = new Date(),
+): boolean {
+  const inicio = fecha(inicioOferta);
+  const fin = fecha(finOferta);
+  if (inicio && inicio > ahora) return false;
+  if (fin && fin < ahora) return false;
+  return true;
+}
+
 /** La oferta de `p` está vigente en `ahora` y es una rebaja real. */
 export function ofertaVigente(p: PrecioConOferta, ahora = new Date()): boolean {
   const regular = Number(p.precioUnitario ?? 0) || 0;
   if (p.precioOferta == null) return false;
   const oferta = Number(p.precioOferta);
   if (!(oferta > 0) || !(oferta < regular)) return false;
-  const inicio = fecha(p.fechaInicioOferta);
-  const fin = fecha(p.fechaFinOferta);
-  if (inicio && inicio > ahora) return false;
-  if (fin && fin < ahora) return false;
-  return true;
+  return ofertaEnFechas(p.fechaInicioOferta, p.fechaFinOferta, ahora);
 }
 
 /** Oferta vigente o, si no la hay, el precio regular. */

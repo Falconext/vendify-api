@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import type { NextFunction, Request, Response } from 'express';
 import { alertaDeBloqueo, avisarAlEquipo } from '../../alertas/alertas';
 
@@ -37,12 +38,18 @@ const CUPON_VALIDAR_RE = /^\/api\/public\/store\/[^/]+\/cupon\/validar\/?$/;
 const PEDIDO_TIENDA_RE = /^\/api\/public\/store\/[^/]+\/orders\/?$/;
 const CUPON_REGLA = { limit: 20, onlyFailed: true };
 
+// Cotizar el carrito (promociones) acepta un cupón: con código, cuenta igual.
+const COTIZAR_CARRITO_RE = /^\/api\/public\/store\/[^/]+\/carrito\/cotizar\/?$/;
+
 function esIntentoDeCupon(req: Request, path: string): boolean {
   if (req.method !== 'POST') return false;
   if (CUPON_VALIDAR_RE.test(path)) return true;
-  if (!PEDIDO_TIENDA_RE.test(path)) return false;
-  const codigo = (req.body as { cuponCodigo?: unknown } | undefined)?.cuponCodigo;
-  return typeof codigo === 'string' && codigo.trim().length > 0;
+  if (!PEDIDO_TIENDA_RE.test(path) && !COTIZAR_CARRITO_RE.test(path)) return false;
+  const body = req.body as { cuponCodigo?: unknown; cuponCodigos?: unknown } | undefined;
+  const codigo = body?.cuponCodigo;
+  if (typeof codigo === 'string' && codigo.trim().length > 0) return true;
+  // Hasta dos cupones por pedido: con cualquiera, cuenta como intento.
+  return Array.isArray(body?.cuponCodigos) && body.cuponCodigos.some((c) => typeof c === 'string' && c.trim().length > 0);
 }
 
 // Regla por ruta.
@@ -73,14 +80,69 @@ function claveDeCuenta(req: Request): string | null {
   return `cuenta:${email.trim().toLowerCase()}`;
 }
 
-// La IP sale del primer x-forwarded-for. El proxy público de Railway reemplaza lo
-// que manda el cliente, y `trust proxy` con otro salto podría juntar a todos los
-// usuarios en una sola IP y bloquearlos a la vez: no cambiar sin probarlo en Railway.
-export function clientIp(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (Array.isArray(forwarded)) return forwarded[0] ?? req.ip ?? 'unknown';
-  if (forwarded) return forwarded.split(',')[0]?.trim() || req.ip || 'unknown';
-  return req.ip || req.socket.remoteAddress || 'unknown';
+/**
+ * ¿Corre detrás del edge de Railway? Railway inyecta estas variables en cada
+ * servicio (https://docs.railway.com/reference/variables#railway-provided-variables).
+ */
+export function detrasDeRailway(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !!(
+    env.RAILWAY_ENVIRONMENT_NAME ||
+    env.RAILWAY_ENVIRONMENT ||
+    env.RAILWAY_PROJECT_ID
+  );
+}
+
+/**
+ * Saltos de proxy en los que confía Express (`app.set('trust proxy', N)`).
+ * `TRUST_PROXY_HOPS` lo fija a mano; si no, 1 detrás de Railway (su edge) y 0
+ * sin proxy: así en local `req.ip` es la conexión real y un `X-Forwarded-For`
+ * inventado no cambia nada.
+ */
+export function saltosDeProxy(env: NodeJS.ProcessEnv = process.env): number {
+  const manual = Number.parseInt(String(env.TRUST_PROXY_HOPS ?? ''), 10);
+  if (Number.isInteger(manual) && manual >= 0) return manual;
+  return detrasDeRailway(env) ? 1 : 0;
+}
+
+function cabecera(req: Request, nombre: string): string | null {
+  const v = req.headers[nombre];
+  const s = (Array.isArray(v) ? v[0] : v)?.trim();
+  return s || null;
+}
+
+/**
+ * IP del cliente para los límites anti fuerza bruta (login, cupones, libro).
+ *
+ * Antes se tomaba el PRIMER valor de `X-Forwarded-For` en cualquier entorno:
+ * si un proxy agrega la IP al final (lo normal), el primer valor lo escribe el
+ * cliente y bastaba cambiarlo en cada intento para no llegar nunca al límite.
+ *
+ * Detrás de Railway la fuente es `X-Real-IP`: la documentación pública de
+ * Railway la nombra como la cabecera "for identifying client's remote IP"
+ * (https://docs.railway.com/networking/public-networking/specs-and-limits) y
+ * su equipo confirma que el edge la sobrescribe en cada pedido HTTP, igual que
+ * `X-Forwarded-For`, aunque no lo garantiza como contrato
+ * (https://station.railway.com/questions/need-authoritative-client-ip-proxy-tru-090eac86,
+ * respuesta de staff del 05-10-2026; y "X-Real-IP ... single source of truth
+ * for the connecting IP" en
+ * https://station.railway.com/questions/security-critical-questions-on-edge-prox-8fddd775).
+ * Se prefiere a contar saltos de `X-Forwarded-For` porque Railway avisa que
+ * puede sumar un salto interno: con `trust proxy` mal contado todos los
+ * usuarios caerían en una sola IP y se bloquearían a la vez. Si faltara
+ * `X-Real-IP`, se usa el primer `X-Forwarded-For`, que ese mismo edge reescribe.
+ *
+ * Fuera de Railway se usa `req.ip`, que Express calcula con `trust proxy`
+ * (ver `saltosDeProxy`): toma el valor que agregó el último proxy confiable,
+ * nunca uno que mandó el cliente.
+ */
+export function clientIp(req: Request, env: NodeJS.ProcessEnv = process.env): string {
+  if (detrasDeRailway(env)) {
+    const real = cabecera(req, 'x-real-ip');
+    if (real && isIP(real)) return real;
+    const primero = cabecera(req, 'x-forwarded-for')?.split(',')[0]?.trim();
+    if (primero && isIP(primero)) return primero;
+  }
+  return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
 // En desarrollo local (loopback) no aplicamos el límite. Se mira la conexión real,

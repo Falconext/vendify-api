@@ -17,7 +17,22 @@ export interface ItemDePedido {
   subtotal: unknown;
   esCombo?: boolean | null;
   comboId?: number | null;
-  producto?: { descripcion?: string | null } | null;
+  /** Lo que las promociones le descontaron a esta línea (2x1, 2do al 50 %…). */
+  descuentoPromocion?: unknown;
+  producto?: { descripcion?: string | null; tipoAfectacionIGV?: string | null } | null;
+}
+
+/**
+ * Afectación gratuita (Catálogo 07) de una línea que la promo regala entera:
+ * gravado → 15 bonificación, exonerado → 21, inafecto → 31 retiro por
+ * bonificación. Una línea gravada a precio 0 no la acepta SUNAT al pasar la
+ * nota a boleta/factura; la bonificación es como el sistema ya emite regalos.
+ */
+export function afectacionGratuitaDe(afectacion: unknown): string {
+  const a = String(afectacion ?? '10');
+  if (a === '20') return '21';
+  if (a === '30') return '31';
+  return '15';
 }
 
 export interface PedidoParaNv {
@@ -35,32 +50,60 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /**
  * Líneas de la nota. El unitario sale del subtotal de cada línea (respeta
- * precios especiales del pedido) y, si el pedido tuvo un descuento global
- * (cupón), se reparte en proporción para que la nota cierre en el total del
- * pedido. El envío que paga el cliente va como una línea más, igual que en
- * el resto del sistema (`aplicacionMontoCliente: ITEM_ENVIO`).
+ * precios especiales del pedido):
+ *  - las promociones (2x1, 2do al 50 %) son descuentos POR LÍNEA: bajan solo
+ *    el precio de la línea que tuvo las unidades gratis o rebajadas;
+ *  - lo que falte para cerrar en el total del pedido (el cupón) se reparte
+ *    en proporción entre las líneas ya rebajadas, como un descuento global.
+ * Así la base imponible y el IGV de cada afectación bajan con su propio
+ * descuento (un exonerado gratis no baja el IGV de un gravado). Con
+ * promociones, cada línea lleva su precio de lista (`precioUnitarioOriginal`)
+ * para que el ticket muestre el ahorro. El envío que paga el cliente va como
+ * una línea más, igual que en el resto del sistema
+ * (`aplicacionMontoCliente: ITEM_ENVIO`).
  */
 export function lineasDeNotaVenta(pedido: PedidoParaNv): Array<Record<string, unknown>> {
   const envio = r2(num(pedido.costoEnvio));
-  const bruto = pedido.items.reduce((a, i) => a + num(i.subtotal), 0);
+  const subtotales = pedido.items.map((i) => {
+    const cantidad = Math.max(1, Number(i.cantidad) || 1);
+    return num(i.subtotal) || num(i.precioUnit) * cantidad;
+  });
+  const promos = pedido.items.map((i, idx) => Math.min(Math.max(0, r2(num(i.descuentoPromocion))), subtotales[idx]));
+  const conPromos = promos.some((d) => d > 0);
+  const netas = subtotales.map((s, idx) => s - promos[idx]);
+  const bruto = netas.reduce((a, n) => a + n, 0);
   const productos = r2(num(pedido.total) - envio);
   const descuento = Math.max(0, r2(bruto - productos));
 
+  const ultimaConValor = netas.reduce((u, n, idx) => (n > 0.005 ? idx : u), pedido.items.length - 1);
   let repartido = 0;
   const lineas: Array<Record<string, unknown>> = pedido.items.map((i, idx) => {
     const cantidad = Math.max(1, Number(i.cantidad) || 1);
-    const subtotal = num(i.subtotal) || num(i.precioUnit) * cantidad;
-    const esUltima = idx === pedido.items.length - 1;
+    const neta = netas[idx];
+    // El céntimo que sobra del reparto va a la última línea que todavía vale algo.
+    const esUltima = idx === ultimaConValor;
     const rebaja = esUltima
       ? r2(descuento - repartido)
       : bruto > 0
-        ? r2((descuento * subtotal) / bruto)
+        ? r2((descuento * neta) / bruto)
         : 0;
     repartido = r2(repartido + rebaja);
-    const unitario = Math.max(0, Math.round(((subtotal - rebaja) / cantidad) * 1e6) / 1e6);
+    const unitario = Math.max(0, Math.round(((neta - rebaja) / cantidad) * 1e6) / 1e6);
+    const precioLista = Math.round((subtotales[idx] / cantidad) * 1e6) / 1e6;
+    // Regalada entera (el regalo, el gratis de un 2x1 en su propia línea): sale
+    // como bonificación con su valor referencial, no como gravado a S/ 0.
+    if (promos[idx] > 0 && promos[idx] >= subtotales[idx] - 0.005 && !(i.esCombo && i.comboId)) {
+      return {
+        productoId: i.productoId,
+        cantidad,
+        nuevoValorUnitario: precioLista,
+        tipoAfectacionIGV: afectacionGratuitaDe(i.producto?.tipoAfectacionIGV),
+      };
+    }
+    const lista = conPromos ? { precioUnitarioOriginal: precioLista } : {};
     return i.esCombo && i.comboId
-      ? { comboId: i.comboId, productoId: null, descripcion: i.producto?.descripcion ?? undefined, cantidad, nuevoValorUnitario: unitario }
-      : { productoId: i.productoId, cantidad, nuevoValorUnitario: unitario };
+      ? { comboId: i.comboId, productoId: null, descripcion: i.producto?.descripcion ?? undefined, cantidad, nuevoValorUnitario: unitario, ...lista }
+      : { productoId: i.productoId, cantidad, nuevoValorUnitario: unitario, ...lista };
   });
 
   if (envio > 0) {
@@ -106,13 +149,45 @@ export function transportistaDelPedido(p: PedidoParaNv): string {
   return 'PROPIOS';
 }
 
-/** "Cupón BIENVENIDA: −S/ 10.00" para las observaciones; vacío sin cupón. */
-export function textoCuponDelPedido(p: { cuponCodigo?: string | null; descuentoCupon?: unknown }): string {
+/**
+ * "Cupón BIENVENIDA: −S/ 10.00" para las observaciones; vacío sin cupón. Con
+ * dos cupones, una línea por cupón (del desglose `cuponesAplicados`).
+ */
+export function textoCuponDelPedido(p: {
+  cuponCodigo?: string | null;
+  descuentoCupon?: unknown;
+  cuponesAplicados?: unknown;
+}): string {
+  const lista = Array.isArray(p.cuponesAplicados) ? p.cuponesAplicados : [];
+  if (lista.length > 1) {
+    return lista
+      .map((a) => {
+        const c = (a ?? {}) as { codigo?: unknown; descuento?: unknown; envioGratis?: unknown };
+        if (!c.codigo) return '';
+        const d = r2(num(c.descuento));
+        return d > 0 ? `Cupón ${String(c.codigo)}: −S/ ${d.toFixed(2)}` : c.envioGratis ? `Cupón ${String(c.codigo)}: envío gratis` : '';
+      })
+      .filter(Boolean)
+      .join('\n');
+  }
   const descuento = r2(num(p.descuentoCupon));
   if (!p.cuponCodigo) return '';
   return descuento > 0
     ? `Cupón ${p.cuponCodigo}: −S/ ${descuento.toFixed(2)}`
     : `Cupón ${p.cuponCodigo}: envío gratis`;
+}
+
+/** "Promo 2x1 en polos: −S/ 20.00" por cada promoción del pedido; vacío sin promos. */
+export function textoPromocionesDelPedido(p: { promocionesAplicadas?: unknown }): string {
+  const lista = Array.isArray(p.promocionesAplicadas) ? p.promocionesAplicadas : [];
+  return lista
+    .map((a) => {
+      const promo = (a ?? {}) as { nombre?: unknown; descuento?: unknown };
+      const descuento = r2(num(promo.descuento));
+      return promo.nombre && descuento > 0 ? `Promo ${String(promo.nombre)}: −S/ ${descuento.toFixed(2)}` : '';
+    })
+    .filter(Boolean)
+    .join('\n');
 }
 
 /** Hoy en Lima (YYYY-MM-DD): la fecha estimada que el modal de envío exige. */

@@ -1,5 +1,6 @@
 import { normalizarCanalVenta } from './canal-venta';
 import { esEnvioContraentrega } from '../envio-despacho/saldo-contraentrega';
+import type { DescuentoAutorizado } from '../usuarios/sin-descuentos.util';
 import { codigoMedioExtra } from '../common/utils/medios-pago';
 import { ventanaTurnoAbierto } from '../caja/turno-abierto';
 import { resolverDespachoAgrupado, selectDespachoAgrupado } from '../envio-despacho/despacho-agrupado';
@@ -39,6 +40,7 @@ import {
 import { notasEnParteDe } from './notas-en-parte';
 import { saldoPorDevolver } from '../kardex/stock-no-descontado';
 import { repartirPago } from './cobro-varias';
+import { igvCabecera } from './totales-cabecera';
 import { excesosSobreSaldo, lineasPorConvertir, totalDeLineas } from './saldo-por-convertir';
 import {
   SunatValidezClient,
@@ -3221,7 +3223,8 @@ export class ComprobanteService {
       mtoOpExoneradas: this.round2(mtoOpExoneradas),
       mtoOpInafectas: this.round2(mtoOpInafectas),
       mtoOperExportacion: this.round2(mtoOperExportacion),
-      totalIGV: this.round2(totalIGV),
+      // gravadas + IGV = bruto gravado redondeado una vez (ver totales-cabecera.ts).
+      totalIGV: igvCabecera(mtoOperGravadas, totalIGV),
     };
   }
 
@@ -3296,15 +3299,34 @@ export class ComprobanteService {
    *     sobreventa: el dueño ya lo decidió para la tienda.
    * Sin pedido no cambia nada.
    */
-  /** Descuento del cupón de tienda que trae el pedido (0 si no hay o no es de la empresa). */
-  async descuentoCuponDelPedido(empresaId: number, pedidoTiendaId: unknown): Promise<number> {
+  /**
+   * Descuento que trae el pedido de tienda (promociones + cupón) y qué parte
+   * va por línea: es lo único que un cajero con `bloquearDescuentos` puede
+   * documentar (sin-descuentos.util). Cero si no hay o no es de la empresa.
+   */
+  async descuentoAutorizadoDelPedido(empresaId: number, pedidoTiendaId: unknown): Promise<DescuentoAutorizado> {
     const id = Number(pedidoTiendaId);
-    if (!Number.isInteger(id) || id <= 0) return 0;
+    if (!Number.isInteger(id) || id <= 0) return { total: 0 };
     const pedido = await this.prisma.pedidoTienda.findFirst({
       where: { id, empresaId },
-      select: { descuentoCupon: true },
+      select: {
+        descuentoCupon: true,
+        descuentoPromociones: true,
+        items: { where: { descuentoPromocion: { gt: 0 } }, select: { productoId: true, descuentoPromocion: true } },
+      },
     });
-    return Number(pedido?.descuentoCupon ?? 0) || 0;
+    const cupon = Number(pedido?.descuentoCupon ?? 0) || 0;
+    const promos = Number(pedido?.descuentoPromociones ?? 0) || 0;
+    // Por línea va solo lo que las promos le descontaron a cada línea; el
+    // "monto fijo por pedido" (parte de descuentoPromociones) es global, como el cupón.
+    const enLineas = Math.round(
+      (pedido?.items ?? []).reduce((s, i) => s + (Number(i.descuentoPromocion ?? 0) || 0), 0) * 100,
+    ) / 100;
+    return {
+      total: Math.round((cupon + promos) * 100) / 100,
+      enLineas: Math.min(enLineas, promos),
+      productos: [...new Set((pedido?.items ?? []).map((i) => i.productoId))],
+    };
   }
 
   private async reglasVentaDesdePedidoTienda(

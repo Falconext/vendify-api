@@ -9,7 +9,10 @@ import { PrismaService } from './prisma/prisma.service';
 import { initializeDatabase } from './common/utils/init-db';
 import { ensureTiposOperacion } from './common/utils/ensure-tipos-operacion';
 import { httpSecurityHeaders } from './common/security/http-security.middleware';
-import { authRateLimit } from './common/security/rate-limit.middleware';
+import {
+  authRateLimit,
+  saltosDeProxy,
+} from './common/security/rate-limit.middleware';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -19,7 +22,9 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     bodyParser: false, // Desactivamos el body parser por defecto
   });
-  app.getHttpAdapter().getInstance().set('trust proxy', 1);
+  // Saltos de proxy confiables: 1 detrás del edge de Railway, 0 en local.
+  // La IP para los límites anti fuerza bruta sale de `clientIp` (X-Real-IP en Railway).
+  app.getHttpAdapter().getInstance().set('trust proxy', saltosDeProxy());
 
   const extraCorsOrigins = String(process.env.CORS_EXTRA_ORIGINS || '')
     .split(',')
@@ -93,7 +98,8 @@ async function bootstrap() {
     // Idempotency-Key: el POS la manda en cada venta (boleta, factura, NC, ND
     // y NV) para que un reintento no la registre dos veces. Sin ella en esta
     // lista el navegador corta la petición en el preflight y no se emite nada.
-    allowedHeaders: ['Authorization', 'Content-Type', 'Accept', 'Idempotency-Key'],
+    // X-Cliente-Tienda: sesión del comprador de la tienda (tienda/retencion).
+    allowedHeaders: ['Authorization', 'Content-Type', 'Accept', 'Idempotency-Key', 'X-Cliente-Tienda'],
   });
 
   // Configurar límites de payload y middleware de seguridad

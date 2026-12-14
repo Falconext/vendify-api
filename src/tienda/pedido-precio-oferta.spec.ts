@@ -13,6 +13,7 @@ import { SEDE_PRINCIPAL, prismaStockUnaSede } from './stock-tienda.mock';
 import { prismaCupones, type CuponMock } from './cupones/cupones-tienda.mock';
 import { lineasDeNotaVenta } from './pedido-nota-venta';
 import { ofertaVigente, precioComprador, precioEnRango, precioLineaTienda } from './precio-tienda';
+import { planConFunciones } from './funciones-tienda.mock';
 
 const SLUG = 'mi-tienda';
 const EMPRESA = 85;
@@ -92,7 +93,7 @@ function armar(opts: {
         couriersTienda: [],
         tiendaStockModo: opts.filasSede ? 'SEDE' : undefined,
         tiendaSedeId: opts.filasSede ? SEDE_PRINCIPAL.id : undefined,
-        plan: { tieneTienda: true },
+        plan: planConFunciones(),
       }),
     },
     productoCodigoBarras: { findFirst: jest.fn().mockResolvedValue(opts.presentacion ?? null) },

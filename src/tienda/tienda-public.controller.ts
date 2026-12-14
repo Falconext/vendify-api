@@ -7,13 +7,19 @@ import {
   Query,
   HttpCode,
   Res,
+  Headers,
+  Logger,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { TiendaService } from './tienda.service';
 import { CrearPedidoDto } from './dto/crear-pedido.dto';
 import { DisponibilidadCarritoDto } from './dto/disponibilidad-carrito.dto';
 import { ValidarCuponTiendaDto } from './cupones/dto/cupon-tienda.dto';
+import { CotizarCarritoTiendaDto } from './promociones/dto/promocion-tienda.dto';
 import { ModificadoresService } from '../modificadores/modificadores.service';
+import { CuentaClienteService } from './retencion/cuenta-cliente.service';
+import { CarritosAbandonadosService } from './retencion/carritos-abandonados.service';
+import { CABECERA_SESION } from './retencion/retencion-public.controller';
 
 /**
  * `?sede=<id>`: sede elegida por el comprador. Solo cuenta si la tienda está en
@@ -22,9 +28,13 @@ import { ModificadoresService } from '../modificadores/modificadores.service';
  */
 @Controller('public/store')
 export class TiendaPublicController {
+  private readonly logger = new Logger(TiendaPublicController.name);
+
   constructor(
     private readonly tiendaService: TiendaService,
     private readonly modificadoresService: ModificadoresService,
+    private readonly cuentas: CuentaClienteService,
+    private readonly carritos: CarritosAbandonadosService,
   ) {}
 
   @Get(':slug')
@@ -43,6 +53,7 @@ export class TiendaPublicController {
     @Query('maxPrice') maxPrice = '',
     @Query('brand') brand = '',
     @Query('wholesale') wholesale = '',
+    @Query('atributos') atributos = '',
     @Query('sede') sede?: string,
     @Query('organo') organo = '',
     @Query('sistema') sistema = '',
@@ -50,28 +61,45 @@ export class TiendaPublicController {
     // desconocido es `relevancia`, nunca un error).
     @Query('sort') sort?: unknown,
     @Query('enStock') enStock?: unknown,
+    // `attr[Talla]=M,L`, `enOferta`, `marca`: se validan en filtros-catalogo.ts
+    // (lo que no se entiende se ignora).
+    @Query() query: Record<string, unknown> = {},
   ) {
-    const min =
-      minPrice && !isNaN(Number(minPrice)) ? Number(minPrice) : undefined;
-    const max =
-      maxPrice && !isNaN(Number(maxPrice)) ? Number(maxPrice) : undefined;
+    const texto = (v: unknown) => (typeof v === 'string' ? v : '');
+    const precio = (v: unknown) => {
+      const n = typeof v === 'string' && v.trim() ? Number(v) : NaN;
+      return Number.isFinite(n) && n >= 0 ? n : undefined;
+    };
     const isWholesale = wholesale === 'true';
 
     return this.tiendaService.obtenerProductosTienda(
       slug,
       Number(page) || 1,
       Number(limit) || 30,
-      search,
-      category,
-      min,
-      max,
-      brand,
+      texto(search),
+      texto(category) || (Array.isArray(category) ? (category as unknown[]).filter((c) => typeof c === 'string').join(',') : ''),
+      precio(minPrice),
+      precio(maxPrice),
+      texto(brand),
       isWholesale,
+      texto(atributos),
       sede,
-      organo,
-      sistema,
-      { sort, enStock },
+      texto(organo),
+      texto(sistema),
+      { sort, enStock, query },
     );
+  }
+
+  /**
+   * Facetas del catálogo (conteos por categoría, marca, atributo, rango de
+   * precio, en stock y en oferta) con los mismos filtros que /products.
+   */
+  @Get(':slug/facetas')
+  async obtenerFacetas(
+    @Param('slug') slug: string,
+    @Query() query: Record<string, unknown> = {},
+  ) {
+    return this.tiendaService.obtenerFacetasTienda(slug, query);
   }
 
   @Get(':slug/categories')
@@ -222,8 +250,46 @@ export class TiendaPublicController {
     return r;
   }
 
+  /** Promociones vigentes (nombre, insignia y a qué productos aplican). */
+  @Get(':slug/promociones')
+  async promociones(@Param('slug') slug: string) {
+    return this.tiendaService.promocionesPublicas(slug);
+  }
+
+  /**
+   * Desglose del carrito con promociones (y el cupón, si viene). Un código
+   * que no sirve cuenta para el límite de intentos igual que en "validar".
+   */
+  @Post(':slug/carrito/cotizar')
+  @HttpCode(200)
+  async cotizarCarrito(
+    @Param('slug') slug: string,
+    @Body() dto: CotizarCarritoTiendaDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const r = await this.tiendaService.cotizarCarritoPublico(slug, dto);
+    if (r.cupon && !r.cupon.valido) res.locals.cuponRechazado = true;
+    return r;
+  }
+
+  /**
+   * Con sesión del comprador (cabecera x-cliente-tienda de ESTA tienda) el
+   * pedido queda en su cuenta; sin ella, o con una que no sirve, se compra
+   * como invitado igual que siempre (nunca se rechaza la compra por eso).
+   */
   @Post(':slug/orders')
-  async crearPedido(@Param('slug') slug: string, @Body() dto: CrearPedidoDto) {
-    return this.tiendaService.crearPedido(slug, dto);
+  async crearPedido(
+    @Param('slug') slug: string,
+    @Body() dto: CrearPedidoDto,
+    @Headers(CABECERA_SESION) sesion?: string,
+  ) {
+    const empresaId = sesion ? await this.tiendaService.obtenerEmpresaIdPorSlug(slug).catch(() => null) : null;
+    const cliente = empresaId && sesion ? await this.cuentas.autenticar(empresaId, sesion) : null;
+    const pedido = await this.tiendaService.crearPedido(slug, dto, { clienteTiendaId: cliente?.id ?? null });
+    // Comprar detiene los recordatorios de carrito de ese comprador.
+    void this.carritos
+      .alCrearPedido(pedido.empresaId, pedido, dto.carritoToken)
+      .catch((e) => this.logger.warn(`Carrito abandonado tras el pedido ${pedido.id}: ${e?.message ?? e}`));
+    return pedido;
   }
 }

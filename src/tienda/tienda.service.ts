@@ -41,7 +41,6 @@ import {
   SELECT_CATEGORIAS_EXTRA,
   aplanarCategoriasExtra,
   categoriasParaMenu,
-  condicionesCategoriaPorNombre,
 } from '../producto/categorias-extra.util';
 import {
   MODOS_STOCK_TIENDA,
@@ -62,18 +61,55 @@ import {
   parseEnStock,
   type SortCatalogo,
 } from './orden-catalogo';
-import { precioComprador, precioEnRango, precioLineaTienda } from './precio-tienda';
+import {
+  Etiquetas,
+  calcularFacetas,
+  claveFiltros,
+  crearStockFiltro,
+  filtrarPerfiles,
+  filtrosAplicados,
+  hayFiltrosEnMemoria,
+  parseFiltrosCatalogo,
+  perfilDe,
+  type CandidatoFiltro,
+  type FiltrosCatalogo,
+  type PerfilFiltro,
+  type StockFiltro,
+} from './filtros-catalogo';
+import { precioLineaTienda } from './precio-tienda';
 import { NOTA_CONVERTIDA } from '../comprobante/convertidos';
 import type { DisponibilidadCarritoDto } from './dto/disponibilidad-carrito.dto';
 import type { ValidarCuponTiendaDto } from './cupones/dto/cupon-tienda.dto';
 import { costoEnvioDelPedido, envioPublico, soloCamposDeEnvio } from './envio-tienda.util';
 import { seguimientoPublico } from './seguimiento-publico';
-import { normalizarCodigoCupon, totalesConCupon } from './cupones/cupon-tienda';
+import {
+  MAX_CUPONES_POR_PEDIDO,
+  MENSAJE_CUPON_NO_VALIDO,
+  normalizarCodigoCupon,
+  ordenarCupones,
+} from './cupones/cupon-tienda';
 import {
   CuponNoValidoException,
   CuponesTiendaService,
   type CuponAplicado,
 } from './cupones/cupones-tienda.service';
+import {
+  desgloseParaPedido,
+  PromocionesTiendaService,
+  PromocionNoDisponibleException,
+} from './promociones/promociones-tienda.service';
+import { cotizarCarrito, type Cotizacion, type CuponDeCotizacion } from './promociones/cotizacion-tienda';
+import type { PromocionAplicada } from './promociones/promocion-tienda';
+import type { CotizarCarritoTiendaDto } from './promociones/dto/promocion-tienda.dto';
+import { lineasConCategorias } from './lineas-con-categorias';
+import {
+  camposDisenoPermitidos,
+  disenoSegunFunciones,
+  funcionesDeEmpresa,
+  funcionesDePlan,
+  SELECT_FEATURES_PLAN,
+} from './funciones-tienda';
+import type { PlanConFeatures } from '../common/utils/plan-features';
 import { filtroBusquedaTienda, sinTildes } from './busqueda-tienda.util';
 import { contarOrganosSistemas, filtroOrganosSistemas } from './organos-sistemas';
 
@@ -213,6 +249,90 @@ interface CulqiChargeResponse {
   };
 }
 
+/** Productos con precios por mayor (filtro `?wholesale=true`). */
+const FILTRO_MAYORISTA: Prisma.ProductoWhereInput = {
+  gruposModificadores: {
+    some: { grupo: { nombre: { contains: 'Precios', mode: 'insensitive' } } },
+  },
+};
+
+/**
+ * `?atributos=procesador:i5|i7;memoriaRam:8GB` (texto libre de
+ * `atributosTecnicos`, lo usan las plantillas de tecnología): AND entre
+ * claves, OR dentro, por "contiene".
+ */
+function filtroAtributosTecnicos(atributos: string): Prisma.ProductoWhereInput[] {
+  if (!atributos || !atributos.trim()) return [];
+  const out: Prisma.ProductoWhereInput[] = [];
+  for (const grupo of atributos.split(';').map((g) => g.trim()).filter(Boolean).slice(0, 20)) {
+    const idx = grupo.indexOf(':');
+    if (idx === -1) continue;
+    const key = grupo.slice(0, idx).trim();
+    const tokens = grupo
+      .slice(idx + 1)
+      .split('|')
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .slice(0, 30);
+    if (!key || key.length > 60 || tokens.length === 0) continue;
+    out.push({
+      OR: tokens.map((tok) => ({ atributosTecnicos: { path: [key], string_contains: tok } })),
+    });
+  }
+  return out;
+}
+
+/** Campos mínimos del universo: filtros, facetas y orden (no la tarjeta). */
+const SELECT_UNIVERSO = {
+  id: true,
+  descripcion: true,
+  precioUnitario: true,
+  precioOferta: true,
+  fechaInicioOferta: true,
+  fechaFinOferta: true,
+  creadoEn: true,
+  destacado: true,
+  atributosTecnicos: true,
+  opcionesAtributos: true,
+  categoria: { select: { nombre: true, padre: { select: { nombre: true } } } },
+  categoriasExtra: {
+    select: { categoria: { select: { nombre: true, padre: { select: { nombre: true } } } } },
+  },
+  marca: { select: { nombre: true } },
+  // Las variantes inactivas no se venden (la ficha tampoco las muestra).
+  variantes: {
+    where: { estado: 'ACTIVO' as const },
+    select: { id: true, valoresAtributos: true },
+  },
+} satisfies Prisma.ProductoSelect;
+
+/** Segundos que vale el universo/las facetas en memoria. */
+const TTL_UNIVERSO_MS = 20_000;
+const MAX_UNIVERSOS_CACHE = 50;
+
+interface UniversoCatalogo {
+  perfiles: PerfilFiltro[];
+  etiquetas: Parameters<typeof calcularFacetas>[3];
+  stock: () => Promise<StockFiltro>;
+}
+
+/** Tienda + sede + consulta base: lo que define el universo. */
+function claveDeUniverso(
+  ctx: ContextoStockTienda,
+  base: { search: string; organo: string; sistema: string; wholesale: boolean; atributos: string },
+): string {
+  return JSON.stringify([
+    ctx.empresaId,
+    ctx.modo,
+    ctx.sedeIds,
+    base.search.trim().toLowerCase(),
+    base.organo,
+    base.sistema,
+    base.wholesale,
+    base.atributos,
+  ]);
+}
+
 @Injectable()
 export class TiendaService {
   private readonly logger = new Logger(TiendaService.name);
@@ -237,6 +357,15 @@ export class TiendaService {
       this.cuponesInstancia = new CuponesTiendaService(this.prisma);
     }
     return this.cuponesInstancia;
+  }
+
+  // Promociones automáticas (tienda/promociones), perezoso como los cupones.
+  private promocionesInstancia?: PromocionesTiendaService;
+  private get promociones(): PromocionesTiendaService {
+    if (!this.promocionesInstancia) {
+      this.promocionesInstancia = new PromocionesTiendaService(this.prisma);
+    }
+    return this.promocionesInstancia;
   }
 
   // ==================== STOCK DE LA TIENDA POR SEDE ====================
@@ -716,7 +845,11 @@ export class TiendaService {
       select: { disenoOverride: true },
     });
     const overrideActual = this.parseDisenoOverride(empresa?.disenoOverride);
-    const camposSeguros = this.removePremiumPurchaseFields(campos || {});
+    // Secciones de la portada y popup de bienvenida solo con su función del plan.
+    const camposSeguros = camposDisenoPermitidos(
+      this.removePremiumPurchaseFields(campos || {}),
+      await funcionesDeEmpresa(this.prisma, empresaId),
+    );
     if (Object.prototype.hasOwnProperty.call(camposSeguros, 'plantillaId')) {
       await this.assertTemplateCanBeActivated(
         camposSeguros.plantillaId,
@@ -1138,6 +1271,7 @@ export class TiendaService {
           plan: {
             select: {
               tieneTienda: true,
+              ...SELECT_FEATURES_PLAN,
             },
           },
           banners: {
@@ -1198,8 +1332,14 @@ export class TiendaService {
           return {}; // Fallback en caso de error de diseño
         });
 
-      const { tiendaStockModo, tiendaSedeId, tiendaSedesIds, ...publico } =
-        empresa;
+      const funciones = funcionesDePlan(empresa.plan);
+      const {
+        tiendaStockModo,
+        tiendaSedeId,
+        tiendaSedesIds,
+        plan: _plan,
+        ...publico
+      } = empresa;
       // Selector "Comprando en" (CLIENTE), dirección de recojo y "Disponible
       // en …": solo las sedes que la tienda usa.
       const ctxStock = await this.stockTienda.contexto({
@@ -1215,7 +1355,12 @@ export class TiendaService {
           sedeDefaultId: ctxStock.sedeDefaultId,
           sedes: await this.stockTienda.sedesPublicas(ctxStock),
         },
-        diseno: this.stripPrivateDesignFields(diseno),
+        // Funciones vendibles del plan (funciones-tienda.ts): la tienda solo
+        // monta lo que está encendido. Sin portada configurable ni retención,
+        // el diseño sale sin `secciones` ni `popupBienvenida`.
+        funciones,
+        plan: { tieneTienda: true },
+        diseno: disenoSegunFunciones(this.stripPrivateDesignFields(diseno), funciones),
       };
     } catch (e) {
       console.error('Error in obtenerTiendaPorSlug:', e);
@@ -1373,29 +1518,18 @@ export class TiendaService {
 
   async obtenerRangoPreciosTienda(slug: string, sede?: unknown) {
     const { ctx } = await this.contextoPublico(slug, sede);
-
-    // Rango de los productos que el listado muestra (mismo filtro), con el
-    // precio que ve el comprador (oferta vigente): el mismo que filtra
-    // `minPrice`/`maxPrice` y ordena "precio".
-    const filas = await this.prisma.producto.findMany({
-      where: await this.whereCatalogoPublico(ctx),
-      select: {
-        precioUnitario: true,
-        precioOferta: true,
-        fechaInicioOferta: true,
-        fechaFinOferta: true,
-      },
-    });
-    const ahora = new Date();
-    const precios = (filas ?? []).map((p) => precioComprador(p, ahora));
-
-    // reduce y no Math.min(...): un catálogo grande no revienta la pila.
-    const min = precios.reduce((a, b) => Math.min(a, b), Infinity);
-    const max = precios.reduce((a, b) => Math.max(a, b), 0);
-    return {
-      min: Number.isFinite(min) ? min : 0,
-      max: max || 1000,
-    };
+    // Rango del precio que ve el comprador (oferta vigente) sobre lo que el
+    // listado muestra: el filtro minPrice/maxPrice usa ese mismo precio.
+    const clave = claveDeUniverso(ctx, { search: '', organo: '', sistema: '', wholesale: false, atributos: '' });
+    const universo = await this.universoCatalogo(ctx, clave, () => this.whereCatalogoPublico(ctx));
+    if (!universo.perfiles.length) return { min: 0, max: 1000 };
+    let min = Infinity;
+    let max = -Infinity;
+    for (const p of universo.perfiles) {
+      min = Math.min(min, p.precio);
+      max = Math.max(max, p.precio);
+    }
+    return { min: Math.floor(min * 100) / 100, max: Math.ceil(max * 100) / 100 };
   }
 
   async obtenerProductosTienda(
@@ -1408,10 +1542,16 @@ export class TiendaService {
     maxPrice?: number,
     brand = '',
     wholesale = false,
+    atributos = '',
     sede?: unknown,
     organo = '',
     sistema = '',
-    opciones: { sort?: unknown; enStock?: unknown } = {},
+    opciones: {
+      sort?: unknown;
+      enStock?: unknown;
+      /** Query cruda: `attr[...]`, `enOferta`, `marca` (ver filtros-catalogo.ts). */
+      query?: Record<string, unknown>;
+    } = {},
   ) {
     try {
       // Sin tienda en el plan, la tienda no existe (404 neutro).
@@ -1553,59 +1693,31 @@ export class TiendaService {
       const vocabulario = search.trim() ? await this.vocabularioOrganosSistemas(ctx.empresaId) : [];
       where.AND.push(...filtroBusquedaTienda(search, vocabulario));
       where.AND.push(...filtroOrganosSistemas(organo, sistema));
-
-      // Filtro por rango de precios: sobre el precio que ve el comprador
-      // (oferta vigente), así que se resuelve en memoria con los ids.
-      const rangoPrecio =
-        minPrice !== undefined || maxPrice !== undefined
-          ? { min: minPrice, max: maxPrice }
-          : undefined;
+      const claveUniverso = claveDeUniverso(ctx, { search, organo, sistema, wholesale, atributos });
 
       // Filtro por mayorista
-      if (wholesale) {
-        where.gruposModificadores = {
-          some: {
-            grupo: {
-              nombre: { contains: 'Precios', mode: 'insensitive' },
-            },
-          },
-        };
-      }
+      if (wholesale) where.AND.push(FILTRO_MAYORISTA);
 
-      // Filtro por marcas
-      const brands = (brand || '')
-        .split(',')
-        .map((b) => b.trim())
-        .filter(Boolean);
-      if (brands.length > 0) {
-        where.AND.push({
-          OR: brands.map((brandName) => ({
-            marca: {
-              nombre: { equals: brandName, mode: 'insensitive' as const },
-            },
-          })),
-        });
-      }
+      where.AND.push(...filtroAtributosTecnicos(atributos));
 
-      // Filtro por categorías: principal o adicional, por nombre y sin
-      // distinguir mayúsculas.
-      const cats = (category || '')
-        .split(',')
-        .map((c) => c.trim())
-        .filter(Boolean);
-      if (cats.length > 0) {
-        where.AND.push({ OR: condicionesCategoriaPorNombre(cats) });
-      }
-
-      // Orden sobre TODO el catálogo filtrado (ver orden-catalogo.ts): lo que
-      // la base sabe ordenar va con orderBy; precio con oferta, más vendidos
-      // y "solo con stock" se resuelven con los ids y luego se pagina.
+      // Categoría, marca, precio del comprador, atributos, oferta y stock se
+      // resuelven en memoria con el MISMO predicado que /facetas (los conteos
+      // cuadran siempre). Sin ninguno y con un orden que la base sabe hacer,
+      // se pagina directo en la base como siempre.
+      const filtros = parseFiltrosCatalogo({
+        ...(opciones.query ?? {}),
+        category,
+        brand,
+        minPrice,
+        maxPrice,
+        enStock: opciones.enStock,
+      });
       const sortAplicado = normalizarSortCatalogo(opciones.sort);
-      const soloEnStock = parseEnStock(opciones.enStock);
+      const soloEnStock = filtros.enStock;
       const orderBy = ordenEnBase(sortAplicado);
       let total: number;
       let itemsRaw: any[];
-      if (orderBy && !soloEnStock && !rangoPrecio) {
+      if (orderBy && !hayFiltrosEnMemoria(filtros)) {
         total = await this.prisma.producto.count({ where });
         itemsRaw =
           total > 0
@@ -1618,12 +1730,12 @@ export class TiendaService {
               })
             : [];
       } else {
-        const ids = await this.idsCatalogoOrdenados(
+        const ids = await this.idsCatalogoFiltrados(
           ctx,
           where,
+          claveUniverso,
+          filtros,
           sortAplicado,
-          soloEnStock,
-          rangoPrecio,
         );
         total = ids.length;
         const pagina = ids.slice(skip, skip + take);
@@ -1650,6 +1762,8 @@ export class TiendaService {
         limit: take,
         sortAplicado,
         enStock: soloEnStock,
+        enOferta: filtros.enOferta,
+        filtros: filtrosAplicados(filtros),
       };
     } catch (e: any) {
       console.error('Error in obtenerProductosTienda:', e);
@@ -1659,51 +1773,125 @@ export class TiendaService {
   }
 
   /**
-   * Ids del catálogo filtrado, ya ordenados (y sin los agotados con
-   * `soloEnStock`). Trae solo lo necesario para ordenar; la página se carga
-   * después con el select completo.
+   * Universo del catálogo para filtrar en memoria: los productos de la tienda
+   * con lo que piden los filtros de la consulta base (búsqueda, órganos,
+   * mayorista, atributos técnicos), solo con los campos que usan los filtros,
+   * las facetas y el orden. Caché corta por tienda+sede+consulta base:
+   * /products y /facetas de una misma vista leen la base una sola vez.
    */
-  private async idsCatalogoOrdenados(
+  private universoCache = new Map<string, { hasta: number; universo: Promise<UniversoCatalogo> }>();
+  private universoCatalogo(
+    ctx: ContextoStockTienda,
+    clave: string,
+    where: () => Promise<Prisma.ProductoWhereInput>,
+  ): Promise<UniversoCatalogo> {
+    const ahora = Date.now();
+    const guardado = this.universoCache.get(clave);
+    if (guardado && guardado.hasta > ahora) return guardado.universo;
+    if (this.universoCache.size >= MAX_UNIVERSOS_CACHE) {
+      for (const [k, v] of this.universoCache) {
+        if (v.hasta <= ahora || this.universoCache.size >= MAX_UNIVERSOS_CACHE) this.universoCache.delete(k);
+        if (this.universoCache.size < MAX_UNIVERSOS_CACHE / 2) break;
+      }
+    }
+    const universo = where().then((w) => this.cargarUniverso(ctx, w)).catch((e) => {
+      this.universoCache.delete(clave); // un error no queda guardado
+      throw e;
+    });
+    this.universoCache.set(clave, { hasta: ahora + TTL_UNIVERSO_MS, universo });
+    return universo;
+  }
+
+  private async cargarUniverso(
     ctx: ContextoStockTienda,
     where: Prisma.ProductoWhereInput,
-    sort: SortCatalogo,
-    soloEnStock: boolean,
-    rangoPrecio?: { min?: number; max?: number },
-  ): Promise<number[]> {
-    const candidatos = await this.prisma.producto.findMany({
+  ): Promise<UniversoCatalogo> {
+    const filas = ((await this.prisma.producto.findMany({
       where,
-      select: {
-        id: true,
-        descripcion: true,
-        precioUnitario: true,
-        precioOferta: true,
-        fechaInicioOferta: true,
-        fechaFinOferta: true,
-        creadoEn: true,
-        destacado: true,
-        variantes: { select: { id: true } },
-      },
-    });
-    let lista = candidatos ?? [];
+      select: SELECT_UNIVERSO,
+    })) ?? []) as unknown as CandidatoFiltro[];
+    const etiquetas = {
+      claves: new Etiquetas(),
+      valores: new Etiquetas(),
+      categorias: new Etiquetas(),
+      marcas: new Etiquetas(),
+    };
     const ahora = new Date();
-    if (rangoPrecio) {
-      lista = lista.filter((p) =>
-        precioEnRango(precioComprador(p, ahora), rangoPrecio),
-      );
-    }
-    if (soloEnStock && lista.length) {
-      const mapa = await this.stockTienda.cargarEnLotes(
-        ctx,
-        StockTienda.idsConVariantes(lista),
-      );
-      lista = lista.filter((p) => conStockEnTienda(ctx, p, mapa));
-    }
+    const perfiles = filas.map((p) => perfilDe(p, ahora, etiquetas));
+    let stock: Promise<StockFiltro> | null = null;
+    return {
+      perfiles,
+      etiquetas,
+      // El stock por sede solo se lee si algún filtro o faceta lo necesita.
+      stock: () =>
+        (stock ??= this.stockTienda
+          .cargarEnLotes(ctx, StockTienda.idsConVariantes(filas as any))
+          .then((mapa) => crearStockFiltro(ctx, perfiles, mapa))),
+    };
+  }
+
+  /**
+   * Ids del catálogo con los filtros del comprador, ya ordenados. La página
+   * se carga después con el select completo.
+   */
+  private async idsCatalogoFiltrados(
+    ctx: ContextoStockTienda,
+    where: Prisma.ProductoWhereInput,
+    claveUniverso: string,
+    filtros: FiltrosCatalogo,
+    sort: SortCatalogo,
+  ): Promise<number[]> {
+    const universo = await this.universoCatalogo(ctx, claveUniverso, async () => where);
+    const stock = filtros.enStock ? await universo.stock() : null;
+    const lista = filtrarPerfiles(universo.perfiles, filtros, stock).map((p) => p.producto);
     const ventas =
       sort === 'mas_vendidos' && lista.length
         ? await this.unidadesVendidasRecientes(ctx.empresaId, lista)
         : undefined;
-    return ordenarCatalogo(lista, sort, { ventas, ahora }).map((p) => p.id);
+    return ordenarCatalogo(lista, sort, { ventas }).map((p) => p.id);
   }
+
+  /**
+   * `GET /public/store/:slug/facetas`: conteos por categoría, marca, atributo,
+   * rango de precio del comprador, en stock y en oferta, con los mismos
+   * filtros de entrada que /products (ver filtros-catalogo.ts).
+   */
+  async obtenerFacetasTienda(slug: string, query: Record<string, unknown> = {}) {
+    const q = query && typeof query === 'object' ? query : {};
+    const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 200) : '');
+    const { ctx } = await this.contextoPublico(slug, q.sede);
+    const search = str(q.search);
+    const organo = str(q.organo);
+    const sistema = str(q.sistema);
+    const atributos = str(q.atributos);
+    const wholesale = str(q.wholesale) === 'true';
+    const filtros = parseFiltrosCatalogo(q);
+
+    const clave = claveDeUniverso(ctx, { search, organo, sistema, wholesale, atributos });
+    const claveFacetas = `${clave}#${claveFiltros(filtros)}`;
+    const ahora = Date.now();
+    const guardada = this.facetasCache.get(claveFacetas);
+    if (guardada && guardada.hasta > ahora) return guardada.facetas;
+
+    const universo = await this.universoCatalogo(ctx, clave, async () => {
+      const where = await this.whereCatalogoPublico(ctx);
+      const vocabulario = search.trim() ? await this.vocabularioOrganosSistemas(ctx.empresaId) : [];
+      where.AND.push(...filtroBusquedaTienda(search, vocabulario));
+      where.AND.push(...filtroOrganosSistemas(organo, sistema));
+      if (wholesale) where.AND.push(FILTRO_MAYORISTA);
+      where.AND.push(...filtroAtributosTecnicos(atributos));
+      return where;
+    });
+    const stock = await universo.stock();
+    const facetas = {
+      ...calcularFacetas(universo.perfiles, filtros, stock, universo.etiquetas),
+      filtros: filtrosAplicados(filtros),
+    };
+    if (this.facetasCache.size >= MAX_UNIVERSOS_CACHE * 4) this.facetasCache.clear();
+    this.facetasCache.set(claveFacetas, { hasta: ahora + TTL_UNIVERSO_MS, facetas });
+    return facetas;
+  }
+  private facetasCache = new Map<string, { hasta: number; facetas: unknown }>();
 
   /**
    * Unidades vendidas en los últimos DIAS_MAS_VENDIDOS días por producto
@@ -2656,7 +2844,11 @@ export class TiendaService {
 
   // ==================== PEDIDOS ====================
 
-  async crearPedido(slug: string, dto: CrearPedidoDto) {
+  /**
+   * `opts.clienteTiendaId`: cuenta del comprador con sesión en ESTA tienda
+   * (ya validada por el controlador); null = invitado.
+   */
+  async crearPedido(slug: string, dto: CrearPedidoDto, opts: { clienteTiendaId?: number | null } = {}) {
     const empresa = await this.prisma.empresa.findUnique({
       where: { slugTienda: slug },
       select: {
@@ -2674,6 +2866,8 @@ export class TiendaService {
         tiendaStockModo: true,
         tiendaSedeId: true,
         tiendaSedesIds: true,
+        // Funciones vendibles (funciones-tienda.ts): promos y cupones avanzados.
+        plan: { select: { tieneTienda: true, ...SELECT_FEATURES_PLAN } },
       },
     });
 
@@ -2715,8 +2909,11 @@ export class TiendaService {
       );
     }
 
-    const { itemsData, pedidoPorProducto, subtotal } =
-      await this.resolverLineasPedido(empresa.id, dto.items, filtroStock);
+    // Un solo instante para todo el pedido: las líneas (oferta vigente), las
+    // promociones y los cupones se evalúan con el mismo `ahora`.
+    const ahora = new Date();
+    const { itemsData, pedidoPorProducto, subtotal, unidadesVenta } =
+      await this.resolverLineasPedido(empresa.id, dto.items, filtroStock, ahora);
 
     await this.validarStockDelPedido(
       ctxStock,
@@ -2724,22 +2921,54 @@ export class TiendaService {
       empresa.tiendaVentaSinStock === true,
     );
 
-    // Cupón (tienda/cupones): se revalida aquí con los precios del servidor,
-    // nunca con lo que calculó el navegador. Sin código todo sigue igual.
-    const cupon = normalizarCodigoCupon(dto.cuponCodigo)
-      ? await this.cupones.aplicable(empresa.id, dto.cuponCodigo, itemsData, {
-          celular: dto.clienteTelefono,
-          documento: dto.clienteDocumento,
-          tipoEntrega,
-          envioACoordinar: empresa.envioACoordinar,
-        })
-      : null;
+    // Promociones y cupón (tienda/promociones, tienda/cupones): se recalculan
+    // aquí con los precios del servidor, nunca con lo que dijo el navegador.
+    // Las promos aplican siempre, aunque el checkout no las haya mostrado.
+    // Sin promos activas ni código, todo sigue igual que antes.
     const costoEnvioSinCupon = costoEnvioDelPedido(empresa, tipoEntrega, subtotal);
-    const { descuentoCupon, costoEnvio, baseProductos, total } = totalesConCupon(
-      subtotal,
-      costoEnvioSinCupon,
-      cupon,
+    const cotizado = await this.cotizarLineas(empresa, itemsData, unidadesVenta, {
+      cuponCodigos: codigosDelPedido(dto.cuponCodigos, dto.cuponCodigo),
+      celular: dto.clienteTelefono,
+      documento: dto.clienteDocumento,
+      tipoEntrega,
+      costoEnvio: costoEnvioSinCupon,
+      ahora,
+    });
+    const { cotizacion } = cotizado;
+    // Cualquier código que no valga (o que no se combina con el otro) frena el pedido.
+    const rechazado = cotizacion.cupones.find((c) => !c.resultado.valido);
+    if (rechazado) {
+      throw new CuponNoValidoException(rechazado.resultado.motivo || MENSAJE_CUPON_NO_VALIDO);
+    }
+    // Un cupón válido que no se combina con una promo que ahorra más queda
+    // fuera: el pedido sale sin él y no gasta su uso. Los aplicados van en el
+    // orden en que descuentan (porcentaje, monto fijo, envío gratis).
+    const cupones: CuponAplicado[] = ordenarCupones(
+      cotizacion.cupones.flatMap((c) => {
+        const cargado = cotizado.cupones[c.indice];
+        if (!c.aplicado || !cargado) return [];
+        return [
+          {
+            ...c.resultado,
+            descuento: c.descuento,
+            valido: true as const,
+            tipo: cargado.cupon.tipo,
+            cuponId: cargado.cupon.id,
+            codigo: cargado.cupon.codigo,
+            limites: cargado.limites,
+          },
+        ];
+      }),
     );
+    const { descuentoCupon, descuentoPromociones, costoEnvio, baseProductos, total } = cotizacion;
+    const promosAplicadas = cotizacion.promociones.aplicadas;
+    // La línea guarda lo que la promo le descontó: el comprobante lo pliega en su precio.
+    if (descuentoPromociones > 0) {
+      itemsData.forEach((item, i) => {
+        const d = cotizacion.promociones.descuentoPorLinea[i] ?? 0;
+        if (d > 0) item.descuentoPromocion = d;
+      });
+    }
     const igv = baseProductos - baseProductos / 1.18;
     const adelanto =
       dto.medioPago === 'TARJETA'
@@ -2754,8 +2983,9 @@ export class TiendaService {
         ? dto.agenciaEnvio?.trim() || null
         : 'RECOJO EN TIENDA';
 
-    // El mínimo de la tienda se mide antes del cupón: un descuento no puede
-    // dejar al comprador sin poder comprar lo que ya alcanzaba el mínimo.
+    // El mínimo de la tienda se mide antes del cupón y las promos: un
+    // descuento no puede dejar al comprador sin poder comprar lo que ya
+    // alcanzaba el mínimo.
     const minimoCompra = Number(empresa.minimoCompra || 0);
     if (minimoCompra > 0 && subtotal + costoEnvioSinCupon < minimoCompra) {
       throw new BadRequestException(
@@ -2859,14 +3089,37 @@ export class TiendaService {
           }
         : {}),
       vendedorNombre: 'Tienda online',
+      ...(opts.clienteTiendaId ? { clienteTiendaId: opts.clienteTiendaId } : {}),
       sedeId: ctxStock.modo === 'TODAS' ? null : (ctxStock.sede?.id ?? null),
       observaciones: dto.observaciones,
       referenciaTransf: referenciaTarjeta || dto.referenciaTransf,
       items: {
         create: itemsData,
       },
-      ...(cupon
-        ? { cuponId: cupon.cuponId, cuponCodigo: cupon.codigo, descuentoCupon }
+      ...(cupones.length
+        ? {
+            cuponId: cupones[0].cuponId,
+            cuponCodigo: cupones.map((c) => c.codigo).join(' + '),
+            descuentoCupon,
+            cuponIds: cupones.map((c) => c.cuponId),
+            cuponesAplicados: cupones.map((c) => ({
+              cuponId: c.cuponId,
+              codigo: c.codigo,
+              tipo: c.tipo,
+              descuento: c.descuento,
+              envioGratis: c.envioGratis,
+            })),
+          }
+        : {}),
+      ...(descuentoPromociones > 0
+        ? {
+            descuentoPromociones,
+            promocionesAplicadas: desgloseParaPedido(
+              promosAplicadas,
+              itemsData.map((i) => i.productoId),
+            ),
+            promocionIds: promosAplicadas.map((a) => a.promocionId),
+          }
         : {}),
     };
     const incluirItems = {
@@ -2881,8 +3134,13 @@ export class TiendaService {
         },
       },
     } satisfies Prisma.PedidoTiendaInclude;
-    const pedido = cupon
-      ? await this.crearPedidoConCupon(empresa.id, datosPedido, incluirItems, cupon, {
+    // Con cupón o con promos de usos limitados, el pedido entra en una
+    // transacción que bloquea esas filas y recuenta sus usos.
+    const promosConTope = descuentoPromociones > 0
+      ? promosAplicadas.filter((a) => cotizado.conTope.has(a.promocionId))
+      : [];
+    const pedido = cupones.length || promosConTope.length
+      ? await this.crearPedidoConDescuentos(empresa.id, datosPedido, incluirItems, cupones, promosConTope, {
           celular: dto.clienteTelefono,
           documento: dto.clienteDocumento,
           yaCobrado: referenciaTarjeta != null,
@@ -2911,69 +3169,296 @@ export class TiendaService {
   }
 
   /**
-   * Pedido con cupón: en una transacción que bloquea la fila del cupón se
-   * recuentan los usos y recién entonces se inserta. Si mientras tanto otro
-   * pedido se llevó el último uso, se rechaza con un mensaje claro... salvo
-   * que la tarjeta ya se haya cobrado con el descuento: ahí se respeta el
-   * cupón (y queda en el log) antes que dejar un cobro sin pedido.
+   * Pedido con cupón o con promos de usos limitados: en una transacción que
+   * bloquea esas filas (primero el cupón, luego las promos por id: siempre en
+   * el mismo orden) se recuentan los usos y recién entonces se inserta. Si
+   * mientras tanto otro pedido se llevó el último uso, se rechaza con un
+   * mensaje claro... salvo que la tarjeta ya se haya cobrado con el
+   * descuento: ahí se respeta (y queda en el log) antes que dejar un cobro
+   * sin pedido.
    */
-  private async crearPedidoConCupon<I extends Prisma.PedidoTiendaInclude>(
+  private async crearPedidoConDescuentos<I extends Prisma.PedidoTiendaInclude>(
     empresaId: number,
     data: Prisma.PedidoTiendaUncheckedCreateInput,
     include: I,
-    cupon: CuponAplicado,
+    cupones: CuponAplicado[],
+    promos: PromocionAplicada[],
     cliente: { celular?: unknown; documento?: unknown; yaCobrado: boolean },
   ) {
     return this.prisma.$transaction(async (tx) => {
-      const motivo = await this.cupones.reservarUso(tx, empresaId, cupon, cliente);
-      if (motivo) {
-        if (!cliente.yaCobrado) throw new CuponNoValidoException(motivo);
-        this.logger.warn(
-          `Cupón ${cupon.codigo} (empresa ${empresaId}) aplicado pese a "${motivo}": la tarjeta ya se había cobrado con el descuento.`,
-        );
+      // Las filas de cupón se bloquean en orden de id: dos pedidos con los
+      // mismos dos cupones nunca se esperan en cruz.
+      for (const cupon of [...cupones].sort((a, b) => a.cuponId - b.cuponId)) {
+        const motivo = await this.cupones.reservarUso(tx, empresaId, cupon, cliente);
+        if (motivo) {
+          if (!cliente.yaCobrado) throw new CuponNoValidoException(motivo);
+          this.logger.warn(
+            `Cupón ${cupon.codigo} (empresa ${empresaId}) aplicado pese a "${motivo}": la tarjeta ya se había cobrado con el descuento.`,
+          );
+        }
+      }
+      if (promos.length) {
+        const agotada = await this.promociones.reservarUsos(tx, empresaId, promos);
+        if (agotada) {
+          if (!cliente.yaCobrado) {
+            throw new PromocionNoDisponibleException(
+              `La promoción «${agotada}» ya no está disponible. Revisa el total de tu pedido y vuelve a confirmarlo.`,
+            );
+          }
+          this.logger.warn(
+            `Promoción «${agotada}» (empresa ${empresaId}) aplicada sin usos disponibles: la tarjeta ya se había cobrado con el descuento.`,
+          );
+        }
       }
       return tx.pedidoTienda.create({ data, include });
     });
   }
 
   /**
-   * "Aplicar cupón" en el checkout: mismas líneas y precios que crear el
-   * pedido, sin tocar stock ni crear nada.
+   * Promociones + cupón sobre líneas ya resueltas (cotizacion-tienda.ts). Lo
+   * comparten crear el pedido, cotizar el carrito y validar el cupón.
    */
-  async validarCuponPublico(slug: string, dto: ValidarCuponTiendaDto) {
+  private async cotizarLineas(
+    empresa: { id: number; envioACoordinar?: boolean | null; plan?: PlanConFeatures },
+    itemsData: Array<{ productoId: number; subtotal: number }>,
+    unidadesVenta: number[],
+    opts: {
+      /** Ya normalizados y sin repetir (`codigosDelPedido`). */
+      cuponCodigos: string[];
+      celular?: unknown;
+      documento?: unknown;
+      tipoEntrega?: 'RECOJO' | 'ENVIO';
+      costoEnvio: number;
+      /**
+       * Instante de la cotización: el mismo con el que se resolvieron las
+       * líneas (precio de oferta), para que promos y cupones no evalúen
+       * vigencias distintas a las del precio.
+       */
+      ahora: Date;
+    },
+  ): Promise<{
+    cotizacion: Cotizacion;
+    conCodigo: boolean;
+    /** Cupón cargado de cada código (null si no existe), en el mismo orden. */
+    cupones: Array<Awaited<ReturnType<CuponesTiendaService['cargarParaCanje']>>>;
+    /** Promos con usos máximos: las que hay que bloquear al crear el pedido. */
+    conTope: Set<number>;
+  }> {
+    const { ahora } = opts;
+    const codigos = opts.cuponCodigos.slice(0, MAX_CUPONES_POR_PEDIDO);
+    const conCodigo = codigos.length > 0;
+    const cliente = { celular: opts.celular, documento: opts.documento };
+    // Funciones del plan (funciones-tienda.ts). Sin promociones no se leen ni
+    // aplican promos; sin cupones avanzados vale un solo cupón y ningún código
+    // de lote: el 2.º código o uno de lote salen como "Cupón no válido" (igual
+    // que uno que no existe). El cupón simple queda exactamente como antes.
+    const funciones = funcionesDePlan(empresa.plan);
+    const [{ promociones, usos }, cupones] = await Promise.all([
+      funciones.promociones
+        ? this.promociones.vigentes(empresa.id, ahora)
+        : Promise.resolve<Awaited<ReturnType<PromocionesTiendaService['vigentes']>>>({ promociones: [], usos: {} }),
+      Promise.all(
+        codigos.map((c, i) =>
+          !funciones.cuponesAvanzados && i > 0
+            ? Promise.resolve(null)
+            : this.cupones.cargarParaCanje(empresa.id, c, cliente, undefined, {
+                conLotes: funciones.cuponesAvanzados,
+              }),
+        ),
+      ),
+    ]);
+    const base = itemsData.map((it, i) => {
+      const unidades = Math.max(1, Number(unidadesVenta[i]) || 1);
+      return {
+        productoId: it.productoId,
+        unidades,
+        precioUnidad: Number(it.subtotal) / unidades,
+        subtotal: Number(it.subtotal),
+      };
+    });
+    // Las categorías (y el padre de cada variante) solo hacen falta si algo
+    // tiene alcance: una consulta menos en el caso más común.
+    const conAlcance =
+      promociones.some(
+        (p) => p.alcance !== 'TODO' || (p.llevaIgualCompra === false && p.llevaAlcance !== 'TODO'),
+      ) || cupones.some((c) => c != null && c.cupon.alcance !== 'TODO');
+    const lineas = conAlcance ? await lineasConCategorias(this.prisma, empresa.id, base) : base;
+    const cotizacion = cotizarCarrito({
+      lineas,
+      promociones,
+      usosPromociones: usos,
+      ahora,
+      costoEnvio: opts.costoEnvio,
+      cupones: cupones.map(
+        (cupon, i): CuponDeCotizacion => ({
+          codigo: codigos[i],
+          cupon: cupon?.cupon ?? null,
+          usos: cupon?.usos ?? {
+            usosTotales: 0,
+            usosDelCliente: 0,
+            pedidosPreviosCliente: 0,
+            clienteIdentificado: false,
+          },
+          tipoEntrega: opts.tipoEntrega,
+          envioACoordinar: empresa.envioACoordinar,
+        }),
+      ),
+    });
+    const conTope = new Set(promociones.filter((p) => p.usosMaximos != null).map((p) => p.id));
+    return { cotizacion, conCodigo, cupones, conTope };
+  }
+
+  /** Empresa y líneas del carrito como las resuelve el pedido (sin tocar stock). */
+  private async carritoPublico(
+    slug: string,
+    items: CotizarCarritoTiendaDto['items'],
+    sedeId?: number,
+  ) {
+    // Un solo instante para la cotización (ver `cotizarLineas`).
+    const ahora = new Date();
     const empresa = await this.prisma.empresa.findUnique({
       where: { slugTienda: slug },
       select: {
         id: true,
+        costoEnvioFijo: true,
+        envioGratisDesdeSoles: true,
         envioACoordinar: true,
         tiendaStockModo: true,
         tiendaSedeId: true,
         tiendaSedesIds: true,
-        plan: { select: { tieneTienda: true } },
+        plan: { select: { tieneTienda: true, ...SELECT_FEATURES_PLAN } },
       },
     });
     if (!empresa || !empresa.plan?.tieneTienda) {
       throw new NotFoundException('Tienda no encontrada');
     }
-    const ctxStock = await this.stockTienda.contexto(empresa, dto.sedeId);
+    const ctxStock = await this.stockTienda.contexto(empresa, sedeId);
     const filtroStock = await this.stockTienda.filtroCatalogo(ctxStock);
-    const { itemsData } = await this.resolverLineasPedido(empresa.id, dto.items, filtroStock);
-    const r = await this.cupones.evaluar(empresa.id, dto.codigo, itemsData, {
+    const lineas = await this.resolverLineasPedido(empresa.id, items, filtroStock, ahora);
+    return { empresa, ahora, ...lineas };
+  }
+
+  /**
+   * "Aplicar cupón" en el checkout: mismas líneas, precios y promociones que
+   * crear el pedido, sin tocar stock ni crear nada. Con promos que no se
+   * combinan, `aplicado` dice si el cupón quedó y `mensaje` por qué.
+   */
+  async validarCuponPublico(slug: string, dto: ValidarCuponTiendaDto) {
+    const { empresa, ahora, itemsData, subtotal, unidadesVenta } = await this.carritoPublico(slug, dto.items, dto.sedeId);
+    const tipoEntrega = dto.tipoEntrega;
+    // El código nuevo va al final: si choca con uno ya aplicado, el que no
+    // vale es el nuevo (el comprador no pierde el que ya tenía).
+    const nuevo = normalizarCodigoCupon(dto.codigo);
+    const previos = codigosDelPedido(dto.codigosPrevios, null).filter((c) => c !== nuevo);
+    // Sin cupones avanzados en el plan, un cupón por pedido (como siempre).
+    const avanzados = funcionesDePlan(empresa.plan).cuponesAvanzados;
+    const maximo = avanzados ? MAX_CUPONES_POR_PEDIDO : 1;
+    if (previos.length >= maximo) {
+      return {
+        valido: false,
+        motivo: avanzados ? `Puedes usar hasta ${MAX_CUPONES_POR_PEDIDO} cupones por pedido` : MENSAJE_CUPON_NO_VALIDO,
+        codigo: nuevo,
+        descuento: 0,
+        subtotalElegible: 0,
+        envioGratis: false,
+        aplicado: false,
+      };
+    }
+    const { cotizacion } = await this.cotizarLineas(empresa, itemsData, unidadesVenta, {
+      cuponCodigos: nuevo ? [...previos, nuevo] : previos,
       celular: dto.celular,
       documento: dto.documento,
-      tipoEntrega: dto.tipoEntrega,
-      envioACoordinar: empresa.envioACoordinar,
+      tipoEntrega,
+      costoEnvio: costoEnvioDelPedido(empresa, tipoEntrega ?? 'RECOJO', subtotal),
+      ahora,
     });
+    const este = cotizacion.cupones[cotizacion.cupones.length - 1];
+    const r = este?.resultado ?? null;
     // Solo lo que el checkout necesita: ni ids ni límites del cupón.
     return {
-      valido: r.valido,
-      ...(r.valido ? {} : { motivo: r.motivo }),
-      codigo: r.valido ? r.codigo : normalizarCodigoCupon(dto.codigo),
-      tipo: r.valido ? r.tipo : undefined,
-      descuento: r.descuento,
-      subtotalElegible: r.subtotalElegible,
-      envioGratis: r.envioGratis,
+      valido: !!r?.valido,
+      ...(r?.valido ? {} : { motivo: r?.motivo || MENSAJE_CUPON_NO_VALIDO }),
+      codigo: r?.valido && r.codigo ? r.codigo : nuevo,
+      tipo: r?.valido ? r.tipo : undefined,
+      descuento: este?.aplicado ? este.descuento : (r?.descuento ?? 0),
+      subtotalElegible: r?.subtotalElegible ?? 0,
+      envioGratis: !!r?.envioGratis,
+      aplicado: !!este?.aplicado,
+      ...(este?.mensaje || cotizacion.mensajeCupon ? { mensaje: este?.mensaje ?? cotizacion.mensajeCupon } : {}),
+      // Con varios cupones, el checkout repinta todo con la cotización completa.
+      cupones: cotizacion.cupones.map(cuponPublico),
+      descuentoCupon: cotizacion.descuentoCupon,
     };
+  }
+
+  /**
+   * "Cotizar carrito": promociones (y el cupón, si viene) del carrito con los
+   * precios del servidor. El checkout pinta con esto sus líneas "Promo…",
+   * el total y los avisos "agrega 1 más".
+   */
+  async cotizarCarritoPublico(slug: string, dto: CotizarCarritoTiendaDto) {
+    const { empresa, ahora, itemsData, subtotal, unidadesVenta } = await this.carritoPublico(slug, dto.items, dto.sedeId);
+    const tipoEntrega = dto.tipoEntrega ?? 'RECOJO';
+    const { cotizacion: c } = await this.cotizarLineas(empresa, itemsData, unidadesVenta, {
+      cuponCodigos: codigosDelPedido(dto.cuponCodigos, dto.cuponCodigo),
+      celular: dto.celular,
+      documento: dto.documento,
+      tipoEntrega,
+      costoEnvio: costoEnvioDelPedido(empresa, tipoEntrega, subtotal),
+      ahora,
+    });
+    return {
+      subtotal: c.subtotal,
+      promociones: c.promociones.aplicadas.map((a) => ({
+        id: a.promocionId,
+        nombre: a.nombre,
+        tipo: a.tipo,
+        etiqueta: a.etiqueta,
+        descuento: a.descuento,
+        combinableConCupon: a.combinableConCupon,
+        // Línea del carrito (mismo orden que `items`) y cuánto le descuenta.
+        lineas: a.lineas.map((l) => ({ indice: l.indice, unidades: l.unidades, descuento: l.descuento })),
+      })),
+      descuentoPromociones: c.descuentoPromociones,
+      avisos: c.promociones.avisos.map((a) => ({
+        promocionId: a.promocionId,
+        nombre: a.nombre,
+        mensaje: a.mensaje,
+        faltan: a.faltan,
+        ...(a.montoFaltante != null ? { montoFaltante: a.montoFaltante } : {}),
+      })),
+      cupon: c.cupon
+        ? {
+            codigo: c.cupon.valido && c.cupon.codigo ? c.cupon.codigo : (c.cupones[0]?.codigo ?? ''),
+            valido: c.cupon.valido,
+            aplicado: c.cuponAplicado,
+            ...(c.cupon.valido ? { tipo: c.cupon.tipo } : { motivo: c.cupon.motivo }),
+            descuento: c.cupones.length > 1 ? (c.cupones[0].descuento ?? 0) : c.descuentoCupon,
+            envioGratis: c.cupones.length > 1 ? c.cupones[0].envioGratis : c.cuponAplicado && c.cupon.envioGratis,
+            ...(c.mensajeCupon ? { mensaje: c.mensajeCupon } : {}),
+          }
+        : null,
+      /** Cada cupón pedido, en el orden en que se escribió. */
+      cupones: c.cupones.map(cuponPublico),
+      descuentoPedido: c.promociones.descuentoPedido ?? 0,
+      descuentoCupon: c.descuentoCupon,
+      costoEnvio: c.costoEnvio,
+      total: c.total,
+    };
+  }
+
+  /** Promos vigentes para las insignias de la tienda. */
+  async promocionesPublicas(slug: string) {
+    const empresa = await this.prisma.empresa.findUnique({
+      where: { slugTienda: slug },
+      select: { id: true, plan: { select: { tieneTienda: true, ...SELECT_FEATURES_PLAN } } },
+    });
+    if (!empresa || !empresa.plan?.tieneTienda) {
+      throw new NotFoundException('Tienda no encontrada');
+    }
+    // Sin la función, ninguna insignia (lista vacía: la tienda no se rompe).
+    if (!funcionesDePlan(empresa.plan).promociones) return [];
+    return this.promociones.publicas(empresa.id);
   }
 
   /**
@@ -3002,7 +3487,11 @@ export class TiendaService {
       precioUnit: number;
       subtotal: number;
       observacion?: string;
+      descuentoPromocion?: number;
     }[] = [];
+    // Unidades de venta de cada línea (una presentación "rollo" es 1): las
+    // promociones cuentan en lo que eligió el comprador, no en unidades base.
+    const unidadesVenta: number[] = [];
     // Lo pedido por producto real (variante incluida), en unidades base: dos
     // líneas del mismo producto se validan juntas contra el stock.
     const pedidoPorProducto = new Map<
@@ -3111,9 +3600,10 @@ export class TiendaService {
         subtotal: itemSubtotal,
         observacion,
       });
+      unidadesVenta.push(item.cantidad);
     }
 
-    return { itemsData, pedidoPorProducto, subtotal };
+    return { itemsData, pedidoPorProducto, subtotal, unidadesVenta };
   }
 
   /**
@@ -3333,6 +3823,15 @@ export class TiendaService {
       throw new BadRequestException('Monto inválido para cobro con tarjeta');
     }
     return Math.round(montoSoles * 100);
+  }
+
+  async obtenerEmpresaIdPorSlug(slug: string): Promise<number> {
+    const empresa = await this.prisma.empresa.findFirst({
+      where: { slugTienda: slug },
+      select: { id: true },
+    });
+    if (!empresa) throw new BadRequestException('Tienda no encontrada');
+    return empresa.id;
   }
 
   private async crearCargoCulqi(params: {
@@ -3602,10 +4101,13 @@ export class TiendaService {
 
     // Reactivar un pedido cancelado que llevaba cupón le vuelve a consumir un
     // uso (cancelar lo había liberado): si ya no alcanza, no se reactiva.
-    const reactivaCupon =
-      estadoAnterior === 'CANCELADO' &&
-      estadoNuevo !== 'CANCELADO' &&
-      pedido.cuponId != null;
+    // Igual con las promociones de usos limitados que llevaba.
+    const reactiva = estadoAnterior === 'CANCELADO' && estadoNuevo !== 'CANCELADO';
+    const cuponesDelPedido: number[] = reactiva
+      ? [...new Set((pedido.cuponIds?.length ? pedido.cuponIds : pedido.cuponId != null ? [pedido.cuponId] : []) as number[])].sort((a, b) => a - b)
+      : [];
+    const reactivaCupon = cuponesDelPedido.length > 0;
+    const promosDelPedido: number[] = reactiva ? (pedido.promocionIds ?? []) : [];
 
     // Actualizar pedido y registrar en historial en una transacción
     const escribir = (db: Prisma.TransactionClient) => [
@@ -3644,16 +4146,28 @@ export class TiendaService {
         },
       }),
     ] as const;
-    const [pedidoActualizado] = reactivaCupon
+    const [pedidoActualizado] = reactivaCupon || promosDelPedido.length
       ? await this.prisma.$transaction(async (tx) => {
-          const motivo = await this.cupones.motivoParaReactivar(tx, empresaId, {
-            cuponId: pedido.cuponId as number,
-            celular: pedido.clienteTelefono,
-            documento: pedido.clienteDocumento,
-          });
+          let motivo: string | null = null;
+          for (const cuponId of cuponesDelPedido) {
+            motivo = await this.cupones.motivoParaReactivar(tx, empresaId, {
+              cuponId,
+              celular: pedido.clienteTelefono,
+              documento: pedido.clienteDocumento,
+            });
+            if (motivo) break;
+          }
           if (motivo) {
             throw new BadRequestException(
               `No se puede reactivar el pedido: su cupón ${pedido.cuponCodigo ?? ''} ya no tiene usos disponibles (${motivo}).`,
+            );
+          }
+          const promoAgotada = promosDelPedido.length
+            ? await this.promociones.motivoParaReactivar(tx, empresaId, promosDelPedido)
+            : null;
+          if (promoAgotada) {
+            throw new BadRequestException(
+              `No se puede reactivar el pedido: la promoción «${promoAgotada}» ya no tiene usos disponibles.`,
             );
           }
           const [actualizado, historial] = escribir(tx);
@@ -4182,6 +4696,8 @@ export class TiendaService {
         descuentoCupon: true,
         cuponCodigo: true,
         cupon: { select: { tipo: true } },
+        descuentoPromociones: true,
+        promocionesAplicadas: true,
         numeroTracking: true,
         agenciaEnvio: true,
         envioCourier: true,
@@ -4194,6 +4710,7 @@ export class TiendaService {
             cantidad: true,
             precioUnit: true,
             subtotal: true,
+            descuentoPromocion: true,
             esCombo: true,
             observacion: true,
             producto: { select: { descripcion: true, imagenUrl: true } },
@@ -4304,4 +4821,31 @@ export class TiendaService {
       },
     });
   }
+}
+
+/**
+ * Códigos de cupón del pedido: `cuponCodigos` (hasta dos) o el `cuponCodigo`
+ * de siempre; normalizados, sin vacíos ni repetidos.
+ */
+export function codigosDelPedido(lista: unknown, uno: unknown): string[] {
+  const crudos = Array.isArray(lista) && lista.length ? lista : uno != null ? [uno] : [];
+  const salida: string[] = [];
+  for (const c of crudos) {
+    const n = normalizarCodigoCupon(c);
+    if (n && !salida.includes(n)) salida.push(n);
+  }
+  return salida.slice(0, MAX_CUPONES_POR_PEDIDO);
+}
+
+/** Lo que el checkout ve de cada cupón: ni ids ni límites. */
+function cuponPublico(c: Cotizacion['cupones'][number]) {
+  return {
+    codigo: c.resultado.valido && c.resultado.codigo ? c.resultado.codigo : (c.codigo ?? ''),
+    valido: c.resultado.valido,
+    aplicado: c.aplicado,
+    ...(c.resultado.valido ? { tipo: c.resultado.tipo } : { motivo: c.resultado.motivo || MENSAJE_CUPON_NO_VALIDO }),
+    descuento: c.descuento,
+    envioGratis: c.envioGratis,
+    ...(c.mensaje ? { mensaje: c.mensaje } : {}),
+  };
 }

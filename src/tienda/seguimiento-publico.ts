@@ -3,7 +3,7 @@
  *
  * El seguimiento es PÚBLICO: cualquiera con el código lo abre (y el botón
  * "Compartir" lo reparte). Por eso se arma con una lista blanca: estado,
- * líneas, totales, cupón y cómo se entrega. Nunca el documento, el
+ * líneas, totales, descuentos y cómo se entrega. Nunca el documento, el
  * celular, el correo ni la dirección del cliente; tampoco notas internas, ids
  * de pago ni la clave de retiro de la agencia (solo si existe: el negocio la
  * da por WhatsApp, donde el bot verifica el celular del destinatario).
@@ -43,6 +43,11 @@ export interface EntregaPublica {
   } | null;
 }
 
+export interface PromocionPublica {
+  nombre: string;
+  descuento: number;
+}
+
 /** Datos que se leen de la base para armar el seguimiento. */
 export interface PedidoParaSeguimiento {
   codigoSeguimiento: string;
@@ -60,6 +65,8 @@ export interface PedidoParaSeguimiento {
   descuentoCupon?: unknown;
   cuponCodigo?: string | null;
   cupon?: { tipo: string } | null;
+  descuentoPromociones?: unknown;
+  promocionesAplicadas?: unknown;
   numeroTracking?: string | null;
   agenciaEnvio?: string | null;
   envioCourier?: string | null;
@@ -70,6 +77,7 @@ export interface PedidoParaSeguimiento {
     cantidad: number;
     precioUnit: unknown;
     subtotal: unknown;
+    descuentoPromocion?: unknown;
     esCombo?: boolean | null;
     observacion?: string | null;
     producto: { descripcion: string; imagenUrl: string | null } | null;
@@ -140,6 +148,16 @@ export function notaPublicaHistorial(notas: string | null | undefined): string |
   return m ? `Entrega: ${m[1]}` : null;
 }
 
+function promociones(raw: unknown): PromocionPublica[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((a) => ({
+      nombre: texto((a as { nombre?: unknown })?.nombre) ?? 'Promoción',
+      descuento: num((a as { descuento?: unknown })?.descuento),
+    }))
+    .filter((a) => a.descuento > 0);
+}
+
 export function entregaPublica(
   p: PedidoParaSeguimiento,
   despacho: DespachoParaSeguimiento | null,
@@ -202,6 +220,8 @@ export function seguimientoPublico(
     costoEnvio: num(p.costoEnvio),
     descuentoCupon: num(p.descuentoCupon),
     cuponCodigo: num(p.descuentoCupon) > 0 || p.cupon?.tipo === 'ENVIO_GRATIS' ? texto(p.cuponCodigo) : null,
+    descuentoPromociones: num(p.descuentoPromociones),
+    promociones: promociones(p.promocionesAplicadas),
     numeroTracking: texto(p.numeroTracking),
     entrega: entregaPublica(p, despacho),
     items: p.items.map((i) => ({
@@ -210,6 +230,7 @@ export function seguimientoPublico(
       cantidad: i.cantidad,
       precioUnit: num(i.precioUnit),
       subtotal: num(i.subtotal),
+      descuentoPromocion: num(i.descuentoPromocion),
       esCombo: !!i.esCombo,
       observacion: texto(i.observacion),
       producto: i.producto

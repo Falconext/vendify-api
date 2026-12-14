@@ -45,7 +45,7 @@ import { numeroALetras } from './utils/numero-a-letras';
 import { verificarPuedeAnularComprobante } from './puede-anular-comprobante.util';
 import { BajaSunatService } from './baja-sunat.service';
 import { verificarPuedeVenderEnSede } from '../usuarios/puede-vender-en-sede.util';
-import { verificarSinDescuentos } from '../usuarios/sin-descuentos.util';
+import { verificarSinDescuentos, type DescuentoAutorizado } from '../usuarios/sin-descuentos.util';
 import { exigirRestriccionesDeEmision } from '../common/utils/restricciones-asesor';
 import { IdempotenciaPanelInterceptor } from '../integraciones/idempotencia/idempotencia-panel.interceptor';
 import { Auditar } from '../auditoria/auditar.decorator';
@@ -65,16 +65,15 @@ export class ComprobanteController {
   ) {}
 
   /**
-   * `bloquearDescuentos`, pero el cupón que el comprador canjeó en la tienda
-   * no lo puso el cajero: al documentar ese pedido se permite ese descuento
+   * `bloquearDescuentos`, pero las promos y el cupón del pedido de la tienda
+   * no los puso el cajero: al documentar ese pedido se permite ese descuento
    * (y nada más). Solo consulta la base si el cajero tiene el candado.
    */
-  /** Descuento que el cajero con candado sí puede dar: el del cupón del pedido de tienda. */
-  private async descuentoAutorizado(user: any, dto: any): Promise<number> {
+  private async descuentoAutorizado(user: any, dto: any): Promise<DescuentoAutorizado> {
     const conCandado = user?.rol === 'USUARIO_EMPRESA' && user?.bloquearDescuentos;
     return conCandado && dto?.pedidoTiendaId
-      ? await this.service.descuentoCuponDelPedido(user.empresaId, dto.pedidoTiendaId)
-      : 0;
+      ? await this.service.descuentoAutorizadoDelPedido(user.empresaId, dto.pedidoTiendaId)
+      : { total: 0 };
   }
 
   private async verificarDescuentos(user: any, dto: any) {

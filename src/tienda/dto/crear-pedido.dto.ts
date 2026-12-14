@@ -8,6 +8,10 @@ import {
   IsEnum,
   Min,
   Max,
+  IsNotEmpty,
+  ArrayMinSize,
+  ArrayMaxSize,
+  Matches,
   IsInt,
   MaxLength,
 } from 'class-validator';
@@ -166,4 +170,21 @@ export class CrearPedidoDto {
   @IsString()
   @MaxLength(60)
   cuponCodigo?: string;
+
+  /**
+   * Token del carrito guardado para el recordatorio (tienda/retencion): al
+   * comprar, ese carrito deja de recordarse y cuenta como recuperado.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  carritoToken?: string;
+
+  /** Hasta dos cupones (tienda/cupones → motivoNoCombinables); manda sobre `cuponCodigo`. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(2, { message: 'Puedes usar hasta 2 cupones por pedido' })
+  @IsString({ each: true })
+  @MaxLength(60, { each: true })
+  cuponCodigos?: string[];
 }

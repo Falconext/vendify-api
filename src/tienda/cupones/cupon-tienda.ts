@@ -39,6 +39,12 @@ export interface CuponParaEvaluar {
   alcance: AlcanceCupon;
   categoriaIds?: number[] | null;
   productoIds?: number[] | null;
+  /** Reglas de combinación (ver `cuponesCombinables`). Sin dato: las de antes. */
+  combinaConPromociones?: boolean | null;
+  combinaConCupones?: boolean | null;
+  combinaConEnvioGratis?: boolean | null;
+  /** Fila "padre" de un lote: no se canjea, solo agrupa los códigos. */
+  esLote?: boolean | null;
 }
 
 /** Una línea del carrito ya con su precio resuelto por el servidor. */
@@ -79,7 +85,9 @@ export type MotivoCupon =
   | 'PRIMERA_COMPRA'
   | 'MINIMO'
   | 'NO_APLICA'
-  | 'SOLO_DELIVERY';
+  | 'SOLO_DELIVERY'
+  /** El segundo cupón no se acepta con el primero (`motivoNoCombinables`). */
+  | 'NO_COMBINABLE';
 
 export interface ResultadoCupon {
   valido: boolean;
@@ -202,7 +210,7 @@ export function evaluarCupon(
   cupon: CuponParaEvaluar | null | undefined,
   ctx: ContextoCupon,
 ): ResultadoCupon {
-  if (!cupon || !cupon.activo) return rechazo('NO_VALIDO', MENSAJE_CUPON_NO_VALIDO);
+  if (!cupon || !cupon.activo || cupon.esLote) return rechazo('NO_VALIDO', MENSAJE_CUPON_NO_VALIDO);
   const ahora = ctx.ahora.getTime();
   if (cupon.fechaInicio && ahora < new Date(cupon.fechaInicio).getTime()) {
     return rechazo('NO_VALIDO', MENSAJE_CUPON_NO_VALIDO);
@@ -280,4 +288,112 @@ export function totalesConCupon(
   const envio = cupon?.envioGratis ? 0 : costoEnvio;
   const baseProductos = Math.max(subtotal - descuentoCupon, 0);
   return { descuentoCupon, costoEnvio: envio, baseProductos, total: baseProductos + envio };
+}
+
+// ==================== COMBINACIÓN DE CUPONES ====================
+
+/** Hasta dos cupones por pedido (p. ej. uno de descuento + uno de envío gratis). */
+export const MAX_CUPONES_POR_PEDIDO = 2;
+
+type ReglasCombinacion = Pick<
+  CuponParaEvaluar,
+  'codigo' | 'tipo' | 'combinaConCupones' | 'combinaConEnvioGratis'
+>;
+
+/** ¿`a` acepta ir junto a `b`? Depende de qué es `b`. */
+function acepta(a: ReglasCombinacion, b: ReglasCombinacion): boolean {
+  if (b.tipo === 'ENVIO_GRATIS' && a.tipo !== 'ENVIO_GRATIS') return a.combinaConEnvioGratis !== false;
+  return a.combinaConCupones === true;
+}
+
+/**
+ * ¿Pueden ir juntos en el mismo pedido? Los dos tienen que aceptarse:
+ *  - un cupón de descuento acepta uno de envío gratis si `combinaConEnvioGratis`
+ *    (por defecto sí) y otro de descuento solo si `combinaConCupones`;
+ *  - un cupón de envío gratis acepta uno de descuento si `combinaConCupones`;
+ *  - dos de envío gratis nunca (no suman nada) ni el mismo código dos veces.
+ * Devuelve el motivo para el comprador o null si van juntos.
+ */
+export function motivoNoCombinables(a: ReglasCombinacion, b: ReglasCombinacion): string | null {
+  if (a.codigo === b.codigo) return 'Ya aplicaste este cupón';
+  if (a.tipo === 'ENVIO_GRATIS' && b.tipo === 'ENVIO_GRATIS') return 'Ya tienes un cupón de envío gratis';
+  if (!acepta(a, b) || !acepta(b, a)) return `El cupón ${b.codigo} no se puede combinar con ${a.codigo}`;
+  return null;
+}
+
+const ORDEN_TIPO: Record<TipoCupon, number> = { PORCENTAJE: 0, MONTO_FIJO: 1, ENVIO_GRATIS: 2 };
+
+/**
+ * Orden determinista en que se aplican: porcentaje, monto fijo, envío gratis
+ * y, a igual tipo, por código. No depende del orden en que se escribieron.
+ */
+export function ordenarCupones<T extends Pick<CuponParaEvaluar, 'tipo' | 'codigo'>>(cupones: T[]): T[] {
+  return [...cupones].sort(
+    (a, b) => ORDEN_TIPO[a.tipo] - ORDEN_TIPO[b.tipo] || (a.codigo < b.codigo ? -1 : a.codigo > b.codigo ? 1 : 0),
+  );
+}
+
+/**
+ * Reparte los descuentos de varios cupones sobre lo que queda de productos:
+ * cada uno se calcula sobre la misma base (no se encadenan) y, en el orden de
+ * `ordenarCupones`, se recorta a lo que todavía vale el pedido. El total
+ * nunca queda negativo.
+ */
+export function descuentosEnOrden(base: number, descuentos: number[]): number[] {
+  let queda = Math.max(0, redondear2(base));
+  return descuentos.map((d) => {
+    const monto = redondear2(Math.min(Math.max(0, d), queda));
+    queda = redondear2(queda - monto);
+    return monto;
+  });
+}
+
+// ==================== LOTES DE CÓDIGOS ÚNICOS ====================
+
+/** Sin 0/O ni 1/I: el cliente los copia de una tarjeta o de una foto. */
+export const ALFABETO_LOTE = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const LOTE_MAX_CODIGOS = 10000;
+export const LOTE_LONGITUD_MIN = 6;
+export const LOTE_LONGITUD_MAX = 16;
+export const FORMATO_PREFIJO_LOTE = /^[A-Z0-9]{0,10}$/;
+
+/**
+ * ¿Alcanza el espacio de códigos? Se pide 1000 veces más combinaciones que
+ * códigos: las colisiones (con otros cupones o entre sí) quedan en casi cero
+ * y nadie adivina un código probando al azar.
+ */
+export function validarLote(opts: { cantidad: number; longitud: number; prefijo?: string | null }): string | null {
+  const { cantidad, longitud } = opts;
+  const prefijo = normalizarCodigoCupon(opts.prefijo ?? '');
+  if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > LOTE_MAX_CODIGOS) {
+    return `La cantidad debe estar entre 1 y ${LOTE_MAX_CODIGOS}`;
+  }
+  if (!Number.isInteger(longitud) || longitud < LOTE_LONGITUD_MIN || longitud > LOTE_LONGITUD_MAX) {
+    return `La longitud debe estar entre ${LOTE_LONGITUD_MIN} y ${LOTE_LONGITUD_MAX}`;
+  }
+  if (!FORMATO_PREFIJO_LOTE.test(prefijo)) return 'El prefijo puede tener hasta 10 letras o números';
+  const total = (prefijo ? prefijo.length + 1 : 0) + longitud;
+  if (total > 30) return 'El código (prefijo + longitud) no puede pasar de 30 caracteres';
+  if (Math.pow(ALFABETO_LOTE.length, longitud) < cantidad * 1000) {
+    return 'Aumenta la longitud: hay muy pocas combinaciones para tantos códigos';
+  }
+  return null;
+}
+
+/**
+ * Un código del lote: `PREFIJO-XXXXXXXX`. `aleatorio(n)` devuelve un entero
+ * en [0, n) —en producción `crypto.randomInt`—; se inyecta para los tests.
+ */
+export function generarCodigoLote(prefijo: string | null | undefined, longitud: number, aleatorio: (n: number) => number): string {
+  let cuerpo = '';
+  for (let i = 0; i < longitud; i++) cuerpo += ALFABETO_LOTE[aleatorio(ALFABETO_LOTE.length)];
+  const p = normalizarCodigoCupon(prefijo ?? '');
+  return p ? `${p}-${cuerpo}` : cuerpo;
+}
+
+/** Campo de CSV seguro: comillas dobladas y sin fórmulas (=, +, -, @) para Excel. */
+export function campoCsv(v: unknown): string {
+  let s = v == null ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\n\r;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
