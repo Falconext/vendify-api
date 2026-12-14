@@ -93,8 +93,11 @@ export function buildFiscalFormatoFc(
   // Total en letras alineado a la izquierda: apagado salvo que se active.
   fc.sonIzquierda = { visible: raw.sonIzquierda?.visible === true, size: 12 };
   // Precios unitarios SIN IGV (valor unitario): apagado salvo que se active.
-  // Para quien vende "precio + IGV" (Krezka): 129.90 + 50.00 = 179.90 + IGV.
-  fc.preciosSinIgv = { visible: raw.preciosSinIgv?.visible === true, size: 12 };
+  // Para quien vende "precio + IGV": 129.90 + 50.00 = 179.90 + IGV.
+  // Solo en factura/boleta: en la nota de venta la opción nunca cambió el
+  // ticket ni este PDF. La cotización arma la suya aparte.
+  const esFiscal = tipoDoc !== 'COT' && !TIPOS_INFORMALES.includes(tipoDoc);
+  fc.preciosSinIgv = { visible: esFiscal && raw.preciosSinIgv?.visible === true, size: 12 };
   return fc;
 }
 

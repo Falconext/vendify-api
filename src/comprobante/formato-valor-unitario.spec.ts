@@ -43,6 +43,18 @@ describe('valor unitario sin IGV en factura/boleta', () => {
     ).toBe(true);
   });
 
+  // En Vendify los informales leen el formato de factura: con la opción
+  // activa ahí, la nota de venta igual sale con precio.
+  it('en la nota de venta no aplica aunque esté activo', () => {
+    const irba = {
+      facturaFormatoConfig: { preciosSinIgv: { visible: true } },
+      notaVentaFormatoConfig: { preciosSinIgv: { visible: true } },
+    };
+    for (const tipo of ['NV', 'TICKET', 'RH', 'CP']) {
+      expect(buildFiscalFormatoFc(irba, tipo).preciosSinIgv.visible).toBe(false);
+    }
+  });
+
   it('pasa las líneas gravadas a valor y deja igual la exonerada', () => {
     const r = aValorSinIgv(LINEAS);
     expect(r.map((l) => l.precioUnitario)).toEqual(['129.90', '50.00', '45.00']);
