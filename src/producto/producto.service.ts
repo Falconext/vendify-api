@@ -977,6 +977,8 @@ export class ProductoService {
       { codigoBarras: { contains: term, mode: 'insensitive' } },
       { codigoDigemid: { contains: term, mode: 'insensitive' } },
       { laboratorio: { contains: term, mode: 'insensitive' } },
+      // "nike 42" o solo "nike": la marca es como el cliente nombra el producto.
+      { marca: { nombre: { contains: term, mode: 'insensitive' } } },
       // Códigos alternos/paquetes: encontrar el producto buscando por el
       // nombre del pack (ej. "six pack") o su código de barras alterno.
       {
