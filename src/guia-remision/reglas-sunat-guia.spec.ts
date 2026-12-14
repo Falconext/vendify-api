@@ -119,8 +119,25 @@ describe('faltantesGuiaSunat', () => {
     ]);
   });
 
-  it('la GRE de transportista no pasa por estas reglas', () => {
+  it('la GRE de transportista no pasa por las reglas del remitente', () => {
     expect(faltantesGuiaSunat({ tipoGuia: 'TRANSPORTISTA' })).toEqual([]);
+  });
+
+  it('GRE-T subcontratada pide la empresa que subcontrata', () => {
+    const t = { tipoGuia: 'TRANSPORTISTA', remitenteRuc: '20607846147', transporteSubcontratado: true };
+    expect(faltantesGuiaSunat(t)).toEqual([
+      'el RUC de la empresa que subcontrata (11 dígitos)',
+      'la razón social de la empresa que subcontrata',
+    ]);
+    expect(
+      faltantesGuiaSunat({ ...t, subcontratadorNumDoc: '20100039207', subcontratadorRazonSocial: 'RANSA' }),
+    ).toEqual([]);
+  });
+
+  it('GRE-T: flete del subcontratador sin subcontratación y traslado total sin DAM', () => {
+    const f = faltantesGuiaSunat({ tipoGuia: 'TRANSPORTISTA', pagadorFlete: 'SUBCONTRATADOR', trasladoTotal: true });
+    expect(f.join()).toMatch(/Transporte subcontratado/);
+    expect(f.join()).toMatch(/DAM/);
   });
 });
 
@@ -154,6 +171,50 @@ describe('XML de la GRE remitente · indicadores', () => {
   it('recojo de bienes transformados (07) no manda código en la partida (3411)', () => {
     const xml = xmlDe(base({ tipoTraslado: '07', destinatarioNumDoc: '20607846147' }));
     expect(xml).toMatch(/<cac:DespatchAddress><cbc:ID>150114<\/cbc:ID><cac:AddressLine>/);
+  });
+
+  it('GRE-T subcontratada: indicadores, subcontratador, pagador y destinatario', () => {
+    const xml = buildUblXml(
+      'DespatchAdvice',
+      (service as any).buildSunatDocument(
+        base({
+          tipoGuia: 'TRANSPORTISTA',
+          serie: 'V001',
+          modoTransporte: '02',
+          greTRemitenteNumDoc: '20505720050',
+          greTRemitenteRazonSocial: 'MODA & LINEA S.A.C.',
+          transportistaMTC: '15146530CNG',
+          retornoVehiculoVacio: true,
+          transbordoProgramado: true,
+          transporteSubcontratado: true,
+          subcontratadorNumDoc: '20100039207',
+          subcontratadorRazonSocial: 'RANSA COMERCIAL S.A.C',
+          pagadorFlete: 'SUBCONTRATADOR',
+          ...conductor,
+        }),
+        '31',
+      ),
+    );
+    expect(xml).toContain('SUNAT_Envio_IndicadorTransbordoProgramado');
+    expect(xml).toContain('SUNAT_Envio_IndicadorRetornoVehiculoVacio');
+    expect(xml).toContain('SUNAT_Envio_IndicadorTransporteSubcontratado');
+    expect(xml).toContain('SUNAT_Envio_IndicadorPagadorFlete_Subcontratador');
+    expect(xml).toMatch(/<cac:DeliveryCustomerParty><cac:Party><cac:PartyIdentification><cbc:ID schemeID="6">20100070970</);
+    expect(xml).toMatch(/<cac:OriginatorCustomerParty><cac:Party><cac:PartyIdentification><cbc:ID schemeID="6">20100039207</);
+    expect(xml).toMatch(/<cac:Consignment><cbc:ID>SUNAT_Envio<\/cbc:ID><cac:LogisticsOperatorParty><cac:PartyIdentification><cbc:ID schemeID="6">20100039207</);
+    // Orden del esquema: indicadores y Consignment antes de ShipmentStage.
+    expect(xml.indexOf('IndicadorTransbordo')).toBeLessThan(xml.indexOf('<cac:Consignment>'));
+    expect(xml.indexOf('<cac:Consignment>')).toBeLessThan(xml.indexOf('<cac:ShipmentStage>'));
+  });
+
+  it('GRE-T sin subcontratar no manda subcontratador ni pagador', () => {
+    const xml = buildUblXml(
+      'DespatchAdvice',
+      (service as any).buildSunatDocument(base({ tipoGuia: 'TRANSPORTISTA', modoTransporte: '02', ...conductor }), '31'),
+    );
+    expect(xml).not.toContain('Subcontratado');
+    expect(xml).not.toContain('<cac:OriginatorCustomerParty>');
+    expect(xml).not.toContain('<cac:Consignment>');
   });
 
   it('privado sigue mandando vehículo y conductor', () => {

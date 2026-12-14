@@ -2655,6 +2655,13 @@ model GuiaRemision {
   trasladoTotal        Boolean @default(false) // DAM o DS
   vehiculoM1oL         Boolean @default(false)
   datosTransportista   Boolean @default(false)
+  // GRE-T: el transportista hace el traslado por encargo de otro transportista
+  // (subcontratado) y quién paga el flete. Van en cbc:SpecialInstructions,
+  // cac:Consignment/cac:LogisticsOperatorParty y cac:OriginatorCustomerParty.
+  transporteSubcontratado   Boolean @default(false)
+  subcontratadorNumDoc      String?
+  subcontratadorRazonSocial String?
+  pagadorFlete              String? // REMITENTE | SUBCONTRATADOR
 
   // SUNAT
   estadoSunat       EstadoSunat @default(PENDIENTE)

@@ -5,7 +5,7 @@
  * Devuelve la lista de lo que falta en palabras del empresario, para mostrarla
  * entera antes de emitir en vez de gastar el número en un rechazo de SUNAT y
  * enterarse de un error a la vez. El conductor del transporte privado sigue en
- * datos-conductor.ts; la GRE-T tiene sus reglas en el servicio.
+ * datos-conductor.ts; vehículo, TUC y conductor de la GRE-T, en el servicio.
  *
  * Vive aparte del servicio para poder probarse sin Prisma, y el formulario
  * (pos-web) tiene una copia igual.
@@ -26,6 +26,10 @@ export interface GuiaParaReglas {
   transportistaRazonSocial?: string | null;
   datosTransportista?: boolean | null;
   trasladoTotal?: boolean | null;
+  transporteSubcontratado?: boolean | null;
+  subcontratadorNumDoc?: string | null;
+  subcontratadorRazonSocial?: string | null;
+  pagadorFlete?: string | null;
   vehiculoPlaca?: string | null;
   conductorNumDoc?: string | null;
   conductorNombre?: string | null;
@@ -52,8 +56,30 @@ const limpio = (v?: string | null) => String(v ?? '').trim();
 const MOTIVOS_ADUANA = ['08', '09', '19'];
 const DOCS_ADUANA = ['50', '52'];
 
+const tieneDocAduana = (g: GuiaParaReglas) =>
+  (Array.isArray(g.documentosRelacionados) ? (g.documentosRelacionados as any[]) : []).some(
+    (d) => DOCS_ADUANA.includes(limpio(d?.tipo)) && limpio(d?.numero),
+  );
+
+/** GRE-T: subcontratación, pagador del flete y traslado total. */
+function faltantesGuiaTransportista(g: GuiaParaReglas): string[] {
+  const f: string[] = [];
+  if (g.transporteSubcontratado) {
+    const ruc = limpio(g.subcontratadorNumDoc);
+    if (!/^\d{11}$/.test(ruc)) f.push('el RUC de la empresa que subcontrata (11 dígitos)');
+    else if (ruc === limpio(g.remitenteRuc))
+      f.push('una empresa que subcontrata distinta a la tuya');
+    if (!limpio(g.subcontratadorRazonSocial)) f.push('la razón social de la empresa que subcontrata');
+  } else if (g.pagadorFlete === 'SUBCONTRATADOR') {
+    f.push('marcar "Transporte subcontratado": el flete solo lo paga un subcontratador si el traslado es subcontratado');
+  }
+  if (g.trasladoTotal && !tieneDocAduana(g))
+    f.push('la DAM o la Declaración Simplificada en Documentos relacionados (marcaste "Traslado total")');
+  return f;
+}
+
 export function faltantesGuiaSunat(g: GuiaParaReglas): string[] {
-  if (g.tipoGuia === 'TRANSPORTISTA') return [];
+  if (g.tipoGuia === 'TRANSPORTISTA') return faltantesGuiaTransportista(g);
   const f: string[] = [];
   const motivo = limpio(g.tipoTraslado);
 
@@ -92,9 +118,7 @@ export function faltantesGuiaSunat(g: GuiaParaReglas): string[] {
     f.push('descripción y cantidad mayor a 0 en todos los bienes');
 
   // ── Aduana ───────────────────────────────────────────────────────────────
-  const docs = Array.isArray(g.documentosRelacionados) ? (g.documentosRelacionados as any[]) : [];
-  const tieneDocAduana = docs.some((d) => DOCS_ADUANA.includes(limpio(d?.tipo)) && limpio(d?.numero));
-  if (MOTIVOS_ADUANA.includes(motivo) && !tieneDocAduana)
+  if (MOTIVOS_ADUANA.includes(motivo) && !tieneDocAduana(g))
     f.push('la DAM o la Declaración Simplificada en Documentos relacionados (importación, exportación y mercancía extranjera la exigen)');
   if (g.trasladoTotal && !MOTIVOS_ADUANA.includes(motivo))
     f.push('quitar "Traslado total (DAM o DS)": solo aplica con DAM o DS (importación, exportación o mercancía extranjera)');

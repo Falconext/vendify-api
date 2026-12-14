@@ -439,6 +439,21 @@ export class SunatGuiaService {
     const greTRemitenteNombre = String(
       guia.greTRemitenteRazonSocial || guia.destinatarioRazonSocial || '',
     ).trim();
+    const greTRemitenteDistinto = Boolean(String(guia.greTRemitenteNumDoc || '').trim());
+    const destinatarioNumDoc = greTRemitenteDistinto
+      ? String(guia.destinatarioNumDoc || '').trim()
+      : '';
+    // La empresa que subcontrata el traslado. Con pagador "Subcontratador" va
+    // también como quien paga el servicio (así sale en GRE-T aceptadas por SUNAT).
+    const subcontratador =
+      guia.transporteSubcontratado && String(guia.subcontratadorNumDoc || '').trim()
+        ? this.buildPartyCac(
+            '6',
+            String(guia.subcontratadorNumDoc).trim(),
+            String(guia.subcontratadorRazonSocial || '').trim(),
+          )
+        : null;
+    const specialInstructions = this.buildSpecialInstructionsTransportista(guia);
 
     return {
       ...this.buildDocumentHeader(guia, '31'),
@@ -448,17 +463,36 @@ export class SunatGuiaService {
         ? { 'cac:AdditionalDocumentReference': this.buildAdditionalDocumentReference(guia) }
         : {}),
       'cac:DespatchSupplierParty': this.buildDespatchSupplierParty(guia),
-      'cac:DeliveryCustomerParty': this.buildPartyCac(
-        '6',
-        carrierRuc,
-        carrierRazonSocial,
-      ),
+      // Destinatario de los bienes. Antes iba el propio transportista: SUNAT lo
+      // aceptaba, pero la guía quedaba registrada con el destinatario equivocado.
+      'cac:DeliveryCustomerParty': destinatarioNumDoc
+        ? this.buildPartyCac(
+            guia.destinatarioTipoDoc || '6',
+            destinatarioNumDoc,
+            guia.destinatarioRazonSocial,
+          )
+        : this.buildPartyCac('6', carrierRuc, carrierRazonSocial),
+      // Quien paga el servicio: solo cuando no es el remitente.
+      ...(subcontratador && guia.pagadorFlete === 'SUBCONTRATADOR'
+        ? { 'cac:OriginatorCustomerParty': subcontratador }
+        : {}),
       'cac:Shipment': {
         'cbc:ID': { _text: 'SUNAT_Envio' },
         'cbc:GrossWeightMeasure': {
           _attributes: { unitCode: this.cleanUnit(guia.unidadPeso) },
           _text: Number(guia.pesoTotal),
         },
+        ...(specialInstructions.length > 0
+          ? { 'cbc:SpecialInstructions': specialInstructions }
+          : {}),
+        ...(guia.transporteSubcontratado && subcontratador
+          ? {
+              'cac:Consignment': {
+                'cbc:ID': { _text: 'SUNAT_Envio' },
+                'cac:LogisticsOperatorParty': subcontratador['cac:Party'],
+              },
+            }
+          : {}),
         'cac:ShipmentStage': this.buildShipmentStageTransportista(guia),
         'cac:Delivery': {
           'cac:DeliveryAddress': {
@@ -799,6 +833,29 @@ export class SunatGuiaService {
       si.push({ _text: 'SUNAT_Envio_IndicadorTrasladoTotalDAMoDS' });
     if (guia.modoTransporte === '01' && guia.datosTransportista)
       si.push({ _text: 'SUNAT_Envio_IndicadorVehiculoConductoresTransp' });
+    return si;
+  }
+
+  /**
+   * Indicadores de la GRE-T. No llevan M1/L ni "datos del transportista" (son
+   * de la guía de remitente) y suman subcontratación y pagador del flete.
+   */
+  private buildSpecialInstructionsTransportista(guia: any): Array<{ _text: string }> {
+    const si: Array<{ _text: string }> = [];
+    if (guia.transbordoProgramado)
+      si.push({ _text: 'SUNAT_Envio_IndicadorTransbordoProgramado' });
+    if (guia.retornoVehiculoVacio)
+      si.push({ _text: 'SUNAT_Envio_IndicadorRetornoVehiculoVacio' });
+    if (guia.retornoEnvasesVacios)
+      si.push({ _text: 'SUNAT_Envio_IndicadorRetornoVehiculoEnvaseVacio' });
+    if (guia.trasladoTotal)
+      si.push({ _text: 'SUNAT_Envio_IndicadorTrasladoTotalDAMoDS' });
+    if (guia.transporteSubcontratado)
+      si.push({ _text: 'SUNAT_Envio_IndicadorTransporteSubcontratado' });
+    if (guia.pagadorFlete === 'SUBCONTRATADOR')
+      si.push({ _text: 'SUNAT_Envio_IndicadorPagadorFlete_Subcontratador' });
+    else if (guia.pagadorFlete === 'REMITENTE')
+      si.push({ _text: 'SUNAT_Envio_IndicadorPagadorFlete_Remitente' });
     return si;
   }
 

@@ -381,6 +381,23 @@ export class CreateGuiaRemisionDto {
   @IsBoolean()
   datosTransportista?: boolean = false;
 
+  // GRE-T: transporte subcontratado y quién paga el flete
+  @IsOptional()
+  @IsBoolean()
+  transporteSubcontratado?: boolean = false;
+
+  @IsOptional()
+  @IsString()
+  subcontratadorNumDoc?: string;
+
+  @IsOptional()
+  @IsString()
+  subcontratadorRazonSocial?: string;
+
+  @IsOptional()
+  @IsIn(['REMITENTE', 'SUBCONTRATADOR'])
+  pagadorFlete?: string;
+
   // Documentos relacionados al traslado (Catálogo 61)
   @IsOptional()
   @IsArray()
