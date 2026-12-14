@@ -1,4 +1,4 @@
-import { fueraDeLimite, normalizarLimite } from './limites-agencia';
+import { fueraDeLimite, fueraDeOtraMedida, normalizarLimite } from './limites-agencia';
 import { agenciaShalomDesdeMathyu, paqueteMathyu } from '../common/couriers/mathyu.client';
 
 describe('límites de agencia Shalom (Mathyu, 03-12)', () => {
@@ -30,5 +30,14 @@ describe('límites de agencia Shalom (Mathyu, 03-12)', () => {
     const a = agenciaShalomDesdeMathyu({ code: '443', name: 'AV LIMA', department: 'AREQUIPA', province: 'AREQUIPA', district: 'X', receiveLimit: { label: 'HASTA PAQUETE M', maxPackage: 'm', maxWeightKg: null, maxVolumeM3: null } } as any);
     expect(a.limiteRecibe?.maxPackage).toBe('M');
     expect(a.limiteEnvia).toBeNull();
+  });
+});
+
+describe('topes de Otra medida (Shalom Pro, 03-12)', () => {
+  it('hasta 150 cm por lado y 500 kg', () => {
+    expect(fueraDeOtraMedida(21, [60, 40, 35])).toBeNull();
+    expect(fueraDeOtraMedida(500, [150, 150, 150])).toBeNull();
+    expect(fueraDeOtraMedida(21, [60, 160, 35])).toBe('Shalom acepta "Otra medida" de hasta 150 cm por lado y el ancho es 160 cm. Divide el envío en bultos más chicos.');
+    expect(fueraDeOtraMedida(520.5, [60, 40, 35])).toMatch(/hasta 500 kg por bulto y el paquete pesa 520.5 kg/);
   });
 });

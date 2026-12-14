@@ -66,3 +66,19 @@ export function fueraDeLimite(
   }
   return null;
 }
+
+/** Topes de Shalom Pro para "Otra medida" (Mathyu, 03-12): cada lado hasta 150 cm, hasta 500 kg. */
+export const TOPE_OTRA_MEDIDA = { ladoCm: 150, pesoKg: 500 };
+
+/** Por qué un bulto no puede ir como "Otra medida", o null si puede. */
+export function fueraDeOtraMedida(pesoKg: number, ladosCm: [number, number, number]): string | null {
+  const nombres = ['largo', 'ancho', 'alto'];
+  const i = ladosCm.findIndex((l) => l > TOPE_OTRA_MEDIDA.ladoCm);
+  if (i >= 0) {
+    return `Shalom acepta "Otra medida" de hasta ${TOPE_OTRA_MEDIDA.ladoCm} cm por lado y el ${nombres[i]} es ${ladosCm[i]} cm. Divide el envío en bultos más chicos.`;
+  }
+  if (pesoKg > TOPE_OTRA_MEDIDA.pesoKg) {
+    return `Shalom acepta "Otra medida" de hasta ${TOPE_OTRA_MEDIDA.pesoKg} kg por bulto y el paquete pesa ${r2(pesoKg)} kg. Divide el envío en bultos más chicos.`;
+  }
+  return null;
+}

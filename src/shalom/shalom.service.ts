@@ -1,5 +1,5 @@
 import { nombreDeOtraAgencia } from '../envio-despacho/agencia-transporte';
-import { fueraDeLimite } from './limites-agencia';
+import { fueraDeLimite, fueraDeOtraMedida } from './limites-agencia';
 import { tamanoShalomPara } from '../envio-despacho/paquete-sugerido';
 import {
   BadRequestException,
@@ -1264,6 +1264,8 @@ export class ShalomService {
     const medidas = [dto.pesoKg, dto.largoCm, dto.anchoCm, dto.altoCm].map((v) => Number(v) || 0);
     if (!origen || !destino) throw new BadRequestException('Falta la agencia de origen o la de destino para cotizar.');
     if (medidas.some((v) => !v)) throw new BadRequestException('Pon el peso y el largo, ancho y alto para cotizar.');
+    const fueraDeTope = fueraDeOtraMedida(medidas[0], [medidas[1], medidas[2], medidas[3]]);
+    if (fueraDeTope) throw new BadRequestException(fueraDeTope);
     const q = await this.lat.mathyuCliente.cotizarShalom(credsPro, {
       origin: origen,
       destination: destino,
@@ -1635,6 +1637,8 @@ export class ShalomService {
       if (!porMathyu) {
         throw new BadRequestException('"Otra medida" se genera con tu cuenta Shalom Pro conectada. Regístrala en Shalom Pro y pega aquí el N° de orden y la clave.');
       }
+      const fueraDeTope = fueraDeOtraMedida(pesoKg, ladosCm);
+      if (fueraDeTope) throw new BadRequestException(fueraDeTope);
     }
     // Agencias que solo reciben (o envían) hasta cierto tamaño, peso o volumen:
     // mejor avisar aquí que un pedido rebotado.
