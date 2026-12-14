@@ -29,6 +29,13 @@ const LIBRO_RECLAMACIONES_RE =
   /^\/api\/public\/store\/[^/]+\/libro-reclamaciones\/?$/;
 const LIBRO_RECLAMACIONES_REGLA = { limit: 5, onlyFailed: false };
 
+// Encuesta de satisfacción (src/encuestas): la página es pública y el enlace
+// se responde una sola vez, así que un cliente real manda 1 o 2. Se cuentan
+// todos los envíos por IP, para todas las encuestas juntas: frena a quien
+// martillee el POST probando tokens o cuerpos.
+const ENCUESTA_RE = /^\/api\/encuesta\/[^/]+\/?$/;
+const ENCUESTA_REGLA = { limit: 20, onlyFailed: false };
+
 // Cupones de la tienda: contra la fuerza bruta de códigos. Solo cuentan los
 // intentos con un código que no sirvió (validar responde 200 con
 // `valido: false` y lo marca en `res.locals.cuponRechazado`; un pedido con
@@ -124,9 +131,10 @@ export function authRateLimit() {
 
     const path = req.path || req.originalUrl || '';
     const esLibro = req.method === 'POST' && LIBRO_RECLAMACIONES_RE.test(path);
+    const esEncuesta = req.method === 'POST' && ENCUESTA_RE.test(path);
     const esCupon = esIntentoDeCupon(req, path);
     const isSensitive =
-      esLibro || esCupon || SENSITIVE_PATHS.some((item) => path.startsWith(item));
+      esEncuesta || esLibro || esCupon || SENSITIVE_PATHS.some((item) => path.startsWith(item));
     if (!isSensitive) return next();
 
     const ip = clientIp(req);
@@ -138,12 +146,16 @@ export function authRateLimit() {
 
     // El libro se cuenta por IP para todas las tiendas juntas: cambiar de slug
     // no abre una cuota nueva.
-    const key = esLibro
+    const key = esEncuesta
+      ? `${ip}:encuesta-satisfaccion`
+      : esLibro
       ? `${ip}:libro-reclamaciones`
       : esCupon
         ? `${ip}:cupon-tienda`
         : `${ip}:${path}`;
-    const { limit, onlyFailed } = esLibro
+    const { limit, onlyFailed } = esEncuesta
+      ? ENCUESTA_REGLA
+      : esLibro
       ? LIBRO_RECLAMACIONES_REGLA
       : esCupon
         ? CUPON_REGLA

@@ -3,6 +3,7 @@ import {
   NotFoundException,
   BadRequestException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import * as https from 'https';
 import * as http from 'http';
@@ -42,6 +43,7 @@ import {
 import { filtroPorCategoria } from '../producto/categorias-extra.util';
 import { exigirSinVariantes } from './modelo-con-variantes';
 import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
+import { PreventasService } from '../preventas/preventas.service';
 import { normalizarCriterio } from '../finanzas/igv-ventas';
 import { ciudadConstancia } from '../common/utils/lugar-fecha-constancia';
 import {
@@ -66,6 +68,9 @@ export class KardexService {
     private prisma: PrismaService,
     private pdfGenerator: PdfGeneratorService,
     private tipoCambioService: TipoCambioService,
+    // Preventas en notas de pedido: se le avisa cada movimiento de stock ya
+    // confirmado. Opcional para no exigirlo en pruebas ni scripts.
+    @Optional() private preventas?: PreventasService,
   ) {}
 
   /**
@@ -418,6 +423,15 @@ export class KardexService {
       });
       (movimiento as any).observacion = observacion;
     }
+
+    // Preventas: el stock ya cambió y está confirmado; se vuelve a repartir
+    // entre los pedidos que esperan este producto. No lanza, y en una empresa
+    // sin preventas sale con una lectura en memoria.
+    await this.preventas?.trasMovimientoDeStock(
+      data.empresaId,
+      [data.productoId],
+      [data.sedeId],
+    );
 
     return movimiento;
   }
@@ -1774,9 +1788,17 @@ export class KardexService {
     usuarioId: number,
   ) {
     const sedes = await this.validarTraslado(dto, empresaId, usuarioId);
-    return await this.prisma.$transaction((tx) =>
+    const resultado = await this.prisma.$transaction((tx) =>
       this.trasladarEnTx(tx, dto, empresaId, usuarioId, sedes),
     );
+    // Preventas: el traslado ya está confirmado; se reparte de nuevo en las dos
+    // sedes (el traslado no pasa por `registrarMovimiento`). No lanza.
+    await this.preventas?.trasMovimientoDeStock(
+      empresaId,
+      dto.items.map((i) => i.productoId),
+      [dto.sedeOrigenId, dto.sedeDestinoId],
+    );
+    return resultado;
   }
 
   /**
@@ -2035,6 +2057,15 @@ export class KardexService {
       // coherente tras mover stock entre sedes.
       await this.sincronizarStockPadre(item.productoId, tx);
     }
+
+    // Preventas: desde acá no se sabe cuándo confirma la transacción (puede
+    // ser la de una guía de remisión), así que el recálculo queda programado
+    // para un momento después. Sin preventas en la empresa no programa nada.
+    this.preventas?.programarTrasTransaccion(
+      empresaId,
+      items.map((i) => i.productoId),
+      [sedeOrigenId, sedeDestinoId],
+    );
 
     return resultados;
   }

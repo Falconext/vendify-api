@@ -19,6 +19,13 @@ class DetalleDto {
   @IsInt()
   productoId?: number | null;
 
+  // Preventa (Empresa.preventaEnPedidos): el POS marca la línea de una nota de
+  // pedido que no alcanza con el stock. Fuera de una NP o con el interruptor
+  // apagado se ignora. Sin este campo el whitelist lo descartaba en silencio.
+  @IsOptional()
+  @IsBoolean()
+  esPreventa?: boolean;
+
   @Transform(({ value }) => Math.round(Number(value) * 1000) / 1000)
   @Type(() => Number)
   @IsNumber()

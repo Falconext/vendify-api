@@ -1,3 +1,4 @@
+import { resumenPreventaDeNota } from '../preventas/preventa-asignacion';
 import { nombreDeOtraAgencia } from '../envio-despacho/agencia-transporte';
 import { resolverDespachoAgrupado, selectDespachoAgrupado } from '../envio-despacho/despacho-agrupado';
 import { formalDeNota, NOTA_SIN_CONVERTIR } from '../comprobante/convertidos';
@@ -452,6 +453,9 @@ export class VentasService {
               cantidad: true,
               mtoPrecioUnitario: true,
               unidad: true,
+              // Preventas: etiqueta "Preventa"/"Lista" de la fila.
+              esPreventa: true,
+              cantidadAsignada: true,
             },
           },
         },
@@ -572,6 +576,11 @@ export class VentasService {
         id: c.id,
         tipo: TIPO_LABEL[c.tipoDoc] ?? c.tipoDoc,
         referencia: `${c.serie}-${String(c.correlativo).padStart(8, '0')}`,
+        // Pedido con líneas en preventa que sigue abierto (ver preventas/).
+        preventa:
+          c.tipoDoc === 'NP' && !esConvertida
+            ? resumenPreventaDeNota(c.detalles as any[])
+            : null,
         fecha: c.fechaEmision.toISOString(),
         clienteDoc: c.cliente?.nroDoc ?? '',
         clienteTelefono: c.cliente?.telefono ?? '',

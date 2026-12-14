@@ -1193,7 +1193,9 @@ export class ProductoController {
       resolvedSedeId,
     );
     res.locals.message = 'Producto obtenido por código de barras';
-    return producto;
+    // Preventas: el escaneo entra al carrito igual que un clic del catálogo,
+    // así que trae lo apartado para otros pedidos (0 sin el interruptor).
+    return this.service.conApartadoPreventa(user.empresaId, producto, resolvedSedeId);
   }
 
   @Delete('eliminar-todo')

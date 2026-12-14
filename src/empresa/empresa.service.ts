@@ -1,3 +1,4 @@
+import { olvidarInterruptorPreventa } from '../preventas/preventa-stock';
 import {
   mediosExtraValidos,
   mediosVinculablesValidos,
@@ -1307,6 +1308,11 @@ export class EmpresaService {
         updateData.preciosSinIgv = dto.preciosSinIgv;
       if (dto.nroOperacionUnico !== undefined)
         updateData.nroOperacionUnico = dto.nroOperacionUnico;
+      if (dto.preventaEnPedidos !== undefined) {
+        updateData.preventaEnPedidos = dto.preventaEnPedidos;
+        // El interruptor se guarda un minuto en memoria: que el cambio valga ya.
+        olvidarInterruptorPreventa(Number(dto.id));
+      }
       if (dto.creditoNotasSinVencimiento !== undefined) updateData.creditoNotasSinVencimiento = dto.creditoNotasSinVencimiento;
       if (dto.formatoImpresionDefault !== undefined)
         updateData.formatoImpresionDefault = dto.formatoImpresionDefault;

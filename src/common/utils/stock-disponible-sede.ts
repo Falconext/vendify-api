@@ -1,5 +1,12 @@
 import { EstadoReserva, type PrismaClient } from '@prisma/client';
 import { num } from './stock';
+import {
+  cargarAsignadoPreventa,
+  claveProductoSede,
+  empresaConPreventa,
+  type AsignadoPreventa,
+} from '../../preventas/preventa-stock';
+import { disponibleTrasPreventa } from '../../preventas/preventa-asignacion';
 
 /**
  * Stock disponible para vender en una sede.
@@ -14,6 +21,12 @@ import { num } from './stock';
  * La provisión (`Producto.porcentajeProvision`) es la parte del stock que el
  * negocio guarda y no ofrece; las reservas activas son las PENDIENTE y
  * CONFIRMADA de esa sede.
+ *
+ * Preventas (Empresa.preventaEnPedidos): lo ya apartado para pedidos en
+ * preventa (`asignadoPreventa`) tampoco se le vende a otro. `asignadoPropio`
+ * es lo apartado para el pedido que se está convirtiendo: eso sí es suyo.
+ * Sin esos datos (todas las empresas que no usan preventas) la cuenta es la
+ * de siempre.
  */
 export const ESTADOS_RESERVA_ACTIVA: EstadoReserva[] = [
   EstadoReserva.PENDIENTE,
@@ -24,12 +37,16 @@ export function disponibleParaVenta(p: {
   stockBase: number;
   reservado: number;
   porcentajeProvision?: number | null;
+  asignadoPreventa?: number | null;
+  asignadoPropio?: number | null;
 }): number {
   const cupoProvision = Math.floor(
     (p.stockBase * (p.porcentajeProvision ?? 0)) / 100,
   );
   const cupoVenta = Math.max(0, p.stockBase - cupoProvision);
-  return Math.max(0, Math.min(p.stockBase - p.reservado, cupoVenta));
+  const disponible = Math.max(0, Math.min(p.stockBase - p.reservado, cupoVenta));
+  if (!p.asignadoPreventa) return disponible;
+  return disponibleTrasPreventa(disponible, p.asignadoPreventa, p.asignadoPropio);
 }
 
 /** Lo que una sede puede ofrecer de un producto. */
@@ -56,7 +73,8 @@ export interface ProductoConStock {
   porSede: Map<number, StockEnSede>;
 }
 
-type PrismaStock = Pick<PrismaClient, 'producto' | 'productoStock' | 'reserva'>;
+type PrismaStock = Pick<PrismaClient, 'producto' | 'productoStock' | 'reserva'> &
+  Partial<Pick<PrismaClient, 'empresa' | 'detalleComprobante'>>;
 
 export const esProductoServicio = (atributosTecnicos: unknown): boolean => {
   const tipo = (atributosTecnicos as { tipoProducto?: unknown } | null)
@@ -142,6 +160,20 @@ export async function cargarStockPorSede(
 
   const clave = (productoId: number, sedeId: number) =>
     `${productoId}:${sedeId}`;
+  // Preventas: lo apartado para pedidos no se ofrece (tampoco en la tienda).
+  // Empresas sin el interruptor: una lectura en memoria y nada más.
+  let asignadoPreventa = new Map<string, AsignadoPreventa>();
+  if (
+    !sinSedes &&
+    prisma.detalleComprobante &&
+    (await empresaConPreventa(prisma as any, params.empresaId))
+  ) {
+    asignadoPreventa = await cargarAsignadoPreventa(prisma as any, {
+      empresaId: params.empresaId,
+      productoIds: ids,
+      sedeIds,
+    });
+  }
   const filaPorClave = new Map<string, Fila>(
     (filas ?? []).map((f) => [clave(f.productoId, f.sedeId), f] as const),
   );
@@ -173,6 +205,7 @@ export async function cargarStockPorSede(
           stockBase,
           reservado,
           porcentajeProvision,
+          asignadoPreventa: asignadoPreventa.get(claveProductoSede(p.id, sedeId))?.total,
         }),
         visible,
         vendible: visible && (fila ? fila.vendibleEnSede !== false : true),

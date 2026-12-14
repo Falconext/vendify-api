@@ -211,6 +211,11 @@ export class UpdateEmpresaDto {
   @IsBoolean()
   nroOperacionUnico?: boolean;
 
+  /** Preventas en notas de pedido (productos sin stock). */
+  @IsOptional()
+  @IsBoolean()
+  preventaEnPedidos?: boolean;
+
   /** Formato preseleccionado al imprimir: TICKET | A4 | A5. */
   @IsOptional()
   @IsIn(['TICKET', 'A4', 'A5'])

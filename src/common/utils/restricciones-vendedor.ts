@@ -1,5 +1,9 @@
 import { ForbiddenException } from '@nestjs/common';
-import { esVentaDelUsuario } from './alcance-lectura';
+import {
+  esVentaDelUsuario,
+  puedeLeerVentasDeTodos,
+  UsuarioConAlcance,
+} from './alcance-lectura';
 
 /**
  * Restricciones de la vendedora (PUNTO FERRETERO 19-11), marcadas por usuario
@@ -55,16 +59,7 @@ interface NotaConDueno {
   comprobanteOrigen?: { usuarioId?: number | null; vendedorCampoId?: number | null } | null;
 }
 
-interface UsuarioQueEdita extends UsuarioConRestricciones {
-  id?: number;
-}
-
-/**
- * ¿Lee las ventas de los demás? Aquí el vendedor ve las ventas de su sede, así
- * que solo queda acotado a lo suyo el asesor de "Solo notas de pedido".
- */
-const puedeLeerVentasDeTodos = (user: UsuarioQueEdita | null | undefined): boolean =>
-  !esVendedora(user) || !user?.soloNotasPedido;
+interface UsuarioQueEdita extends UsuarioConRestricciones, UsuarioConAlcance {}
 
 /**
  * Editar una nota (pedido, nota de venta, ticket…) ya emitida.

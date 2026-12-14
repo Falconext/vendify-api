@@ -272,6 +272,9 @@ model Empresa {
   creditoNotasSinVencimiento    Boolean                       @default(false)
   // Un N° de operación (Yape, transferencia…) no se acepta en dos pagos.
   nroOperacionUnico             Boolean                       @default(false)
+  // Preventas (PUNTO FERRETERO fase 4): la nota de pedido acepta productos sin
+  // stock como PREVENTA y el stock que entra se asigna a esas líneas.
+  preventaEnPedidos             Boolean                       @default(false)
   // Formato preseleccionado al imprimir un comprobante: TICKET | A4 | A5.
   formatoImpresionDefault   String                        @default("TICKET")
   // Abrir el diálogo de impresión apenas se emite el comprobante, sin que el
@@ -477,6 +480,12 @@ model Empresa {
   librosReclamaciones        LibroReclamacion[]
   libroReclamacionContadores LibroReclamacionContador[]
   agendaEventos              AgendaEvento[]
+  // Encuestas de satisfacción (PUNTO FERRETERO fase 4; src/encuestas). Opt-in.
+  // `encuestaDesde` se sella al activar: nunca se encuestan ventas anteriores.
+  encuestaActiva          Boolean                        @default(false)
+  encuestaDesde           DateTime?
+  /// Texto propio del WhatsApp ({{nombre}} {{empresa}} {{asesor}} {{enlace}}). NULL = el de fábrica.
+  encuestaMensaje         String?
 
   @@index([providerToken])
   @@index([slugTienda])
@@ -1150,6 +1159,8 @@ model Comprobante {
   comisiones              ComisionVendedor[]
   campanas                CampanaMarketing[]
   productoSeries          ProductoSerie[]
+  /// Encuesta de satisfacción de esta venta (a lo más una; src/encuestas).
+  encuesta                EncuestaVenta?
 
   // Clave de negocio del comprobante: impide correlativos duplicados en la misma
   // serie a nivel de BD. Es la red que hace efectivo el reintento anti-colisión
@@ -1197,6 +1208,11 @@ model DetalleComprobante {
   detalleAdicional   String?
   // Farmacia: trazabilidad de lote dispensado
   loteId             Int?
+  // Preventa (Empresa.preventaEnPedidos): línea de una nota de pedido vendida
+  // sin stock. `cantidadAsignada` = unidades ya apartadas del stock físico
+  // para esta línea (la recalcula preventas/preventas.service.ts).
+  esPreventa         Boolean         @default(false)
+  cantidadAsignada   Float           @default(0)
   // Farmacia: datos de receta médica y medicamentos controlados
   numeroReceta       String?
   dniPaciente        String?
@@ -4026,4 +4042,37 @@ model CatalogoCourier {
   data          Json
   total         Int      @default(0)
   actualizadoEn DateTime @updatedAt
+}
+
+/// Encuesta de satisfacción de una venta (PUNTO FERRETERO fase 4): el cliente
+/// califica al asesor y la experiencia desde un enlace sin login. Una por
+/// venta (`comprobanteId` único: es lo que impide mandarla dos veces). Cliente
+/// y vendedor van copiados (sin FK): el reporte por asesor debe sobrevivir a
+/// que el usuario se renombre o se dé de baja.
+model EncuestaVenta {
+  id              Int         @id @default(autoincrement())
+  empresaId       Int
+  comprobanteId   Int         @unique
+  comprobante     Comprobante @relation(fields: [comprobanteId], references: [id], onDelete: Cascade)
+  clienteId       Int?
+  clienteNombre   String?
+  vendedorId      Int?
+  vendedorNombre  String?
+  sedeId          Int?
+  /// Credencial del enlace público: 32 bytes en base64url.
+  token           String      @unique
+  telefono        String?
+  /// PENDIENTE | ENVIADA | MANUAL | SIN_NUMERO | ERROR
+  envioEstado     String      @default("PENDIENTE")
+  envioError      String?
+  enviadaEn       DateTime?
+  notaAsesor      Int?
+  notaExperiencia Int?
+  comentario      String?
+  respondidaEn    DateTime?
+  expiraEn        DateTime
+  creadoEn        DateTime    @default(now())
+
+  @@index([empresaId, creadoEn])
+  @@index([empresaId, vendedorId])
 }

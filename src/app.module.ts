@@ -13,7 +13,9 @@ import { ClienteModule } from './cliente/cliente.module';
 import { DoctorModule } from './doctor/doctor.module';
 import { ProductoModule } from './producto/producto.module';
 import { ComprobanteModule } from './comprobante/comprobante.module';
+import { ExportModule } from './common/export/export.module';
 import { KardexModule } from './kardex/kardex.module';
+import { PreventasModule } from './preventas/preventas.module';
 import { InventarioDocumentosModule } from './inventario-documentos/inventario-documentos.module';
 import { ExtensionesModule } from './extensiones/extensiones.module';
 import { DashboardModule } from './dashboard/dashboard.module';
@@ -49,6 +51,7 @@ import { BrandingModule } from './branding/branding.module';
 import { ReservaModule } from './reserva/reserva.module';
 import { EnvioDespachoModule } from './envio-despacho/envio-despacho.module';
 import { GuiasRecibidasModule } from './guias-recibidas/guias-recibidas.module';
+import { EncuestasModule } from './encuestas/encuestas.module';
 import { DigemidModule } from './digemid/digemid.module';
 import { RepartidorModule } from './repartidor/repartidor.module';
 import { AnalisisFinancieroModule } from './analisis-financiero/analisis-financiero.module';
@@ -79,7 +82,10 @@ import { AgendaModule } from './agenda/agenda.module';
     ClienteModule,
     DoctorModule,
     ComprobanteModule,
+    ExportModule, // Exportes Excel/PDF de los listados (global)
     KardexModule,
+    // Preventas en notas de pedido (global: lo avisan el kardex y las ventas).
+    PreventasModule,
     InventarioDocumentosModule,
     PagoModule,
     CajaModule,
@@ -117,6 +123,7 @@ import { AgendaModule } from './agenda/agenda.module';
     RepartidorModule,
     EnvioDespachoModule,
     GuiasRecibidasModule,
+    EncuestasModule,
     AnalisisFinancieroModule,
     ComisionesModule,
     CampanasModule,

@@ -227,8 +227,6 @@ describe('el envío coordinado en el pedido', () => {
 describe('qué puede hacer el asesor con una nota', () => {
   const asesor = { id: 11, rol: 'USUARIO_EMPRESA' };
   const asesorSoloPedidos = { ...asesor, soloNotasPedido: true };
-  // Sin "Solo notas de pedido" el vendedor trabaja con las ventas de su sede.
-  const vendedorDeSede = { id: 12, rol: 'USUARIO_EMPRESA' };
   const admin = { id: 1, rol: 'ADMIN_EMPRESA' };
   const suPedido = { tipoDoc: 'NP', usuarioId: 11, vendedorCampoId: null };
   const pedidoAjeno = { tipoDoc: 'NP', usuarioId: 13, vendedorCampoId: null };
@@ -245,9 +243,9 @@ describe('qué puede hacer el asesor con una nota', () => {
     expect(() => exigirPuedeEditarNota(asesorSoloPedidos, suPedido)).not.toThrow();
   });
 
-  it('con "Solo notas de pedido" no edita el pedido de otro asesor', () => {
-    expect(() => exigirPuedeEditarNota(asesorSoloPedidos, pedidoAjeno)).toThrow(ForbiddenException);
-    expect(() => exigirPuedeEditarNota(asesorSoloPedidos, pedidoAjeno)).toThrow('de otro vendedor');
+  it('no edita el pedido de otro asesor', () => {
+    expect(() => exigirPuedeEditarNota(asesor, pedidoAjeno)).toThrow(ForbiddenException);
+    expect(() => exigirPuedeEditarNota(asesor, pedidoAjeno)).toThrow('de otro vendedor');
   });
 
   it('con "Solo notas de pedido" no edita la nota de venta ya generada, aunque sea suya', () => {
@@ -263,17 +261,15 @@ describe('qué puede hacer el asesor con una nota', () => {
     ).not.toThrow();
   });
 
-  it('el vendedor sin la marca y el administrador no se limitan', () => {
-    expect(() => exigirPuedeEditarNota(vendedorDeSede, pedidoAjeno)).not.toThrow();
+  it('el administrador no se limita', () => {
     expect(() => exigirPuedeEditarNota(admin, pedidoAjeno)).not.toThrow();
     expect(() => exigirPuedeEditarNota(admin, suNotaDeVenta)).not.toThrow();
   });
 
   it('convierte en nota de venta solo sus propios pedidos', () => {
-    expect(() => exigirPedidoPropio(asesorSoloPedidos, suPedido)).not.toThrow();
-    expect(() => exigirPedidoPropio(asesorSoloPedidos, pedidoAjeno)).toThrow(ForbiddenException);
+    expect(() => exigirPedidoPropio(asesor, suPedido)).not.toThrow();
+    expect(() => exigirPedidoPropio(asesor, pedidoAjeno)).toThrow(ForbiddenException);
     expect(() => exigirPedidoPropio(admin, pedidoAjeno)).not.toThrow();
-    expect(() => exigirPedidoPropio(vendedorDeSede, pedidoAjeno)).not.toThrow();
   });
 
   it('el asesor de solo pedidos abre lo suyo y lo que salió de su pedido', () => {

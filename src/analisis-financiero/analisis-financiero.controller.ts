@@ -23,6 +23,9 @@ import { AnalisisFinancieroService } from './analisis-financiero.service';
 import { QueryPeriodoDto } from './dto/query-periodo.dto';
 import { CrearGastoDto } from './dto/crear-gasto.dto';
 import { ActualizarGastoDto } from './dto/actualizar-gasto.dto';
+import { ExportarTablaService } from '../common/export/exportar-tabla.service';
+import { enviarArchivo, formatoDeExport } from '../common/export/exportar-tabla';
+import { tablasClientes } from './exporte-clientes';
 
 /**
  * Rentabilidad, utilidad, gastos y análisis de ventas: pantallas de Finanzas
@@ -35,7 +38,10 @@ import { ActualizarGastoDto } from './dto/actualizar-gasto.dto';
 @RequiresModule('mi-negocio', 'reportes', 'finanzas')
 @RequiresPermission('mi-negocio', 'reportes', 'finanzas')
 export class AnalisisFinancieroController {
-  constructor(private readonly service: AnalisisFinancieroService) {}
+  constructor(
+    private readonly service: AnalisisFinancieroService,
+    private readonly exportes: ExportarTablaService,
+  ) {}
 
   /**
    * Sede por la que se filtra el análisis.
@@ -268,6 +274,44 @@ export class AnalisisFinancieroController {
       fechaFin,
       this.resolverSedeId(user, sedeIdQuery),
     );
+  }
+
+  /**
+   * GET /analisis-financiero/clientes/exportar?formato=xlsx|pdf&buscar=… —
+   * Excel / PDF del ranking de clientes (con el buscador de la pantalla) y de
+   * las ciudades. Mismo periodo y misma sede que `clientes`.
+   */
+  @Get('clientes/exportar')
+  async exportarAnalisisClientes(
+    @User() user: any,
+    @Res() res: Response,
+    @Query('mes') mes?: string,
+    @Query('anio') anio?: string,
+    @Query('fechaInicio') fechaInicio?: string,
+    @Query('fechaFin') fechaFin?: string,
+    @Query('sedeId') sedeIdQuery?: string,
+    @Query('buscar') buscar?: string,
+    @Query('formato') formato?: string,
+  ) {
+    const sedeId = this.resolverSedeId(user, sedeIdQuery);
+    const analisis = await this.service.getAnalisisClientes(
+      user.empresaId,
+      mes ? Number(mes) : undefined,
+      anio ? Number(anio) : undefined,
+      fechaInicio,
+      fechaFin,
+      sedeId,
+    );
+    const { clientes, ciudades } = tablasClientes(analisis as any, {
+      buscar,
+      sede: await this.exportes.nombreSede(user.empresaId, sedeId),
+    });
+    const archivo = await this.exportes.exportar(user.empresaId, {
+      ...clientes,
+      secciones: [ciudades],
+      formato: formatoDeExport(formato),
+    });
+    enviarArchivo(res, archivo, `clientes_${fechaInicio && fechaFin ? `${fechaInicio}_a_${fechaFin}` : `${anio ?? ''}_${mes ?? ''}`}`);
   }
 
   /** GET /analisis-financiero/couriers?mes=&anio=&fechaInicio=&fechaFin= — tablero Shalom / Olva / propios */

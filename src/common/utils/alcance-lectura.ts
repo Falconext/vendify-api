@@ -1,4 +1,62 @@
 /**
+ * Hasta dónde ve un usuario cuando LEE ventas.
+ *
+ * El administrador ve todo; cualquier otro usuario queda en lo suyo y en su
+ * sede. Esto es SOLO LECTURA: no decide si alguien puede anular, editar ni
+ * emitir.
+ */
+export interface UsuarioConAlcance {
+  id?: number;
+  rol?: string;
+  sedeId?: number | null;
+}
+
+/** Dueño de la empresa o admin de la plataforma. */
+export const esAdministrador = (user: UsuarioConAlcance | null | undefined): boolean =>
+  user?.rol === 'ADMIN_EMPRESA' || user?.rol === 'ADMIN_SISTEMA';
+
+/** ¿Puede leer las ventas de los demás usuarios? Solo responde por la LECTURA. */
+export const puedeLeerVentasDeTodos = (user: UsuarioConAlcance | null | undefined): boolean =>
+  esAdministrador(user);
+
+/**
+ * El `usuarioId` con el que se filtra un listado de ventas.
+ *
+ * - Quien puede ver todo: respeta el filtro que eligió en pantalla, o ninguno.
+ * - El resto: queda clavado en sí mismo, pida lo que pida.
+ */
+export const usuarioIdParaListado = (
+  user: UsuarioConAlcance | null | undefined,
+  usuarioIdPedido?: string | number | null,
+): number | undefined => {
+  if (!puedeLeerVentasDeTodos(user)) {
+    const propio = Number(user?.id);
+    return Number.isFinite(propio) ? propio : undefined;
+  }
+  if (usuarioIdPedido === null || usuarioIdPedido === undefined || usuarioIdPedido === '') {
+    return undefined;
+  }
+  const pedido = Number(usuarioIdPedido);
+  return Number.isFinite(pedido) && pedido > 0 ? pedido : undefined;
+};
+
+/** La sede con la que se filtra un listado: el usuario común queda en la suya. */
+export const sedeIdParaListado = (
+  user: UsuarioConAlcance | null | undefined,
+  sedeIdPedida?: string | number | null,
+): number | undefined => {
+  const elegida =
+    sedeIdPedida === null || sedeIdPedida === undefined || sedeIdPedida === ''
+      ? undefined
+      : Number(sedeIdPedida);
+  if (puedeLeerVentasDeTodos(user)) {
+    return Number.isFinite(elegida as number) && (elegida as number) > 0 ? elegida : undefined;
+  }
+  const propia = Number(user?.sedeId);
+  return Number.isFinite(propia) && propia > 0 ? propia : undefined;
+};
+
+/**
  * De quién es una venta cuando se LEE o se filtra.
  *
  * Es del usuario si la emitió o si está a su nombre como vendedor

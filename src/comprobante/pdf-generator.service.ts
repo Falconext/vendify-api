@@ -512,11 +512,17 @@ export class PdfGeneratorService {
    * `margen` se aplica a TODAS las páginas (útil si el contenido puede pasar
    * a una segunda hoja). Por defecto sin margen, como siempre.
    */
-  async generarPdfDesdeHtml(html: string, margen = '0'): Promise<Buffer> {
+  async generarPdfDesdeHtml(
+    html: string,
+    margen = '0',
+    /** Hoja apaisada: tablas anchas de los reportes (`common/export`). */
+    apaisado = false,
+  ): Promise<Buffer> {
     return this.renderPdfBuffer(
       html,
       {
         format: 'A4',
+        landscape: apaisado,
         printBackground: true,
         margin: { top: margen, right: margen, bottom: margen, left: margen },
       },

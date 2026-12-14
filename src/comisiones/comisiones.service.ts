@@ -375,14 +375,21 @@ export class ComisionesService {
   // ─────────────────────────────────────────────────────────────────────────────
   // PANEL VENDEDOR: Ver sus propias comisiones del mes
   // ─────────────────────────────────────────────────────────────────────────────
+  //
+  // Período: mes/año como siempre, o un rango de fechas (por fecha de emisión
+  // del comprobante, igual que el resumen del dueño). Solo cambia QUÉ líneas se
+  // listan; los montos son los que ya están guardados.
   async listarComisionesVendedor(
     empresaId: number,
     vendedorId: number,
-    mes: number,
-    anio: number,
+    mes?: number,
+    anio?: number,
+    fechaInicio?: string,
+    fechaFin?: string,
   ) {
+    const periodo = this.wherePeriodo(mes, anio, fechaInicio, fechaFin);
     const comisiones = await this.prisma.comisionVendedor.findMany({
-      where: { empresaId, vendedorId, mes, anio },
+      where: { empresaId, vendedorId, ...periodo },
       include: {
         comprobante: {
           select: {
@@ -408,8 +415,10 @@ export class ComisionesService {
     const totalPendiente = totalComision - totalPagado;
 
     return {
-      mes,
-      anio,
+      mes: 'mes' in periodo ? periodo.mes : (mes ?? null),
+      anio: 'anio' in periodo ? periodo.anio : (anio ?? null),
+      fechaInicio: 'comprobante' in periodo ? fechaInicio : null,
+      fechaFin: 'comprobante' in periodo ? fechaFin : null,
       totalComision: Math.round(totalComision * 100) / 100,
       totalPagado: Math.round(totalPagado * 100) / 100,
       totalPendiente: Math.round(totalPendiente * 100) / 100,
@@ -505,6 +514,8 @@ export class ComisionesService {
     });
 
     return comisiones.map((c) => ({
+      // El filtro de vendedor del panel compara por id: sin esto no calzaba ninguna fila.
+      vendedorId: c.vendedorId,
       vendedor: c.vendedor.nombre,
       dniVendedor: c.vendedor.dni,
       comprobante: `${c.comprobante.serie}-${String(c.comprobante.correlativo).padStart(8, '0')}`,

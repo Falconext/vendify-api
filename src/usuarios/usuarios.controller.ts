@@ -27,11 +27,17 @@ import type { Response } from 'express';
 import { User } from '../common/decorators/user.decorator';
 import { Auditar } from '../auditoria/auditar.decorator';
 import { AUD } from '../auditoria/reglas';
+import { ExportarTablaService } from '../common/export/exportar-tabla.service';
+import { enviarArchivo, formatoDeExport } from '../common/export/exportar-tabla';
+import { tablaRankingVendedores } from './exporte-ranking-vendedores';
 
 @UseGuards(JwtAuthGuard)
 @Controller('usuario')
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly exportes: ExportarTablaService,
+  ) {}
 
   /**
    * Anti-escalada para `puedeAnularComprobantes`: es un poder reservado al
@@ -302,6 +308,36 @@ export class UsersController {
       fechaFin,
       sedeId: sedeId ? Number(sedeId) : undefined,
     });
+  }
+
+  /**
+   * Excel / PDF del ranking con los filtros de la pantalla (rango, sede y el
+   * buscador de vendedor). Va antes de `ranking-vendedores/:id` para que
+   * "exportar" no se lea como un id.
+   */
+  @UseGuards(RolesGuard)
+  @Roles('ADMIN_EMPRESA')
+  @Get('ranking-vendedores/exportar')
+  async exportarRankingVendedores(
+    @User() user: any,
+    @Res() res: Response,
+    @Query('fechaInicio') fechaInicio: string,
+    @Query('fechaFin') fechaFin: string,
+    @Query('sedeId') sedeId?: string,
+    @Query('buscar') buscar?: string,
+    @Query('formato') formato?: string,
+  ) {
+    const ranking = await this.rankingVendedores(user, fechaInicio, fechaFin, sedeId);
+    const archivo = await this.exportes.exportar(user.empresaId, {
+      ...tablaRankingVendedores(ranking, {
+        fechaInicio,
+        fechaFin,
+        buscar,
+        sede: await this.exportes.nombreSede(user.empresaId, sedeId ? Number(sedeId) : null),
+      }),
+      formato: formatoDeExport(formato),
+    });
+    enviarArchivo(res, archivo, `ranking_vendedores_${fechaInicio}_a_${fechaFin}`);
   }
 
   @UseGuards(RolesGuard)

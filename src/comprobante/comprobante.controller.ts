@@ -32,6 +32,9 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { User } from '../common/decorators/user.decorator';
 import type { Response } from 'express';
 import { ListComprobanteDto } from './dto/list-comprobante.dto';
+import { idsDeExport } from './filtros-listado';
+import { enviarArchivo, formatoDeExport } from '../common/export/exportar-tabla';
+import { fechaLima } from './utils/vencimiento-cobro';
 import { CrearComprobanteDto } from './dto/crear-comprobante.dto';
 import { ImportarComprobanteDto } from './dto/importar-comprobante.dto';
 import { ImportarNotaVentaDto } from './dto/importar-nota-venta.dto';
@@ -57,6 +60,10 @@ import {
   exigirPuedeVerComprobante,
   exigirTipoDocPermitido,
 } from '../common/utils/restricciones-vendedor';
+import {
+  sedeIdParaListado,
+  usuarioIdParaListado,
+} from '../common/utils/alcance-lectura';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('comprobante')
@@ -191,6 +198,7 @@ export class ComprobanteController {
       estadoPago: query.estadoPago,
       estadoOT: query.estadoOT,
       soloPendientesSunat: query.soloPendientesSunat,
+      sinConvertir: query.sinConvertir,
     });
     res.locals.message = 'Comprobantes listados correctamente';
     return resultado;
@@ -219,6 +227,41 @@ export class ComprobanteController {
       fechaFin,
       estadoPago,
     });
+  }
+
+  /**
+   * Excel / PDF de las cuentas por cobrar con los filtros de la pantalla. Mismo
+   * alcance de sede y vendedor que el listado; `clienteId` y `vencimiento` son
+   * los dos filtros que la pantalla aplica en el navegador.
+   */
+  @Get('cuentas-por-cobrar/exportar')
+  @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
+  async exportarCuentasPorCobrar(
+    @User() user: any,
+    @Res() res: Response,
+    @Query('formato') formato?: string,
+    @Query('search') search?: string,
+    @Query('fechaInicio') fechaInicio?: string,
+    @Query('fechaFin') fechaFin?: string,
+    @Query('estadoPago') estadoPago?: string,
+    @Query('sedeId') sedeId?: string,
+    @Query('clienteId') clienteId?: string,
+    @Query('vencimiento') vencimiento?: string,
+  ) {
+    const archivo = await this.service.exportarCuentasPorCobrar(
+      {
+        empresaId: user.empresaId,
+        sedeId: sedeIdParaListado(user, sedeId) ?? null,
+        usuarioId: usuarioIdParaListado(user, undefined),
+        search,
+        fechaInicio,
+        fechaFin,
+        estadoPago,
+      },
+      { clienteId: clienteId ? Number(clienteId) : undefined, vencimiento },
+      formatoDeExport(formato),
+    );
+    enviarArchivo(res, archivo, `cuentas_por_cobrar_${fechaLima(new Date())}`);
   }
 
   // Alternativa con path params para evitar errores de parseo en query de fechas, etc.
@@ -441,6 +484,57 @@ export class ComprobanteController {
       // llega, se exportan las columnas por defecto.
       columnas: query.columnas,
       formato,
+      // Los filtros de pantalla del listado: el archivo sale con lo que se ve.
+      search: query.search,
+      sinConvertir: query.sinConvertir,
+      soloPendientesSunat: query.soloPendientesSunat,
+      estadoOT: query.estadoOT,
+      descripcionFiltros: query.descripcionFiltros,
+      listado: query.listado === 'true',
+    });
+
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${file.filename}"`,
+    );
+    res.end(file.buffer);
+  }
+
+  /**
+   * Exportar "lo que se ve": el panel de ventas filtra en el navegador
+   * (pestaña, búsqueda, courier, canal…), así que manda los ids de las filas
+   * visibles. Va por POST porque un mes de ventas no cabe en una URL.
+   *
+   * Los ids no amplían nada: sede, vendedor y tipos se aplican igual que en el
+   * GET, así que un id ajeno simplemente no sale.
+   */
+  @Post('exportar-resumen')
+  @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA', 'ADMIN_SISTEMA')
+  async exportarResumenPorIds(
+    @User() user: any,
+    @Body() body: any,
+    @Res() res: Response,
+  ) {
+    const ids = idsDeExport(body?.ids);
+    if (!ids.length) {
+      throw new BadRequestException('No hay ventas para exportar con los filtros elegidos');
+    }
+    const tipoComprobante = ['FORMAL', 'INFORMAL', 'TODOS'].includes(body?.tipoComprobante)
+      ? body.tipoComprobante
+      : 'TODOS';
+    const texto = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+    const file = await this.service.exportarResumenComprobantes({
+      empresaId: user.empresaId,
+      sedeId: sedeIdParaListado(user, body?.sedeId) ?? null,
+      usuarioId: usuarioIdParaListado(user, body?.usuarioId),
+      tipoComprobante,
+      fechaInicio: texto(body?.fechaInicio),
+      fechaFin: texto(body?.fechaFin),
+      ids,
+      columnas: texto(body?.columnas),
+      formato: body?.formato === 'pdf' ? 'pdf' : 'excel',
+      descripcionFiltros: texto(body?.descripcionFiltros),
     });
 
     res.setHeader('Content-Type', file.contentType);

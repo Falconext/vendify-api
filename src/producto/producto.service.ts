@@ -1,3 +1,4 @@
+import { cargarApartadoPorProducto } from '../preventas/preventa-stock';
 import { valoresParaGuardar } from '../tienda/organos-sistemas';
 import { num, round3 } from '../common/utils/stock';
 import {
@@ -1124,6 +1125,40 @@ export class ProductoService {
    * stock ahora" —esas ya salieron del almacén y contarlas otra vez sería
    * restar dos veces la misma unidad—.
    */
+  /**
+   * Agrega `apartadoPreventa` a un producto suelto (y a sus variantes): lo
+   * usa el escaneo del punto de venta, que no pasa por `listar`. Sin el
+   * interruptor de preventas no consulta nada y devuelve el producto tal cual.
+   * Nunca falla: el escaneo no se puede caer por esto.
+   */
+  async conApartadoPreventa<T>(empresaId: number, producto: T, sedeId?: number | null): Promise<T> {
+    const p = producto as any;
+    if (!p || typeof p !== 'object' || !(Number(p.id) > 0)) return producto;
+    try {
+      const variantes: any[] = Array.isArray(p.variantes) ? p.variantes : [];
+      const apartado = await cargarApartadoPorProducto(this.prisma as any, {
+        empresaId,
+        productoIds: [Number(p.id), ...variantes.map((v) => Number(v?.id))],
+        sedeId,
+      });
+      if (apartado.size === 0) return producto;
+      return {
+        ...p,
+        apartadoPreventa: apartado.get(Number(p.id)) ?? 0,
+        ...(variantes.length
+          ? {
+              variantes: variantes.map((v) => ({
+                ...v,
+                apartadoPreventa: apartado.get(Number(v?.id)) ?? 0,
+              })),
+            }
+          : {}),
+      };
+    } catch {
+      return producto;
+    }
+  }
+
   private async cargarComprometidoEnPedidos(
     empresaId: number,
     productoIds: number[],
@@ -1618,6 +1653,14 @@ export class ProductoService {
       idsConVariantes,
       params.sedeId,
     );
+    // Preventas (Empresa.preventaEnPedidos): unidades del stock ya apartadas
+    // para pedidos en preventa. El punto de venta las resta para saber qué
+    // queda LIBRE. Sin el interruptor: mapa vacío y ninguna consulta.
+    const apartadoPreventa = await cargarApartadoPorProducto(this.prisma as any, {
+      empresaId,
+      productoIds: idsConVariantes,
+      sedeId: params.sedeId,
+    });
 
     // Lista de precios que aplica al usuario/sede (solo en contexto de venta,
     // igual que el override por sede). Una sola query para todo el listado.
@@ -1701,6 +1744,8 @@ export class ProductoService {
               enCamino: varianteEnCamino?.cantidad ?? 0,
               enCaminoProximaEntrega: varianteEnCamino?.proximaEntrega ?? null,
               comprometido: comprometidoPorProducto.get(variante.id) ?? 0,
+              // Apartado para preventas de otros pedidos (0 sin el interruptor).
+              apartadoPreventa: apartadoPreventa.get(variante.id) ?? 0,
               saldoPrometible: saldoPrometible({
                 stock: varianteStock,
                 reservado: 0,
@@ -1758,6 +1803,9 @@ export class ProductoService {
             reservado,
           ),
           enCaminoOrdenes: enCaminoProducto?.ordenes ?? [],
+          // Apartado para preventas (solo lo del propio producto; cada
+          // variante trae lo suyo). 0 sin el interruptor.
+          apartadoPreventa: apartadoPreventa.get(p.id) ?? 0,
           stockMinimo: stockMinimo,
           stockMaximo: stockSede?.stockMaximo ?? (p as any).stockMaximo ?? null,
           // Disponible en la sede consultada (sin sede = catálogo completo).

@@ -10,7 +10,33 @@ import {
 } from '../common/utils/stock-disponible-sede';
 import { mensajeSedeDistinta } from '../tienda/stock-tienda';
 import { ventasDelUsuario } from '../common/utils/alcance-lectura';
+import {
+  PEDIDOS_SIN_CONVERTIR,
+  alternativasBusquedaComprobante,
+  idsDeExport,
+  limpiarDescripcionFiltros,
+  pideSinConvertir,
+} from './filtros-listado';
+import {
+  MAX_FILAS_PDF,
+  exportarTabla,
+  type ArchivoExportado,
+  type FormatoExport,
+} from '../common/export/exportar-tabla';
+import { tablaCuentasPorCobrar } from './exporte-cuentas-por-cobrar';
 import { conCandadoDeConversion, idsDeOrigen } from './candado-conversion';
+import { PreventasService } from '../preventas/preventas.service';
+import {
+  cargarAsignadoPreventa,
+  claveProductoSede,
+  empresaConPreventa,
+  leerInterruptorPreventa,
+} from '../preventas/preventa-stock';
+import {
+  lineasQuePidenPreventa,
+  mensajePreventaIncompleta,
+  resumenPreventaDeNota,
+} from '../preventas/preventa-asignacion';
 import { exigirOperacionLibre, operacionesDelDetalle } from '../pago/nro-operacion-unico';
 import { lineasPagoMixto } from '../common/utils/pago-mixto';
 import { stockEnEdicion } from './stock-edicion-informal';
@@ -180,6 +206,9 @@ const fechaHoraDelTicket = (d: Date) => {
   const dos = (n: number) => String(n).padStart(2, '0');
   return `${dos(d.getDate())}/${dos(d.getMonth() + 1)}/${d.getFullYear()} ${dos(d.getHours())}:${dos(d.getMinutes())}:${dos(d.getSeconds())}`;
 };
+
+/** Tope de documentos del resumen en Excel (`exportar-resumen`). */
+const MAX_EXPORT_RESUMEN = 20000;
 
 @Injectable()
 export class ComprobanteService {
@@ -445,6 +474,8 @@ export class ComprobanteService {
     estadoPago?: string;
     estadoOT?: string;
     soloPendientesSunat?: string | boolean;
+    /** Filtro rápido "Pedidos sin convertir" (ver filtros-listado.ts). */
+    sinConvertir?: string | boolean;
   }) {
     const {
       empresaId,
@@ -542,28 +573,8 @@ export class ComprobanteService {
         ...sedeFilter,
         ...ventasDelUsuario(usuarioId),
         tipoDoc: { in: tipoDoc ? [tipoDoc] : tiposPermitidos },
-        ...(search
-          ? {
-              OR: [
-                { serie: { contains: search, mode: 'insensitive' } },
-                ...(Number.isNaN(+search)
-                  ? []
-                  : [{ correlativo: parseInt(search, 10) }]),
-                {
-                  cliente: {
-                    nroDoc: { contains: search, mode: 'insensitive' },
-                  },
-                },
-                {
-                  cliente: {
-                    nombre: { contains: search, mode: 'insensitive' },
-                  },
-                },
-                // Empresas que registran clientes solo con celular (WhatsApp).
-                { cliente: { telefono: { contains: search } } },
-              ],
-            }
-          : {}),
+        // Misma búsqueda que el exporte (filtros-listado.ts).
+        ...(search ? { OR: alternativasBusquedaComprobante(search) } : {}),
         ...(fechaInicio || fechaFin
           ? {
               fechaEmision: {
@@ -599,6 +610,10 @@ export class ComprobanteService {
       if (condicionOT && tiposPermitidos.includes('OT')) {
         where.tipoDoc = 'OT';
         where.AND = [...(where.AND ?? []), condicionOT];
+      }
+      // Filtro rápido "Pedidos sin convertir".
+      if (pideSinConvertir(params.sinConvertir) && tiposPermitidos.includes('NP')) {
+        where.AND = [...(where.AND ?? []), PEDIDOS_SIN_CONVERTIR];
       }
 
       const [rawItems, totalDb] = await Promise.all([
@@ -642,6 +657,9 @@ export class ComprobanteService {
                 igv: true,
                 totalImpuestos: true,
                 mtoPrecioUnitario: true,
+                // Preventas: etiqueta "Preventa"/"Lista" del listado.
+                esPreventa: true,
+                cantidadAsignada: true,
               },
             },
             leyendas: { select: { code: true, value: true } },
@@ -736,6 +754,8 @@ export class ComprobanteService {
       // Formales de cada nota, para saber si quedó algo sin convertir.
       const derivadosPorNota = new Map<number, { mtoImpVenta: number; detalles: any[] }[]>();
       const consolidadas = new Set<number>();
+      // Notas con una venta VIVA (la anulada no cuenta): para la preventa.
+      const conVentaViva = new Set<number>();
       if (informalIds.length > 0) {
         const derivados = await this.prisma.comprobante.findMany({
           where: { comprobanteOrigenId: { in: informalIds } },
@@ -745,10 +765,14 @@ export class ComprobanteService {
             serie: true,
             correlativo: true,
             mtoImpVenta: true,
+            estadoEnvioSunat: true,
             detalles: { select: { productoId: true, descripcion: true, cantidad: true } },
           },
         });
         for (const d of derivados) {
+          if (d.comprobanteOrigenId != null && String(d.estadoEnvioSunat) !== 'ANULADO') {
+            conVentaViva.add(d.comprobanteOrigenId);
+          }
           if (d.comprobanteOrigenId != null) {
             const lista = derivadosPorNota.get(d.comprobanteOrigenId) ?? [];
             lista.push({ mtoImpVenta: Number(d.mtoImpVenta || 0), detalles: d.detalles });
@@ -771,6 +795,7 @@ export class ComprobanteService {
         });
         for (const x of extras) {
           consolidadas.add(x.origenId);
+          conVentaViva.add(x.origenId);
           if (!convertidoMap.has(x.origenId)) {
             convertidoMap.set(x.origenId, `${x.formal.serie}-${String(x.formal.correlativo).padStart(8, '0')}`);
           }
@@ -901,6 +926,14 @@ export class ComprobanteService {
             comprobante,
             convertidoA: convertidoMap.get(it.id) ?? null,
             porConvertir,
+            // Preventa del pedido (solo mientras sigue abierto): cuántas líneas
+            // son preventa y cuántas esperan mercadería. Null si no tiene.
+            preventa:
+              it.tipoDoc === 'NP' &&
+              String(it.estadoEnvioSunat) !== 'ANULADO' &&
+              !conVentaViva.has(it.id)
+                ? resumenPreventaDeNota(detalles as any[])
+                : null,
             anulacionEnTramite: anulacionEnTramite.has(it.id),
             anulacionEstado: anulacionNoConfirmada.has(it.id)
               ? 'NO_CONFIRMADA'
@@ -1104,6 +1137,35 @@ export class ComprobanteService {
         porVencer,
       },
     };
+  }
+
+  /**
+   * Excel / PDF de las cuentas por cobrar. Sale del MISMO listado (mismo
+   * alcance de sede y vendedor), con los dos filtros que la pantalla aplica en
+   * el navegador (cliente y vencimiento).
+   */
+  async exportarCuentasPorCobrar(
+    params: Parameters<ComprobanteService['cuentasPorCobrar']>[0],
+    pantalla: { clienteId?: number; vencimiento?: string },
+    formato: FormatoExport,
+  ): Promise<ArchivoExportado> {
+    const [{ comprobantes }, empresa] = await Promise.all([
+      this.cuentasPorCobrar(params),
+      this.prisma.empresa.findUnique({
+        where: { id: params.empresaId },
+        select: { razonSocial: true, nombreComercial: true, ruc: true },
+      }),
+    ]);
+    return exportarTabla(
+      {
+        ...tablaCuentasPorCobrar(comprobantes, { ...params, ...pantalla }),
+        formato,
+        empresa: empresa
+          ? { nombre: empresa.nombreComercial || empresa.razonSocial, ruc: empresa.ruc }
+          : null,
+      },
+      this.pdfGenerator,
+    );
   }
 
   /**
@@ -1472,13 +1534,20 @@ export class ComprobanteService {
       where: { comprobanteId: comp.id },
     });
 
-    return this.prisma.comprobante.update({
+    const anulado = await this.prisma.comprobante.update({
       where: { id: comprobanteId },
       data: {
         estadoEnvioSunat: EstadoSunat.ANULADO,
         ...(isInformal ? { estadoPago: 'ANULADO' as any, saldo: 0 } : {}),
       },
     });
+    // Preventas: un pedido anulado suelta lo que tenía apartado, y la venta
+    // anulada devuelve su pedido a la cola. Ya está confirmado; no lanza.
+    await this.preventas?.trasCambioDePedidos(comp.empresaId, [
+      comp.id,
+      comp.comprobanteOrigenId,
+    ]);
+    return anulado;
   }
 
   /**
@@ -3437,6 +3506,79 @@ export class ComprobanteService {
     return sedeId;
   }
 
+  // ── Preventas en notas de pedido (Empresa.preventaEnPedidos) ──────────────
+
+  /** Servicio global de preventas; perezoso porque no todo contexto lo carga. */
+  private get preventas(): PreventasService | undefined {
+    try {
+      return this.moduleRef?.get(PreventasService, { strict: false });
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Marca como PREVENTA las líneas que el punto de venta pidió así (productos
+   * sin stock suficiente). Solo se llama para una nota de pedido que no
+   * descuenta stock; en cualquier otro documento el flag se ignora.
+   *
+   * Sin ninguna línea que lo pida no consulta nada. Con el interruptor apagado
+   * tampoco marca: el pedido se guarda como siempre. Un kit no puede ir en
+   * preventa (se vende por sus componentes) y un servicio no tiene stock que
+   * esperar.
+   */
+  private async marcarLineasDePreventa(
+    detalles: any[],
+    detalleFinal: any[],
+    empresaId: number,
+  ): Promise<void> {
+    const { indices, kitRechazado } = lineasQuePidenPreventa(detalles ?? []);
+    if (!indices.length && !kitRechazado) return;
+    if (!(await leerInterruptorPreventa(this.prisma as any, empresaId))) return;
+    if (kitRechazado) {
+      throw new BadRequestException(
+        `"${kitRechazado}" es un kit y los kits no se venden en preventa. ` +
+          'Quítalo del pedido o agrégalo cuando haya stock de sus productos.',
+      );
+    }
+    const productos = await this.prisma.producto.findMany({
+      where: {
+        id: { in: indices.map((i) => Number(detalles[i].productoId)) },
+        empresaId,
+      },
+      select: { id: true, atributosTecnicos: true },
+    });
+    const servicios = new Set(
+      productos
+        .filter((p) => this.esProductoServicio(p.atributosTecnicos as any))
+        .map((p) => p.id),
+    );
+    for (const i of indices) {
+      const linea = detalleFinal?.[i];
+      // La línea final tiene que ser la misma que se pidió (mismo producto).
+      if (
+        !linea ||
+        linea.comboId != null ||
+        Number(linea.productoId) !== Number(detalles[i].productoId) ||
+        servicios.has(Number(linea.productoId))
+      ) {
+        continue;
+      }
+      linea.esPreventa = true;
+    }
+  }
+
+  /** Producto+sede de las líneas de preventa de un comprobante ya cargado. */
+  private paresPreventaDe(comp: {
+    sedeId?: number | null;
+    detalles?: Array<{ esPreventa?: boolean | null; productoId?: number | null }> | null;
+  }): Array<{ productoId: number; sedeId: number }> {
+    if (!comp?.sedeId) return [];
+    return (comp.detalles ?? [])
+      .filter((d) => d?.esPreventa === true && d.productoId != null)
+      .map((d) => ({ productoId: Number(d.productoId), sedeId: Number(comp.sedeId) }));
+  }
+
   private async validarStockDisponibleParaVenta(
     detalles: Array<{
       productoId: number | null;
@@ -3457,6 +3599,10 @@ export class ComprobanteService {
       // agotado y la nota no puede contradecirlo. Solo lo activa
       // `reglasVentaDesdePedidoTienda`.
       permitirSinStock?: boolean;
+      // Preventas: pedido que se está convirtiendo en venta. Lo que tiene
+      // apartado es suyo y se le devuelve al validar (el resto de lo apartado
+      // para otros pedidos no se vende).
+      origenPreventaId?: number | null;
     },
   ): Promise<number> {
     const soloAvisar = data.soloAvisar === true;
@@ -3472,6 +3618,21 @@ export class ComprobanteService {
     });
     const permitirVentaSinStock =
       Boolean(empresaVenta?.permitirVentaSinStock) || data.permitirSinStock === true;
+
+    // Preventas (Empresa.preventaEnPedidos): lo apartado para pedidos en
+    // preventa no se le vende a otro. Las empresas que no las usan pagan una
+    // lectura en memoria y nada más.
+    const apartadoPreventa = (await empresaConPreventa(
+      this.prisma as any,
+      data.empresaId,
+    ))
+      ? await cargarAsignadoPreventa(this.prisma as any, {
+          empresaId: data.empresaId,
+          productoIds: detalles.map((d) => Number(d.productoId)),
+          sedeIds: [sedeId],
+          comprobantePropioId: data.origenPreventaId,
+        })
+      : null;
 
     for (const item of detalles) {
       // Ítems de servicio libre (sin productoId) no tienen stock que validar
@@ -3582,10 +3743,13 @@ export class ComprobanteService {
       });
       const reservado = num(reservasActivas._sum.cantidad);
       // Misma regla que la tienda virtual (common/utils/stock-disponible-sede).
+      const apartado = apartadoPreventa?.get(claveProductoSede(productoId, sedeId));
       const disponibleVenta = disponibleParaVenta({
         stockBase,
         reservado,
         porcentajeProvision: producto.porcentajeProvision,
+        asignadoPreventa: apartado?.total,
+        asignadoPropio: apartado?.propio,
       });
 
       if (soloAvisar && disponibleVenta < cantidad) {
@@ -3594,8 +3758,29 @@ export class ComprobanteService {
         );
       }
       if (!permitirVentaSinStock && !soloAvisar && disponibleVenta < cantidad) {
+        // Conversión de un pedido cuya preventa todavía no llegó completa: se
+        // dice eso, no un "sin stock" a secas.
+        if (data.origenPreventaId) {
+          const esPreventaDelPedido =
+            (await this.prisma.detalleComprobante.count({
+              where: {
+                comprobanteId: Number(data.origenPreventaId),
+                productoId,
+                esPreventa: true,
+              },
+            })) > 0;
+          const porLlegar = mensajePreventaIncompleta({
+            esPreventaDelPedido,
+            descripcion: producto.descripcion,
+            solicitado: cantidad,
+            disponible: disponibleVenta,
+          });
+          if (porLlegar) throw new BadRequestException(porLlegar);
+        }
+        const deOtros = Math.max(0, (apartado?.total ?? 0) - (apartado?.propio ?? 0));
         throw new BadRequestException(
-          `Stock no disponible para venta en "${producto.descripcion}". Disponible para venta: ${disponibleVenta}, solicitado: ${cantidad}.`,
+          `Stock no disponible para venta en "${producto.descripcion}". Disponible para venta: ${disponibleVenta}, solicitado: ${cantidad}.` +
+            (deOtros > 0 ? ` (${deOtros} apartadas para pedidos en preventa.)` : ''),
         );
       }
     }
@@ -3616,6 +3801,8 @@ export class ComprobanteService {
       fecha?: Date;
       origenSyncUuid?: string;
       permitirSinStock?: boolean;
+      // Preventas: pedido de origen de la conversión (ver la validación).
+      origenPreventaId?: number | null;
     },
   ) {
     if (!data) {
@@ -3803,6 +3990,8 @@ export class ComprobanteService {
       concepto: params.concepto,
       usuarioId: params.usuarioId,
       sedeId: params.sedeId,
+      // El pedido sale con su guía: lo apartado para su preventa es suyo.
+      origenPreventaId: params.notaId,
     });
   }
 
@@ -4734,12 +4923,22 @@ export class ComprobanteService {
 
     // En importación no se bloquea por stock insuficiente: son documentos
     // históricos y el inventario pudo variar por otras vías.
+    // Preventas: boleta o factura que sale directo de un pedido. Lo apartado
+    // para ese pedido es suyo (se refresca antes de validar).
+    const origenPreventaId =
+      !importado && comprobanteOrigenId != null && Number(comprobanteOrigenId) > 0
+        ? Number(comprobanteOrigenId)
+        : null;
     if (!origenYaDescontoStock && !importado) {
+      if (origenPreventaId) {
+        await this.preventas?.trasCambioDePedidos(empresaId, [origenPreventaId]);
+      }
       await this.validarStockDisponibleParaVenta(detalleFinal, {
         empresaId,
         sedeId,
         usuarioId,
         permitirSinStock: ventaPedidoTienda.permitirSinStock,
+        origenPreventaId,
       });
     }
 
@@ -4806,6 +5005,7 @@ export class ComprobanteService {
         sedeId,
         permitirSinStock: ventaPedidoTienda.permitirSinStock,
         usuarioId,
+        origenPreventaId,
       });
       await this.registrarSeriesVendidas(comprobante.id, empresaId, sedeId);
     }
@@ -4889,6 +5089,7 @@ export class ComprobanteService {
         correlativo: true,
         numDocAfectado: true,
         motivoId: true,
+        comprobanteOrigenId: true,
         detalles: { select: { productoId: true, cantidad: true } },
       },
     });
@@ -4921,6 +5122,12 @@ export class ComprobanteService {
       where: { comprobanteId: id },
     });
     await this.prisma.comprobante.delete({ where: { id } });
+    // Preventas: el pedido del que salía vuelve a la cola. No lanza.
+    if (comp?.comprobanteOrigenId) {
+      await this.preventas?.trasCambioDePedidos(comp.empresaId, [
+        comp.comprobanteOrigenId,
+      ]);
+    }
   }
 
   /**
@@ -5451,6 +5658,15 @@ export class ComprobanteService {
       // 2c. Eliminar el comprobante (Pago/WhatsAppEnvio/EnvioDespacho tienen CASCADE en DB)
       await tx.comprobante.delete({ where: { id } });
     });
+
+    // Preventas: el pedido borrado suelta lo apartado (sus líneas ya no
+    // existen, por eso se pasan sus productos) y la venta borrada devuelve su
+    // pedido a la cola. No lanza.
+    await this.preventas?.trasCambioDePedidos(
+      comp.empresaId,
+      [comp.comprobanteOrigenId],
+      this.paresPreventaDe(comp),
+    );
 
     return {
       message: afectadoRevivido
@@ -6203,6 +6419,10 @@ export class ComprobanteService {
           saldo: 0,
         },
       });
+      // Preventas: la venta anulada devuelve su pedido a la cola. No lanza.
+      await this.preventas?.trasCambioDePedidos(empresaId, [
+        (afectado as any).comprobanteOrigenId,
+      ]);
     }
 
     return nota;
@@ -6423,6 +6643,18 @@ export class ComprobanteService {
     const creado = await conCandadoDeConversion(this.prisma, origenes, () =>
       this.crearInformalConCandadoTomado(...args),
     );
+    // Preventas: pedido nuevo con líneas en preventa, o pedido que se acaba de
+    // convertir en venta. Ya está todo confirmado; esto no lanza.
+    if (
+      origenes.length > 0 ||
+      (String(input?.tipoDoc).toUpperCase() === 'NP' &&
+        (input?.detalles ?? []).some((d: any) => d?.esPreventa === true))
+    ) {
+      await this.preventas?.trasCambioDePedidos(args[1], [
+        Number((creado as any)?.id ?? (creado as any)?.comprobante?.id),
+        ...origenes,
+      ]);
+    }
     if (origenes.length > 0) {
       const sobra = await this.avisarExcedenteDeAdelanto(creado, origenes, args[1]);
       if (sobra > 0 && creado && typeof creado === 'object') {
@@ -6699,6 +6931,11 @@ export class ComprobanteService {
       empresaId,
       afectaStock,
     );
+    // Preventas: solo la nota de pedido que no descuenta stock puede llevar
+    // líneas en preventa. En cualquier otro documento el flag se ignora.
+    if (!importado && tipoDoc === 'NP' && !afectaStock) {
+      await this.marcarLineasDePreventa(detalles, detalleFinal, empresaId);
+    }
     const valorVenta = this.round2(
       mtoOperGravadas + mtoOpExoneradas + mtoOpInafectas + mtoOperExportacion,
     );
@@ -6949,7 +7186,15 @@ export class ComprobanteService {
 
     // En importado (histórico) NO se bloquea por stock insuficiente: el
     // inventario pudo variar por otras vías.
+    // Preventas: al convertir un pedido en venta, lo que tiene apartado es
+    // suyo. Se refresca su asignación ANTES de validar (después ya existe la
+    // nota y el pedido deja de estar abierto).
+    const origenPreventaId =
+      conv?.origen?.tipoDoc === 'NP' ? Number(comprobanteOrigenId) : null;
     if (afectaStock && !importado) {
+      if (origenPreventaId) {
+        await this.preventas?.trasCambioDePedidos(empresaId, [origenPreventaId]);
+      }
       await this.validarStockDisponibleParaVenta(detalleFinal, {
         empresaId,
         sedeId: finalSedeId,
@@ -6957,6 +7202,7 @@ export class ComprobanteService {
         soloAvisar: offline,
         avisos: avisosOffline,
         permitirSinStock: ventaPedidoTienda.permitirSinStock,
+        origenPreventaId,
       });
     }
 
@@ -7002,6 +7248,7 @@ export class ComprobanteService {
         fecha: realizadoEn,
         origenSyncUuid,
         permitirSinStock: ventaPedidoTienda.permitirSinStock,
+        origenPreventaId,
       });
       await this.registrarSeriesVendidas(comp.id, empresaId, finalSedeId);
     }
@@ -7863,6 +8110,13 @@ export class ComprobanteService {
       });
     }
 
+    // Preventas: el pedido editado conserva (o gana) sus líneas en preventa.
+    // Se anotan los productos de antes: la edición borra y recrea las líneas.
+    const paresPreventaAntes = this.paresPreventaDe(comp);
+    if (comp.tipoDoc === 'NP' && !contarNueva) {
+      await this.marcarLineasDePreventa(detalles, detalleFinal, empresaId);
+    }
+
     // Recién ahora, validado todo, se borra lo viejo. Antes se borraba al
     // empezar: si faltaba stock, la nota quedaba sin productos ni pagos.
     await this.prisma.pago.deleteMany({ where: { comprobanteId: comp.id } });
@@ -7960,6 +8214,10 @@ export class ComprobanteService {
         comprobanteId: comp.id,
         concepto: `Edición ${comp.tipoDoc} ${comp.serie}-${comp.correlativo} (devolución por edición)`,
       });
+    }
+    // Preventas: se reparte de nuevo lo de antes y lo de ahora. No lanza.
+    if (comp.tipoDoc === 'NP') {
+      await this.preventas?.trasCambioDePedidos(empresaId, [comp.id], paresPreventaAntes);
     }
     if (montoPagado > 0) {
       await this.registrarPagosDeEmision({
@@ -9844,8 +10102,13 @@ export class ComprobanteService {
     tipoDoc?: string;
     estado?: string;
     estadoPago?: string;
-    /** CSV de ids: solo esos comprobantes (notas elegidas en la lista). */
-    ids?: string;
+    /** CSV de ids (o arreglo): solo esos comprobantes (los elegidos o los visibles). */
+    ids?: string | number[];
+    /** Los mismos filtros de pantalla del listado (ver filtros-listado.ts). */
+    search?: string;
+    sinConvertir?: string | boolean;
+    soloPendientesSunat?: string | boolean;
+    estadoOT?: string;
   }): Promise<any> {
     const {
       empresaId,
@@ -9909,16 +10172,41 @@ export class ComprobanteService {
 
     // Notas elegidas: pueden venir de varias páginas o fechas, así que el
     // rango no aplica; sede, vendedor y tipos siguen acotando (permisos).
-    const ids = String(params.ids ?? '')
-      .split(',')
-      .map((v) => Number(v))
-      .filter((n) => Number.isInteger(n) && n > 0)
-      .slice(0, 500);
+    const ids = idsDeExport(params.ids);
+
+    // Filtros de pantalla: van dentro de AND para no pisar el OR de la sede
+    // principal ni el del vendedor. Con ids no aplican: ya son las filas vistas.
+    const filtrosPantalla: any[] = [];
+    if (!ids.length) {
+      const busqueda = alternativasBusquedaComprobante(params.search);
+      if (busqueda.length) filtrosPantalla.push({ OR: busqueda });
+      if (pideSinConvertir(params.sinConvertir) && tiposPermitidos.includes('NP')) {
+        filtrosPantalla.push(PEDIDOS_SIN_CONVERTIR);
+      }
+      if (String(params.soloPendientesSunat) === 'true') {
+        filtrosPantalla.push({
+          estadoEnvioSunat: {
+            in: [
+              EstadoSunat.PENDIENTE,
+              EstadoSunat.FALLIDO_ENVIO,
+              EstadoSunat.RECHAZADO,
+            ],
+          },
+        });
+      }
+      const condicionOT = filtroEstadoOT(params.estadoOT);
+      if (condicionOT && tiposPermitidos.includes('OT')) {
+        filtrosPantalla.push({ tipoDoc: 'OT' }, condicionOT);
+      }
+    }
+    const delUsuario = ventasDelUsuario(usuarioId);
 
     return {
       empresaId,
       ...sedeFilter,
-      ...ventasDelUsuario(usuarioId),
+      ...(delUsuario.AND || filtrosPantalla.length
+        ? { AND: [...(delUsuario.AND ?? []), ...filtrosPantalla] }
+        : {}),
       tipoDoc: { in: tipoDoc ? [tipoDoc] : tiposPermitidos },
       ...(ids.length ? { id: { in: ids } } : {}),
       ...(!ids.length && (fechaInicio || fechaFin)
@@ -9929,7 +10217,10 @@ export class ComprobanteService {
             },
           }
         : {}),
-      ...(tipoComprobante === 'FORMAL' && estadoSunatFilter
+      // Con "pendientes en SUNAT" manda ese filtro, igual que en el listado.
+      ...(tipoComprobante === 'FORMAL' &&
+      estadoSunatFilter &&
+      (ids.length || String(params.soloPendientesSunat) !== 'true')
         ? { estadoEnvioSunat: estadoSunatFilter }
         : {}),
       ...(['INFORMAL', 'TODOS'].includes(tipoComprobante) && estadoPago
@@ -10120,12 +10411,30 @@ export class ComprobanteService {
     tipoDoc?: string;
     estado?: string;
     estadoPago?: string;
-    ids?: string;
+    ids?: string | number[];
     columnas?: string;
     formato: 'excel' | 'pdf';
+    // Filtros de pantalla del listado: el archivo sale con lo que se ve.
+    search?: string;
+    sinConvertir?: string | boolean;
+    soloPendientesSunat?: string | boolean;
+    estadoOT?: string;
+    /** Filtros que no se pueden deducir acá (pestaña, "sale el"…), para la cabecera. */
+    descripcionFiltros?: string;
+    /**
+     * Exporte del LISTADO de comprobantes: salen todas las filas que se ven,
+     * también las NC que anularon un documento (que el resumen de ventas omite).
+     * Esas NC se listan pero no restan: su documento ya figura anulado.
+     */
+    listado?: boolean;
   }): Promise<{ buffer: Buffer; filename: string; contentType: string }> {
     const { fechaInicio, fechaFin, formato } = params;
     const where = await this.construirWhereComprobantesMasivo(params);
+
+    // Tope del exporte: cada fila trae sus productos y pagos, y el PDF lo maqueta
+    // Chromium entero en memoria. Pasado el tope se pide acotar en vez de dejar
+    // la petición colgada o entregar un archivo cortado sin avisar.
+    const tope = formato === 'pdf' ? MAX_FILAS_PDF : MAX_EXPORT_RESUMEN;
 
     // Columnas opcionales que el usuario dejó visibles en la tabla (CSV de keys).
     // Si no llega el parámetro, se exportan todas las opcionales (comportamiento
@@ -10144,6 +10453,8 @@ export class ComprobanteService {
     const comprobantes = await this.prisma.comprobante.findMany({
       where,
       orderBy: [{ fechaEmision: 'asc' }, { id: 'asc' }],
+      // Uno más que el tope: alcanza para saber si se pasó sin contar aparte.
+      take: tope + 1,
       select: {
         id: true,
         fechaEmision: true,
@@ -10185,6 +10496,13 @@ export class ComprobanteService {
     if (comprobantes.length === 0) {
       throw new NotFoundException(
         'No se encontraron comprobantes en el rango y filtros seleccionados',
+      );
+    }
+    if (comprobantes.length > tope) {
+      throw new BadRequestException(
+        formato === 'pdf'
+          ? `Son más de ${tope} documentos: demasiados para un PDF. Acota el rango o los filtros, o exporta en Excel.`
+          : `Son más de ${tope} documentos: acota el rango o los filtros para exportar.`,
       );
     }
 
@@ -10320,13 +10638,33 @@ export class ComprobanteService {
       .filter((f) => !f.anulado)
       .reduce((s, f) => s + (f.sumaConvertida ?? f.total), 0);
 
-    const tituloTipo =
-      params.tipoComprobante === 'INFORMAL'
-        ? 'Notas de venta'
-        : params.tipoComprobante === 'FORMAL'
-          ? 'Comprobantes'
-          : 'Ventas';
-    const rango = `${fechaInicio || '—'} al ${fechaFin || '—'}`;
+    // Con el filtro NV / NP el título dice cuál de los dos se exportó.
+    const tituloTipo = pideSinConvertir(params.sinConvertir)
+      ? 'Pedidos sin convertir'
+      : params.tipoDoc === 'NP'
+        ? 'Notas de pedido'
+        : params.tipoDoc === 'NV'
+          ? 'Notas de venta'
+          : params.tipoComprobante === 'INFORMAL'
+            ? 'Notas de venta y pedido'
+            : params.tipoComprobante === 'FORMAL'
+              ? 'Comprobantes'
+              : 'Ventas';
+    const filtrosTxt = [
+      params.search?.trim() ? `Búsqueda: "${params.search.trim()}"` : '',
+      limpiarDescripcionFiltros(params.descripcionFiltros),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    // Sin fechas (exporte por ids con "Todas" o "Sale el") el periodo no se
+    // inventa: la cabecera lleva solo los filtros.
+    const rango =
+      [
+        fechaInicio || fechaFin ? `${fechaInicio || '—'} al ${fechaFin || '—'}` : '',
+        filtrosTxt,
+      ]
+        .filter(Boolean)
+        .join(' · ') || 'Selección';
     const baseNombre = `${tituloTipo.toLowerCase().replace(/ /g, '_')}_${fechaInicio || 'inicio'}_a_${fechaFin || 'fin'}`;
 
     // Registro de columnas del export. Las FIJAS siempre salen; las OPCIONALES

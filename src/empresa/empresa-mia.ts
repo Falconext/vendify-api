@@ -80,6 +80,8 @@ const CAMPOS_SOLO_ADMIN = [
   'creditoNotasSinVencimiento',
   // Control de cobros (voucher repetido): lo decide el administrador.
   'nroOperacionUnico',
+  // Preventas en notas de pedido: cambia qué se puede vender sin stock.
+  'preventaEnPedidos',
   'mediosPagoExtra',
   'offlineHabilitado',
   'mayoristaMezclaActivo',

@@ -11,7 +11,9 @@ import {
   UseGuards,
   UseInterceptors,
   UploadedFile,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { PagoService } from './pago.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -22,11 +24,17 @@ import { exigirNroOperacionEnCobros } from '../common/utils/restricciones-asesor
 import { User } from '../common/decorators/user.decorator';
 import { imageUploadOptions } from '../common/utils/multer.config';
 import { ComprobantePropioGuard } from '../common/guards/comprobante-propio.guard';
+import { ExportarTablaService } from '../common/export/exportar-tabla.service';
+import { enviarArchivo, formatoDeExport } from '../common/export/exportar-tabla';
+import { tablaPagos } from './exporte-pagos';
 
 @UseGuards(JwtAuthGuard, RolesGuard, ComprobantePropioGuard)
 @Controller('pago')
 export class PagoController {
-  constructor(private readonly service: PagoService) {}
+  constructor(
+    private readonly service: PagoService,
+    private readonly exportes: ExportarTablaService,
+  ) {}
 
   @Get('listar')
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
@@ -48,6 +56,39 @@ export class PagoController {
       medioPago,
       search,
     });
+  }
+
+  /**
+   * Excel / PDF del historial de pagos con los filtros de la pantalla. Llama al
+   * MISMO listado con los mismos parámetros: no ve ni más ni menos que `listar`.
+   */
+  @Get('exportar')
+  @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
+  async exportar(
+    @User() user: any,
+    @Res() res: Response,
+    @Query('formato') formato?: string,
+    @Query('clienteId') clienteId?: string,
+    @Query('estadoPago') estadoPago?: string,
+    @Query('fechaInicio') fechaInicio?: string,
+    @Query('fechaFin') fechaFin?: string,
+    @Query('medioPago') medioPago?: string,
+    @Query('search') search?: string,
+  ) {
+    const pagos = await this.service.listarTodos({
+      empresaId: user.empresaId,
+      clienteId: clienteId ? Number(clienteId) : undefined,
+      estadoPago,
+      fechaInicio,
+      fechaFin,
+      medioPago,
+      search,
+    });
+    const archivo = await this.exportes.exportar(user.empresaId, {
+      ...tablaPagos(pagos, { fechaInicio, fechaFin, medioPago, search }),
+      formato: formatoDeExport(formato),
+    });
+    enviarArchivo(res, archivo, `pagos_${fechaInicio || 'inicio'}_a_${fechaFin || 'fin'}`);
   }
 
   @Get('reporte')
