@@ -32,6 +32,7 @@ export const COLUMNAS_ENVIO = {
   altoCm: 'ALTO (CM)',
   anchoCm: 'ANCHO (CM)',
   largoCm: 'LARGO (CM)',
+  paquetesEnvio: 'PAQUETES POR UNIDAD',
 } as const;
 
 /**
@@ -55,10 +56,14 @@ export function medidasDeFila(
     ['altoCm', [COLUMNAS_ENVIO.altoCm, 'ALTO']],
     ['anchoCm', [COLUMNAS_ENVIO.anchoCm, 'ANCHO']],
     ['largoCm', [COLUMNAS_ENVIO.largoCm, 'LARGO']],
+    ['paquetesEnvio', [COLUMNAS_ENVIO.paquetesEnvio, 'PAQUETES', 'BULTOS', 'BULTOS POR UNIDAD']],
   ];
   for (const [campo, nombres] of columnas) {
     const valor = medidaDeCelda(leer(nombres));
-    if (valor !== undefined) medidas[campo] = valor;
+    if (valor === undefined) continue;
+    // Paquetes por unidad: entero de 1 a 999; "1,5" o 5000 se ignoran.
+    if (campo === 'paquetesEnvio' && (!Number.isInteger(valor) || valor > 999)) continue;
+    medidas[campo] = valor;
   }
   return medidas;
 }

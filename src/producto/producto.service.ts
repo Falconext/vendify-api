@@ -5149,6 +5149,7 @@ export class ProductoService {
         [COLUMNAS_ENVIO.altoCm]: p.altoCm != null ? Number(p.altoCm) : '',
         [COLUMNAS_ENVIO.anchoCm]: p.anchoCm != null ? Number(p.anchoCm) : '',
         [COLUMNAS_ENVIO.largoCm]: p.largoCm != null ? Number(p.largoCm) : '',
+        [COLUMNAS_ENVIO.paquetesEnvio]: p.paquetesEnvio ?? '',
       };
     });
 
@@ -5174,6 +5175,7 @@ export class ProductoService {
       [COLUMNAS_ENVIO.altoCm]: '',
       [COLUMNAS_ENVIO.anchoCm]: '',
       [COLUMNAS_ENVIO.largoCm]: '',
+      [COLUMNAS_ENVIO.paquetesEnvio]: '',
     });
 
     const worksheet = XLSX.utils.json_to_sheet(datosExcel);
@@ -5199,6 +5201,7 @@ export class ProductoService {
       { wch: 10 }, // ALTO (CM)
       { wch: 11 }, // ANCHO (CM)
       { wch: 11 }, // LARGO (CM)
+      { wch: 20 }, // PAQUETES POR UNIDAD
     ];
 
     const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' });
@@ -5227,6 +5230,8 @@ export class ProductoService {
         [COLUMNAS_ENVIO.altoCm]: 10,
         [COLUMNAS_ENVIO.anchoCm]: 15,
         [COLUMNAS_ENVIO.largoCm]: 20,
+        // Vacío = viaja en la caja común; 2 = cada unidad va en 2 bultos.
+        [COLUMNAS_ENVIO.paquetesEnvio]: 1,
       },
       {
         CÓDIGO: '7750243072366',
@@ -5324,6 +5329,7 @@ export class ProductoService {
       { wch: 10 }, // ALTO (CM)
       { wch: 11 }, // ANCHO (CM)
       { wch: 11 }, // LARGO (CM)
+      { wch: 20 }, // PAQUETES POR UNIDAD
     ];
 
     const instrucciones = [

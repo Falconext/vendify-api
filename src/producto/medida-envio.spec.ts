@@ -35,6 +35,15 @@ describe('medidasDeFila (Excel de productos)', () => {
     });
   });
 
+  it('lee los paquetes por unidad solo si es un entero de 1 a 999', () => {
+    const leer = (fila: Record<string, unknown>) => medidasDeFila((n: string[]) => valorDeColumna(fila, n));
+    expect(leer({ 'Paquetes por unidad': '2' })).toEqual({ paquetesEnvio: 2 });
+    expect(leer({ BULTOS: 3 })).toEqual({ paquetesEnvio: 3 });
+    expect(leer({ 'PAQUETES POR UNIDAD': '1,5' })).toEqual({});
+    expect(leer({ 'PAQUETES POR UNIDAD': 5000 })).toEqual({});
+    expect(leer({ 'PAQUETES POR UNIDAD': '' })).toEqual({});
+  });
+
   it('una celda vacía, en 0 o con texto no cambia nada', () => {
     expect(medidaDeCelda('')).toBeUndefined();
     expect(medidaDeCelda(0)).toBeUndefined();
