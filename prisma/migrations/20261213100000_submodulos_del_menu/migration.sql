@@ -56,6 +56,16 @@ JOIN "SubModulo" sm ON sm.codigo = n.codigo
 JOIN "PlanModulo" pm ON pm."moduloId" = sm."moduloId"
 ON CONFLICT DO NOTHING;
 
+--    También los planes que ya eligieron algún submódulo de ese módulo: con
+--    una lista propia, lo que no está en ella deja de verse.
+INSERT INTO "PlanSubModulo" ("planId", "subModuloId")
+SELECT DISTINCT psm."planId", sm.id
+FROM "_submodulos_nuevos" n
+JOIN "SubModulo" sm ON sm.codigo = n.codigo
+JOIN "SubModulo" hermano ON hermano."moduloId" = sm."moduloId" AND hermano.id <> sm.id
+JOIN "PlanSubModulo" psm ON psm."subModuloId" = hermano.id
+ON CONFLICT DO NOTHING;
+
 -- 2. Usuarios con lista de submódulos propia y permiso al módulo padre
 --    (`permisos` es un arreglo JSON en texto: ["kardex", …] o ["*"]).
 INSERT INTO "UsuarioSubModulo" ("usuarioId", "subModuloId")
