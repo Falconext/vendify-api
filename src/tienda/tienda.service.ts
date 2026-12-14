@@ -67,6 +67,7 @@ import { NOTA_CONVERTIDA } from '../comprobante/convertidos';
 import type { DisponibilidadCarritoDto } from './dto/disponibilidad-carrito.dto';
 import type { ValidarCuponTiendaDto } from './cupones/dto/cupon-tienda.dto';
 import { costoEnvioDelPedido, envioPublico, soloCamposDeEnvio } from './envio-tienda.util';
+import { seguimientoPublico } from './seguimiento-publico';
 import { normalizarCodigoCupon, totalesConCupon } from './cupones/cupon-tienda';
 import {
   CuponNoValidoException,
@@ -4163,15 +4164,39 @@ export class TiendaService {
   async obtenerPedidoPorCodigo(codigoSeguimiento: string) {
     const pedido = await this.prisma.pedidoTienda.findUnique({
       where: { codigoSeguimiento },
-      include: {
+      // Lista blanca (ver seguimiento-publico.ts): nada de documento, celular,
+      // correo, dirección del cliente, notas internas ni datos de pago.
+      select: {
+        codigoSeguimiento: true,
+        estado: true,
+        estadoEntrega: true,
+        estadoEnvio: true,
+        tipoEntrega: true,
+        creadoEn: true,
+        actualizadoEn: true,
+        clienteNombre: true,
+        subtotal: true,
+        igv: true,
+        total: true,
+        costoEnvio: true,
+        descuentoCupon: true,
+        cuponCodigo: true,
+        cupon: { select: { tipo: true } },
+        numeroTracking: true,
+        agenciaEnvio: true,
+        envioCourier: true,
+        envioAgenciaNombre: true,
+        comprobanteId: true,
         items: {
-          include: {
-            producto: {
-              select: {
-                descripcion: true,
-                imagenUrl: true,
-              },
-            },
+          select: {
+            id: true,
+            productoId: true,
+            cantidad: true,
+            precioUnit: true,
+            subtotal: true,
+            esCombo: true,
+            observacion: true,
+            producto: { select: { descripcion: true, imagenUrl: true } },
           },
         },
         empresa: {
@@ -4180,7 +4205,11 @@ export class TiendaService {
             razonSocial: true,
             whatsappTienda: true,
             direccionRecojo: true,
+            horarioAtencion: true,
             envioACoordinar: true,
+            costoEnvioFijo: true,
+            envioGratisDesdeSoles: true,
+            tiempoPreparacionMin: true,
           },
         },
         // Dónde recoger (pedido con sede).
@@ -4201,11 +4230,28 @@ export class TiendaService {
       throw new NotFoundException('Pedido no encontrado');
     }
 
+    // Envío por agencia ya despachado: guía y si tiene clave (no la clave).
+    const despacho =
+      pedido.tipoEntrega === 'ENVIO' && pedido.comprobanteId
+        ? await this.prisma.envioDespacho.findUnique({
+            where: { comprobanteId: pedido.comprobanteId },
+            select: {
+              estado: true,
+              transportista: true,
+              agenciaDestino: true,
+              nroOrden: true,
+              codigoGuia: true,
+              claveEnvio: true,
+            },
+          })
+        : null;
+
+    const publico = seguimientoPublico(pedido, despacho);
     // Firmar URLs de S3 para las imágenes de productos
-    const pedidoConImagenesFirmadas = {
-      ...pedido,
+    return {
+      ...publico,
       items: await Promise.all(
-        pedido.items.map(async (item) => ({
+        publico.items.map(async (item) => ({
           ...item,
           producto: item.producto
             ? {
@@ -4218,8 +4264,6 @@ export class TiendaService {
         })),
       ),
     };
-
-    return pedidoConImagenesFirmadas;
   }
 
   private async signS3UrlIfNeeded(url: string | null): Promise<string | null> {
