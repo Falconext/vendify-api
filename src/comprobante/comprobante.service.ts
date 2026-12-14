@@ -42,6 +42,7 @@ import { DEMO_MAX_COMPROBANTES } from '../common/demo-limits';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   Inject,
@@ -7512,8 +7513,23 @@ export class ComprobanteService {
     empresaId: number,
     id: number,
     vendedorCampoId: number | null,
-    vendedorCampoNombre: string | null,
+    rol?: string,
   ) {
+    // Cualquier negocio puede corregir el vendedor de una venta ya emitida,
+    // pero solo el administrador: mueve la comisión. Con cobranza en campo
+    // la encargada (USUARIO_EMPRESA) también lo hace, como hasta ahora.
+    if (rol === 'USUARIO_EMPRESA') {
+      const emp = await this.prisma.empresa.findUnique({
+        where: { id: empresaId },
+        select: { cobranzaCampo: true },
+      });
+      if (!emp?.cobranzaCampo) {
+        throw new ForbiddenException(
+          'Solo el administrador puede cambiar el vendedor de una venta.',
+        );
+      }
+    }
+
     const comp = await this.prisma.comprobante.findFirst({
       where: { id, empresaId },
       select: {
@@ -7532,17 +7548,20 @@ export class ComprobanteService {
     });
     if (!comp) throw new NotFoundException('Comprobante no encontrado');
 
-    // El nuevo vendedor de campo debe pertenecer a esta empresa.
+    // El nuevo vendedor debe pertenecer a esta empresa. El nombre sale de la
+    // base, no del cliente: es el que se imprime en el PDF.
+    let vendedorCampoNombre: string | null = null;
     if (vendedorCampoId != null) {
       const vend = await this.prisma.usuario.findFirst({
         where: { id: vendedorCampoId, empresaId },
-        select: { id: true },
+        select: { id: true, nombre: true },
       });
       if (!vend) {
         throw new BadRequestException(
           'El vendedor seleccionado no pertenece a esta empresa',
         );
       }
+      vendedorCampoNombre = vend.nombre?.trim() || null;
     }
 
     // Reasignar el vendedor MUEVE la comisión: se recalcula para el nuevo
@@ -7588,7 +7607,9 @@ export class ComprobanteService {
       where: { id },
       data: {
         vendedorCampoId: vendedorCampoId ?? null,
-        vendedorCampoNombre: vendedorCampoNombre ?? null,
+        vendedorCampoNombre,
+        // El PDF guardado todavía dice el vendedor anterior.
+        s3PdfUrl: null,
       },
       select: {
         id: true,

@@ -616,8 +616,8 @@ export class ComprobanteController {
     );
   }
 
-  // Cobranza en campo: reasignar el vendedor de campo de un comprobante ya
-  // emitido (retroactivo). No toca el XML SUNAT: es solo atribución interna.
+  // Reasignar el vendedor de un comprobante ya emitido (retroactivo). No toca
+  // el XML SUNAT: es solo atribución interna (panel, PDF y comisión).
   @Patch(':id/vendedor-campo')
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async actualizarVendedorCampo(
@@ -629,7 +629,7 @@ export class ComprobanteController {
       user.empresaId,
       id,
       input.vendedorCampoId ?? null,
-      input.vendedorCampoNombre ?? null,
+      user.rol,
     );
   }
 
