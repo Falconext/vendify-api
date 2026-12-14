@@ -78,7 +78,17 @@ const multicuenta = (): boolean => process.env.MATHYU_MULTICUENTA !== 'off';
 /** Tamaños que acepta `POST /shalom/shipments` (los validó el 20-11). */
 export type PaqueteMathyu = 'envelope' | 'xxs' | 'xs' | 's' | 'm' | 'l';
 
-export interface GuiaShalomInput {
+/** Peso (kg) y medidas (cm) del bulto; obligatorios con `package: 'custom'`. */
+export interface MedidasBultoMathyu {
+  weightKg?: number;
+  lengthCm?: number;
+  widthCm?: number;
+  heightCm?: number;
+}
+
+export type DeclaracionMathyu = 'personal' | 'documents' | 'clothes' | 'appliances';
+
+export interface GuiaShalomInput extends MedidasBultoMathyu {
   origin: string;
   destination: string;
   package: PaqueteMathyu;
@@ -87,6 +97,12 @@ export interface GuiaShalomInput {
   air?: boolean;
   /** Clave de retiro de 4 dígitos. Si no va, Mathyu genera una. */
   securityCode?: string;
+  /**
+   * Declaración jurada ("Usted declara enviar"). Shalom Pro la exige desde el
+   * 04-12 ("Debe seleccionar una opción de declaración jurada"); según Mathyu
+   * es solo para cuentas de persona natural.
+   */
+  declaration?: DeclaracionMathyu;
   recipient: {
     document: string;
     name: string;

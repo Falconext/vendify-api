@@ -940,6 +940,43 @@ describe('ShalomService · Mathyu caído al crear la guía (30-11)', () => {
     );
   });
 
+  // PIERRE / Linna Moda (04-12): Shalom Pro exige "Usted declara enviar".
+  it('manda la declaración jurada con la guía (Mathyu)', async () => {
+    const { svc, mathyu } = preparar({ sondeoFalla: false });
+    mathyu.crearGuiaShalom.mockReset().mockResolvedValue({ orderNumber: '66479331', orderCode: '3KTH' });
+    await svc.crearGuiaDesdeDespacho(9, 100);
+    expect(mathyu.crearGuiaShalom).toHaveBeenCalledTimes(1);
+    expect(mathyu.crearGuiaShalom.mock.calls[0][1].declaration).toBe('personal');
+  });
+
+  it('ropa se declara como ropa', async () => {
+    const { svc, mathyu, prisma } = preparar({ sondeoFalla: false });
+    prisma.envioDespacho.findFirst.mockResolvedValue({ ...(await prisma.envioDespacho.findFirst()), contenidoPaquete: '2 polos' });
+    mathyu.crearGuiaShalom.mockReset().mockResolvedValue({ orderNumber: '66479331', orderCode: '3KTH' });
+    await svc.crearGuiaDesdeDespacho(9, 100);
+    expect(mathyu.crearGuiaShalom.mock.calls[0][1].declaration).toBe('clothes');
+  });
+
+  it('cuenta de empresa: si Shalom la rechaza, reintenta sin la declaración y con la misma clave', async () => {
+    const { svc, mathyu, lat } = preparar({ sondeoFalla: false });
+    mathyu.crearGuiaShalom.mockReset()
+      .mockRejectedValueOnce(Object.assign(new Error('La declaración jurada solo es para persona natural.'), { mathyuStatus: 400 }))
+      .mockResolvedValueOnce({ orderNumber: '66479331', orderCode: '3KTH' });
+    const r = await svc.crearGuiaDesdeDespacho(9, 100);
+    expect(mathyu.crearGuiaShalom).toHaveBeenCalledTimes(2);
+    expect(mathyu.crearGuiaShalom.mock.calls[1][1]).not.toHaveProperty('declaration');
+    expect(mathyu.crearGuiaShalom.mock.calls[1][1].securityCode).toBe(mathyu.crearGuiaShalom.mock.calls[0][1].securityCode);
+    expect(lat.createOrder).not.toHaveBeenCalled();
+    expect(r.nroOrden).toBe('66479331');
+  });
+
+  it('otro rechazo de Shalom no se reintenta', async () => {
+    const { svc, mathyu } = preparar({ sondeoFalla: false });
+    mathyu.crearGuiaShalom.mockReset().mockRejectedValue(Object.assign(new Error('Ingrese un producto válido'), { mathyuStatus: 400 }));
+    await expect(svc.crearGuiaDesdeDespacho(9, 100)).rejects.toThrow('Ingrese un producto válido');
+    expect(mathyu.crearGuiaShalom).toHaveBeenCalledTimes(1);
+  });
+
   it('si las agencias de Mathyu responden, no va a .lat: queda pendiente', async () => {
     const { svc, lat } = preparar({ sondeoFalla: false });
     await expect(svc.crearGuiaDesdeDespacho(9, 100)).rejects.toThrow(/pendiente/);

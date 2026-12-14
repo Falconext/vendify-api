@@ -26,7 +26,7 @@ import { destinatarioNoCuadra } from './destinatario-guia';
 import { destinoDelEnvio } from '../envio-despacho/destino-envio';
 import { lineasDelRotulo } from './rotulo-datos';
 import { esCaidaDelCourier, excepcionCaida } from '../common/couriers/disponibilidad-courier';
-import { cuentaMathyu, paqueteMathyu } from '../common/couriers/mathyu.client';
+import { cuentaMathyu, paqueteMathyu, type DeclaracionMathyu } from '../common/couriers/mathyu.client';
 import { limpiarPendiente, marcarPendiente } from '../common/couriers/guia-pendiente';
 import { puedeSalirPorLat } from './respaldo-lat';
 import { esBloqueoDeIngresoShalom, esAvisoDeBloqueo, mensajeIngresoRechazado, mensajeRechazoMathyu, esLimiteDelIntermediario } from './ingreso-shalom';
@@ -119,6 +119,18 @@ function declararContenido(...textos: Array<string | null | undefined>): ShalomD
   if (/electro|equipo|artefacto|tv|laptop|celular/.test(t)) return 'Electrodomésticos';
   return 'Artículos de uso personal';
 }
+
+/** La misma declaración con los nombres que usa Mathyu. */
+const DECLARACION_MATHYU: Record<ShalomDeclaracion, DeclaracionMathyu> = {
+  Documentos: 'documents',
+  Ropa: 'clothes',
+  'Artículos de uso personal': 'personal',
+  Electrodomésticos: 'appliances',
+};
+
+/** Shalom no acepta la declaración jurada en una cuenta de empresa. */
+const esDeclaracionSoloPersonaNatural = (mensaje: unknown): boolean =>
+  /declaraci[oó]n jurada/i.test(String(mensaje ?? '')) && /persona natural/i.test(String(mensaje ?? ''));
 
 /** Primer valor con contenido real. Trata '' y '   ' como ausentes. */
 function primeroNoVacio(...valores: Array<string | null | undefined>): string {
@@ -1504,7 +1516,12 @@ export class ShalomService {
     // el reintento de los 10 minutos decide.
     if (porMathyu && credsPro) {
       try {
-        const creada = await this.lat.mathyuCliente.crearGuiaShalom(credsPro, {
+        // Shalom Pro exige la declaración jurada desde el 04-12 (PIERRE, Linna
+        // Moda: "Debe seleccionar una opción de declaración jurada"). A una
+        // cuenta de empresa se la rechaza: ahí se registra sin ella.
+        const declaration = DECLARACION_MATHYU[declararContenido(envio.tipoMercaderia, envio.contenidoPaquete)];
+        const crearPorMathyu = (conDeclaracion: boolean) => this.lat.mathyuCliente.crearGuiaShalom(credsPro, {
+          ...(conDeclaracion ? { declaration } : {}),
           origin: String(origen.terId),
           destination: String(destino.terId),
           package: paqueteMathyu(tamanoKey),
@@ -1520,6 +1537,14 @@ export class ShalomService {
             phone: String(digitos),
           },
         });
+        let creada: Awaited<ReturnType<typeof crearPorMathyu>>;
+        try {
+          creada = await crearPorMathyu(true);
+        } catch (e: any) {
+          if (!esDeclaracionSoloPersonaNatural(e?.message)) throw e;
+          this.logger.warn(`Shalom no acepta declaración jurada para la cuenta de la empresa ${empresa.id} (comprobante ${comprobanteId}); se registra sin ella.`);
+          creada = await crearPorMathyu(false);
+        }
         if (!creada?.orderNumber) {
           throw new BadRequestException('Shalom no devolvió el N° de orden de la guía.');
         }
