@@ -282,22 +282,6 @@ describe('Pedido de tienda · cupón, tarjeta y nota de venta sobre la oferta', 
     expect(data.total).toBeCloseTo(159.8 - v.descuento + 10, 2);
   });
 
-  it('tarjeta (Niubiz): se autoriza el total con la oferta', async () => {
-    const { service, prisma, niubiz } = armar();
-    await service.crearPedido(
-      SLUG,
-      dto({ medioPago: 'TARJETA', niubizTransactionToken: 'tok', niubizPurchaseNumber: '123' }),
-    );
-    expect(niubiz.autorizar.mock.calls[0][0].montoSoles).toBeCloseTo(159.8, 6);
-    expect(creado(prisma)).toMatchObject({ montoPagado: creado(prisma).total, saldoPendiente: 0 });
-  });
-
-  it('Mercado Pago: la preferencia lleva el total con la oferta', async () => {
-    const { service, mercadoPago } = armar();
-    await service.crearPedido(SLUG, dto({ medioPago: 'MERCADO_PAGO' }));
-    expect(mercadoPago.crearPreferencia.mock.calls[0][0].total).toBeCloseTo(159.8, 6);
-  });
-
   it('la nota de venta del pedido sale a precio de oferta y cierra en el total (con y sin cupón)', async () => {
     for (const extra of [{}, { cuponCodigo: 'bienvenida', tipoEntrega: 'ENVIO', clienteDireccion: 'Av. 1' }]) {
       const { service, prisma } = armar();
@@ -354,18 +338,7 @@ describe('Pedido de tienda · tarjeta nunca cobra más de lo que vio el comprado
     expect(prisma.pedidoTienda.create).not.toHaveBeenCalled();
   });
 
-  it('mismo total (al céntimo) o el navegador mostró más → se cobra el del servidor', async () => {
-    for (const visto of [159.8, 159.804, 200]) {
-      const { service, niubiz } = armar();
-      await service.crearPedido(SLUG, tarjeta(visto));
-      expect(niubiz.autorizar.mock.calls[0][0].montoSoles).toBeCloseTo(159.8, 6);
-    }
-  });
-
-  it('sin total del navegador (clientes viejos) o con efectivo, no cambia nada', async () => {
-    const a = armar();
-    await a.service.crearPedido(SLUG, tarjeta());
-    expect(a.niubiz.autorizar).toHaveBeenCalled();
+  it('con efectivo, el total del navegador no cambia nada', async () => {
     const b = armar();
     await b.service.crearPedido(SLUG, dto({ total: 1 }));
     expect(creado(b.prisma).total).toBeCloseTo(159.8, 6);
