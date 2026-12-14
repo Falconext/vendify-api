@@ -24,6 +24,26 @@ export function descuentoDelKit(precioRegular: number, precioCombo: number): num
   return ((regular - combo) / regular) * 100;
 }
 
+/**
+ * Stock de un producto del kit. Con sede: el de esa sede (ProductoStock), sin
+ * fila = 0. Sin sede: el stock global del producto.
+ */
+const stockDeProducto = (producto: any, sedeId?: number): number =>
+  sedeId ? Number(producto?.stocks?.[0]?.stock ?? 0) : Number(producto?.stock ?? 0);
+
+/** Kits completos que se pueden armar: el mínimo entre sus productos. */
+export function stockDelKit(
+  items: { cantidad: number; producto: any }[],
+  sedeId?: number,
+): number {
+  const stock = items.reduce(
+    (min, item) =>
+      Math.min(min, Math.floor(stockDeProducto(item.producto, sedeId) / (Number(item.cantidad) || 1))),
+    Infinity,
+  );
+  return stock === Infinity ? 0 : Math.max(0, stock);
+}
+
 @Injectable()
 export class CombosService {
   constructor(
@@ -319,16 +339,81 @@ export class CombosService {
     });
 
     if (!combo) return 0;
+    return stockDelKit(combo.items as any);
+  }
 
-    // El stock del combo es el mínimo entre todos los productos
-    const stockDisponible = combo.items.reduce((min, item) => {
-      const stockProducto = Math.floor(
-        Number(item.producto.stock) / item.cantidad,
-      );
-      return Math.min(min, stockProducto);
-    }, Infinity);
+  /**
+   * Combos para el buscador de Productos (web y app): el vendedor busca
+   * "horno" y ve también los kits que lo llevan, con cuántos se pueden armar.
+   * Coincide por nombre del combo o por nombre/código de sus productos. Solo
+   * los vigentes: son los que se pueden vender.
+   */
+  async buscarParaInventario(empresaId: number, search = '', sedeId?: number) {
+    const q = search.trim();
+    const where: any = {
+      empresaId,
+      activo: true,
+      AND: [
+        { OR: [{ fechaInicio: null }, { fechaInicio: { lte: new Date() } }] },
+        { OR: [{ fechaFin: null }, { fechaFin: { gte: new Date() } }] },
+      ],
+    };
+    if (q) {
+      where.AND.push({
+        OR: [
+          { nombre: { contains: q, mode: 'insensitive' } },
+          {
+            items: {
+              some: {
+                producto: {
+                  OR: [
+                    { descripcion: { contains: q, mode: 'insensitive' } },
+                    { codigo: { contains: q, mode: 'insensitive' } },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      });
+    }
 
-    return stockDisponible === Infinity ? 0 : stockDisponible;
+    const combos = await this.prisma.combo.findMany({
+      where,
+      take: 30,
+      orderBy: { nombre: 'asc' },
+      include: {
+        items: {
+          include: {
+            producto: {
+              select: {
+                id: true,
+                codigo: true,
+                descripcion: true,
+                stock: true,
+                ...(sedeId ? { stocks: { where: { sedeId }, select: { stock: true } } } : {}),
+              },
+            },
+          },
+        },
+      },
+    });
+
+    return combos.map((c) => ({
+      id: c.id,
+      nombre: c.nombre,
+      imagenUrl: c.imagenUrl,
+      precioCombo: Number(c.precioCombo),
+      precioRegular: Number(c.precioRegular),
+      stockDisponible: stockDelKit(c.items as any, sedeId),
+      items: c.items.map((i) => ({
+        productoId: i.productoId,
+        codigo: i.producto?.codigo ?? null,
+        descripcion: i.producto?.descripcion ?? '',
+        cantidad: i.cantidad,
+        stock: stockDeProducto(i.producto, sedeId),
+      })),
+    }));
   }
 
   /**

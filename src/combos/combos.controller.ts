@@ -39,6 +39,17 @@ export class CombosController {
     );
   }
 
+  /** Buscador de Productos: combos que coinciden, con su stock armable. */
+  @Get('buscar')
+  buscar(
+    @Req() req: any,
+    @Query('search') search?: string,
+    @Query('sedeId') sedeId?: string,
+  ) {
+    const sede = sedeId === 'todas' ? undefined : Number(sedeId) || req.user.sedeId || undefined;
+    return this.combosService.buscarParaInventario(req.user.empresaId, search ?? '', sede);
+  }
+
   @Get(':id')
   findOne(@Req() req: any, @Param('id', ParseIntPipe) id: number) {
     return this.combosService.findOne(id, req.user.empresaId);
