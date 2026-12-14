@@ -667,7 +667,7 @@ describe('GET tienda · funciones vendibles del plan', () => {
     const { service, diseno } = armar();
     diseno.obtenerDisenoPorEmpresa.mockResolvedValue(DISENO);
     const t: any = await service.obtenerTiendaPorSlug('krezka');
-    expect(t.funciones).toEqual({ promociones: false, cuponesAvanzados: false, retencion: false, portadaConfigurable: false, giftCards: false, puntos: false, devoluciones: false, preventa: false, analitica: false });
+    expect(t.funciones).toEqual({ promociones: false, cuponesAvanzados: false, retencion: false, portadaConfigurable: false, giftCards: false, puntos: false, devoluciones: false, preventa: false, analitica: false, recurrentes: false });
     expect(t.diseno).toEqual({ plantillaId: 'maison', esencialLooksHidden: true });
     expect(t.plan).toEqual({ tieneTienda: true });
   });
@@ -678,7 +678,7 @@ describe('GET tienda · funciones vendibles del plan', () => {
     const empresa = await prisma.empresa.findUnique();
     prisma.empresa.findUnique.mockResolvedValue({ ...empresa, plan: planConFunciones() });
     const t: any = await service.obtenerTiendaPorSlug('krezka');
-    expect(t.funciones).toEqual({ promociones: true, cuponesAvanzados: true, retencion: true, portadaConfigurable: true, giftCards: true, puntos: true, devoluciones: true, preventa: true, analitica: true });
+    expect(t.funciones).toEqual({ promociones: true, cuponesAvanzados: true, retencion: true, portadaConfigurable: true, giftCards: true, puntos: true, devoluciones: true, preventa: true, analitica: true, recurrentes: true });
     expect(t.diseno).toEqual(DISENO);
     expect(t.plan).toEqual({ tieneTienda: true });
   });

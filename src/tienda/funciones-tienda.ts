@@ -36,6 +36,7 @@ export const CLAVE_FUNCION_TIENDA = {
   devoluciones: 'tieneDevolucionesTienda',
   preventa: 'tienePreventaTienda',
   analitica: 'tieneAnaliticaTienda',
+  recurrentes: 'tieneComprasRecurrentesTienda',
 } as const satisfies Record<string, PlanFeatureKey>;
 
 export type FuncionTienda = keyof typeof CLAVE_FUNCION_TIENDA;
@@ -51,6 +52,7 @@ const NOMBRE_FUNCION: Record<FuncionTienda, string> = {
   devoluciones: 'devoluciones y cambios',
   preventa: 'preventa y avisos de stock',
   analitica: 'analítica de conversión',
+  recurrentes: 'compras recurrentes',
 };
 
 /** Mensaje del 403 del panel cuando el plan no trae la función. */
@@ -70,6 +72,7 @@ export const SIN_FUNCIONES: Readonly<FuncionesTienda> = Object.freeze({
   devoluciones: false,
   preventa: false,
   analitica: false,
+  recurrentes: false,
 });
 
 /** Las funciones del plan (sin plan, todas apagadas). */
@@ -87,6 +90,10 @@ export function funcionesDePlan(plan: PlanConFeatures): FuncionesTienda {
     devoluciones: planTieneFeature(plan, CLAVE_FUNCION_TIENDA.devoluciones),
     preventa: planTieneFeature(plan, CLAVE_FUNCION_TIENDA.preventa),
     analitica: planTieneFeature(plan, CLAVE_FUNCION_TIENDA.analitica),
+    // Las compras recurrentes son de la cuenta del comprador: sin retención no hay quién.
+    recurrentes:
+      planTieneFeature(plan, CLAVE_FUNCION_TIENDA.recurrentes) &&
+      planTieneFeature(plan, CLAVE_FUNCION_TIENDA.retencion),
   };
 }
 

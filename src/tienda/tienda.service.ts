@@ -83,6 +83,7 @@ import type { ValidarCuponTiendaDto } from './cupones/dto/cupon-tienda.dto';
 import { GiftCardNoValidaException, GiftCardsTiendaService } from './gift-cards/gift-cards-tienda.service';
 import { PuntosTiendaService } from './puntos/puntos-tienda.service';
 import { PreventaTiendaService } from './preventa/preventa-tienda.service';
+import { descuentoRecurrenteDe } from './recurrentes/recurrentes-tienda';
 import { pedidoEntregado } from './puntos/puntos-tienda';
 import { normalizarOrigen } from './analitica/analitica-tienda';
 import { repartirGiftCards, sumaGiftCards } from './gift-cards/gift-card-tienda';
@@ -2944,8 +2945,19 @@ export class TiendaService {
   /**
    * `opts.clienteTiendaId`: cuenta del comprador con sesión en ESTA tienda
    * (ya validada por el controlador); null = invitado.
+   *
+   * `opts.recurrente`: el pedido lo genera una compra recurrente
+   * (tienda/recurrentes). Su descuento se aplica como el de los puntos (sobre
+   * lo que queda de los productos) y el pedido queda ligado a la suscripción.
    */
-  async crearPedido(slug: string, dto: CrearPedidoDto, opts: { clienteTiendaId?: number | null } = {}) {
+  async crearPedido(
+    slug: string,
+    dto: CrearPedidoDto,
+    opts: {
+      clienteTiendaId?: number | null;
+      recurrente?: { compraRecurrenteId: number; descuentoPct: number } | null;
+    } = {},
+  ) {
     const empresa = await this.prisma.empresa.findUnique({
       where: { slugTienda: slug },
       select: {
@@ -3096,8 +3108,12 @@ export class TiendaService {
       cotizacion.baseProductos,
     );
     const descuentoPuntos = canjePuntos.descuento;
-    const baseProductos = redondear2(Math.max(0, cotizacion.baseProductos - descuentoPuntos));
-    const total = redondear2(Math.max(0, cotizacion.total - descuentoPuntos));
+    // Compra recurrente (tienda/recurrentes): "Suscríbete y ahorra X %".
+    const descuentoRecurrente = opts.recurrente
+      ? descuentoRecurrenteDe(Math.max(0, cotizacion.baseProductos - descuentoPuntos), opts.recurrente.descuentoPct)
+      : 0;
+    const baseProductos = redondear2(Math.max(0, cotizacion.baseProductos - descuentoPuntos - descuentoRecurrente));
+    const total = redondear2(Math.max(0, cotizacion.total - descuentoPuntos - descuentoRecurrente));
     const promosAplicadas = cotizacion.promociones.aplicadas;
     // La línea guarda lo que la promo le descontó: el comprobante lo pliega en su precio.
     if (descuentoPromociones > 0) {
@@ -3256,6 +3272,9 @@ export class TiendaService {
         saldoPendiente,
         ...(montoGiftCard > 0 ? { montoGiftCard, giftCardsAplicadas: giftCardsAplicadas as unknown as Prisma.InputJsonValue } : {}),
         ...(canjePuntos.puntos > 0 ? { puntosCanjeados: canjePuntos.puntos, descuentoPuntos } : {}),
+        ...(opts.recurrente
+          ? { compraRecurrenteId: opts.recurrente.compraRecurrenteId, descuentoRecurrente }
+          : {}),
         // Analítica: de qué canal llegó (normalizado) y el visitante anónimo.
         ...(dto.origenVisita ? { origenVisita: normalizarOrigen(dto.origenVisita) } : {}),
         ...(dto.visitanteId ? { visitanteId: dto.visitanteId } : {}),
@@ -4955,6 +4974,8 @@ export class TiendaService {
         puntosCanjeados: true,
         descuentoPuntos: true,
         puntosGanados: true,
+        descuentoRecurrente: true,
+        compraRecurrenteId: true,
         promocionesAplicadas: true,
         numeroTracking: true,
         agenciaEnvio: true,

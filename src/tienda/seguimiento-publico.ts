@@ -73,6 +73,9 @@ export interface PedidoParaSeguimiento {
   puntosCanjeados?: number | null;
   descuentoPuntos?: unknown;
   puntosGanados?: number | null;
+  /** Compra recurrente (tienda/recurrentes): descuento por suscribirse. */
+  descuentoRecurrente?: unknown;
+  compraRecurrenteId?: number | null;
   numeroTracking?: string | null;
   agenciaEnvio?: string | null;
   envioCourier?: string | null;
@@ -233,6 +236,8 @@ export function seguimientoPublico(
     puntosCanjeados: num(p.puntosCanjeados),
     descuentoPuntos: num(p.descuentoPuntos),
     puntosGanados: num(p.puntosGanados),
+    descuentoRecurrente: num(p.descuentoRecurrente),
+    esRecurrente: p.compraRecurrenteId != null,
     numeroTracking: texto(p.numeroTracking),
     entrega: entregaPublica(p, despacho),
     items: p.items.map((i) => ({

@@ -37,7 +37,7 @@ describe('Catálogo de características: funciones vendibles de la tienda', () =
     expect(getPlanFeatureKeys()).toContain(clave);
     const item = PLAN_FEATURE_CATALOG.find((f) => f.key === clave)!;
     // Los puntos viven en la cuenta del comprador: dependen de Retención (que depende de la tienda).
-    expect(item).toMatchObject({ group: 'tienda', dependsOn: clave === 'tienePuntosTienda' ? 'tieneRetencionTienda' : 'tieneTienda' });
+    expect(item).toMatchObject({ group: 'tienda', dependsOn: ['tienePuntosTienda', 'tieneComprasRecurrentesTienda'].includes(clave) ? 'tieneRetencionTienda' : 'tieneTienda' });
     expect(item.label.length).toBeGreaterThan(5);
     expect(item.description.length).toBeGreaterThan(40);
   });
@@ -53,6 +53,7 @@ describe('Catálogo de características: funciones vendibles de la tienda', () =
       devoluciones: false,
       preventa: false,
       analitica: false,
+      recurrentes: false,
     });
     expect(funcionesDePlan({ tieneTienda: true, features: [] })).toEqual(funcionesDePlan(null));
   });

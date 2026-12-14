@@ -44,7 +44,8 @@ export type PlanFeatureKey =
   | 'tienePuntosTienda'
   | 'tieneDevolucionesTienda'
   | 'tienePreventaTienda'
-  | 'tieneAnaliticaTienda';
+  | 'tieneAnaliticaTienda'
+  | 'tieneComprasRecurrentesTienda';
 
 
 export interface PlanFeatureCatalogItem {
@@ -326,6 +327,15 @@ export const PLAN_FEATURE_CATALOG: PlanFeatureCatalogItem[] = [
     group: 'tienda',
     icon: 'solar:chart-2-bold-duotone',
     dependsOn: 'tieneTienda',
+  },
+  {
+    key: 'tieneComprasRecurrentesTienda',
+    label: 'Compras recurrentes',
+    description:
+      '"Suscríbete y ahorra": el comprador con cuenta recibe un producto cada semana, 2 semanas, 4 semanas o mes con un descuento. Cada fecha se genera solo el pedido (pendiente de pago con su medio preferido) y le llega un WhatsApp; lo pausa, salta o cancela desde Mi cuenta. Requiere Retención de clientes.',
+    group: 'tienda',
+    icon: 'solar:refresh-circle-bold-duotone',
+    dependsOn: 'tieneRetencionTienda',
   },
 ];
 

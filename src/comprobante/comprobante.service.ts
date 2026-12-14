@@ -3312,12 +3312,16 @@ export class ComprobanteService {
       select: {
         descuentoCupon: true,
         descuentoPuntos: true,
+        descuentoRecurrente: true,
         descuentoPromociones: true,
         items: { where: { descuentoPromocion: { gt: 0 } }, select: { productoId: true, descuentoPromocion: true } },
       },
     });
-    // Los puntos canjeados son un descuento global, como el cupón.
-    const cupon = (Number(pedido?.descuentoCupon ?? 0) || 0) + (Number(pedido?.descuentoPuntos ?? 0) || 0);
+    // Los puntos canjeados y la compra recurrente son descuentos globales, como el cupón.
+    const cupon =
+      (Number(pedido?.descuentoCupon ?? 0) || 0) +
+      (Number(pedido?.descuentoPuntos ?? 0) || 0) +
+      (Number(pedido?.descuentoRecurrente ?? 0) || 0);
     const promos = Number(pedido?.descuentoPromociones ?? 0) || 0;
     // Por línea va solo lo que las promos le descontaron a cada línea; el
     // "monto fijo por pedido" (parte de descuentoPromociones) es global, como el cupón.

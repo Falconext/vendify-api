@@ -45,6 +45,11 @@ const AVISAME_REGLA = { limit: 10, onlyFailed: false };
 const EVENTOS_RE = /^\/api\/public\/store\/[^/]+\/eventos\/?$/;
 const EVENTOS_REGLA = { limit: 120, onlyFailed: false };
 
+// Compras recurrentes del comprador (suscribirse, cambiarla, pausar…): pide
+// sesión, pero igual se frena a quien martillee desde una IP.
+const RECURRENTES_RE = /^\/api\/public\/store\/[^/]+\/cuenta\/recurrentes(?:\/\d+(?:\/accion)?)?\/?$/;
+const RECURRENTES_REGLA = { limit: 40, onlyFailed: false };
+
 // Comprar gift cards en la tienda: cada compra avisa al negocio.
 const COMPRA_GIFT_RE = /^\/api\/public\/store\/[^/]+\/gift-cards\/comprar\/?$/;
 const COMPRA_GIFT_REGLA = { limit: 5, onlyFailed: false };
@@ -211,10 +216,11 @@ export function authRateLimit() {
     const esDevolucion = req.method === 'POST' && DEVOLUCION_RE.test(path);
     const esAvisame = req.method === 'POST' && AVISAME_RE.test(path);
     const esEventos = req.method === 'POST' && EVENTOS_RE.test(path);
+    const esRecurrentes = (req.method === 'POST' || req.method === 'PATCH') && RECURRENTES_RE.test(path);
     const esCompraGift = req.method === 'POST' && COMPRA_GIFT_RE.test(path);
     const esCupon = esIntentoDeCupon(req, path);
     const isSensitive =
-      esLibro || esCupon || esDevolucion || esAvisame || esEventos || esCompraGift || SENSITIVE_PATHS.some((item) => path.startsWith(item));
+      esLibro || esCupon || esDevolucion || esAvisame || esEventos || esCompraGift || esRecurrentes || SENSITIVE_PATHS.some((item) => path.startsWith(item));
     if (!isSensitive) return next();
 
     const ip = clientIp(req);
@@ -238,7 +244,9 @@ export function authRateLimit() {
               ? `${ip}:eventos-tienda`
               : esCompraGift
                 ? `${ip}:compra-gift-card`
-                : `${ip}:${path}`;
+                : esRecurrentes
+                  ? `${ip}:recurrentes-tienda`
+                  : `${ip}:${path}`;
     const { limit, onlyFailed } = esLibro
       ? LIBRO_RECLAMACIONES_REGLA
       : esCupon
@@ -251,7 +259,9 @@ export function authRateLimit() {
               ? EVENTOS_REGLA
               : esCompraGift
                 ? COMPRA_GIFT_REGLA
-                : ruleFor(path);
+                : esRecurrentes
+                  ? RECURRENTES_REGLA
+                  : ruleFor(path);
 
     const current = buckets.get(key);
     const count = current && current.resetAt > now ? current.count : 0;

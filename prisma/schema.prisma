@@ -435,6 +435,8 @@ model Empresa {
   avisosStockTienda             AvisoStockTienda[]
   configVentaGiftCards          ConfigVentaGiftCardTienda?
   eventosTienda                 EventoTienda[]
+  planesRecurrentesTienda       PlanRecurrenteProducto[]
+  comprasRecurrentesTienda      CompraRecurrenteTienda[]
   devolucionesTienda            DevolucionTienda[]
   movimientosPuntosTienda       MovimientoPuntosTienda[]
   promocionesTienda             PromocionTienda[]
@@ -687,6 +689,8 @@ model Producto {
   /// el producto vuelve a verse agotado (con "avísame").
   preventaCupo        Int?
   avisosStock         AvisoStockTienda[]
+  planRecurrente      PlanRecurrenteProducto?
+  comprasRecurrentes  CompraRecurrenteTienda[]
   marcaId             Int?
   ratingAvg           Decimal?             @default(0)
   ratingCount         Int?                 @default(0)
@@ -1610,8 +1614,17 @@ model PedidoTienda {
   clienteTiendaId Int?
   clienteTienda   ClienteTienda? @relation(fields: [clienteTiendaId], references: [id], onDelete: SetNull)
 
+  /// Compras recurrentes (tienda/recurrentes): el pedido lo generó la
+  /// suscripción del comprador. `descuentoRecurrente` es un DESCUENTO como el
+  /// cupón: `total` = subtotal − promos − cupón − puntos − descuentoRecurrente
+  /// + envío, y el comprobante lo reparte como descuento global.
+  compraRecurrenteId  Int?
+  compraRecurrente    CompraRecurrenteTienda? @relation(fields: [compraRecurrenteId], references: [id], onDelete: SetNull)
+  descuentoRecurrente Decimal                 @default(0) @db.Decimal(10, 2)
+
   @@index([empresaId, estado])
   @@index([clienteTiendaId])
+  @@index([compraRecurrenteId])
   @@index([cuponId])
   @@index([cuponIds], type: Gin)
   @@index([promocionIds], type: Gin)
@@ -4160,6 +4173,7 @@ model ClienteTienda {
   pedidos             PedidoTienda[]
   carritos            CarritoAbandonadoTienda[]
   movimientosPuntos   MovimientoPuntosTienda[]
+  comprasRecurrentes  CompraRecurrenteTienda[]
 
   @@unique([empresaId, celular])
   @@unique([empresaId, email])
@@ -4557,4 +4571,107 @@ model EventoTienda {
   @@unique([empresaId, clave])
   @@index([empresaId, creadoEn])
   @@index([empresaId, tipo, creadoEn])
+}
+
+// ─── Compras recurrentes (tienda/recurrentes) ─────────────────────────────
+
+enum FrecuenciaRecurrenteTienda {
+  CADA_SEMANA
+  CADA_2_SEMANAS
+  CADA_4_SEMANAS
+  CADA_MES
+}
+
+enum EstadoCompraRecurrenteTienda {
+  ACTIVA
+  PAUSADA
+  CANCELADA
+}
+
+enum EstadoCicloRecurrenteTienda {
+  PROCESANDO
+  GENERADO
+  SIN_STOCK
+  FALLIDO
+  OMITIDO
+}
+
+/// Producto que se puede comprar de forma recurrente ("Suscríbete y ahorra"):
+/// las frecuencias que ofrece el negocio y el descuento por suscribirse.
+model PlanRecurrenteProducto {
+  id           Int                          @id @default(autoincrement())
+  empresaId    Int
+  empresa      Empresa                      @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  productoId   Int                          @unique
+  producto     Producto                     @relation(fields: [productoId], references: [id], onDelete: Cascade)
+  activo       Boolean                      @default(true)
+  frecuencias  FrecuenciaRecurrenteTienda[]
+  /// 0 a 50 (%). Se aplica al precio vigente de cada pedido.
+  descuentoPct Decimal                      @default(0) @db.Decimal(5, 2)
+  creadoEn     DateTime                     @default(now())
+  actualizadoEn DateTime                    @updatedAt
+
+  @@index([empresaId, activo])
+}
+
+/// Suscripción de un comprador con cuenta a un producto: cada `frecuencia`
+/// el cron genera un pedido pendiente (sin cobro automático) con el medio de
+/// pago preferido. `proximaFecha` es una fecha de Lima.
+model CompraRecurrenteTienda {
+  id               Int                          @id @default(autoincrement())
+  empresaId        Int
+  empresa          Empresa                      @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  clienteTiendaId  Int
+  clienteTienda    ClienteTienda                @relation(fields: [clienteTiendaId], references: [id], onDelete: Cascade)
+  productoId       Int
+  producto         Producto                     @relation(fields: [productoId], references: [id], onDelete: Cascade)
+  /// Variante elegida (talla, color…): un Producto hijo de `productoId`.
+  varianteId       Int?
+  cantidad         Int
+  frecuencia       FrecuenciaRecurrenteTienda
+  estado           EstadoCompraRecurrenteTienda @default(ACTIVA)
+  proximaFecha     DateTime                     @db.Date
+  /// Día del mes de la primera entrega (ancla de la frecuencia mensual).
+  diaMes           Int
+  tipoEntrega      TipoEntrega                  @default(RECOJO)
+  direccion        String?
+  referencia       String?
+  ubigeoEnvio      String?
+  medioPago        MedioPagoTienda
+  sedeId           Int?
+  pedidosGenerados Int                          @default(0)
+  ultimoPedidoId   Int?
+  /// Por qué no salió el último pedido (sin stock, producto no disponible…).
+  ultimoAviso      String?
+  pausadaEn        DateTime?
+  canceladaEn      DateTime?
+  /// CLIENTE o NEGOCIO.
+  canceladaPor     String?
+  creadoEn         DateTime                     @default(now())
+  actualizadoEn    DateTime                     @updatedAt
+  ciclos           CicloCompraRecurrenteTienda[]
+  pedidos          PedidoTienda[]
+
+  @@index([estado, proximaFecha])
+  @@index([empresaId, estado])
+  @@index([clienteTiendaId])
+}
+
+/// Un ciclo (fecha) de una compra recurrente. La clave única es lo que impide
+/// generar dos pedidos del mismo ciclo aunque el cron corra dos veces.
+model CicloCompraRecurrenteTienda {
+  id                 Int                         @id @default(autoincrement())
+  compraRecurrenteId Int
+  compraRecurrente   CompraRecurrenteTienda      @relation(fields: [compraRecurrenteId], references: [id], onDelete: Cascade)
+  fechaCiclo         DateTime                    @db.Date
+  estado             EstadoCicloRecurrenteTienda @default(PROCESANDO)
+  intentos           Int                         @default(0)
+  pedidoId           Int?
+  motivo             String?
+  /// Desde cuándo se puede reintentar (sin stock: al día siguiente).
+  reintentarEn       DateTime?
+  creadoEn           DateTime                    @default(now())
+  actualizadoEn      DateTime                    @updatedAt
+
+  @@unique([compraRecurrenteId, fechaCiclo])
 }
