@@ -970,6 +970,17 @@ describe('ShalomService · Mathyu caído al crear la guía (30-11)', () => {
     expect(r.nroOrden).toBe('66479331');
   });
 
+  it('si Mathyu la exige con guía de remisión, reintenta sin ella (demo.ropa 04-12)', async () => {
+    const { svc, mathyu } = preparar({ sondeoFalla: false });
+    mathyu.crearGuiaShalom.mockReset()
+      .mockRejectedValueOnce(Object.assign(new Error('La declaración jurada va con al menos una guía de remisión (referralGuides).'), { mathyuStatus: 400 }))
+      .mockResolvedValueOnce({ orderNumber: '66479331', orderCode: '3KTH' });
+    const r = await svc.crearGuiaDesdeDespacho(9, 100);
+    expect(mathyu.crearGuiaShalom).toHaveBeenCalledTimes(2);
+    expect(mathyu.crearGuiaShalom.mock.calls[1][1]).not.toHaveProperty('declaration');
+    expect(r.nroOrden).toBe('66479331');
+  });
+
   it('otro rechazo de Shalom no se reintenta', async () => {
     const { svc, mathyu } = preparar({ sondeoFalla: false });
     mathyu.crearGuiaShalom.mockReset().mockRejectedValue(Object.assign(new Error('Ingrese un producto válido'), { mathyuStatus: 400 }));

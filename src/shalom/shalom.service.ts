@@ -128,9 +128,16 @@ const DECLARACION_MATHYU: Record<ShalomDeclaracion, DeclaracionMathyu> = {
   Electrodomésticos: 'appliances',
 };
 
-/** Shalom no acepta la declaración jurada en una cuenta de empresa. */
-const esDeclaracionSoloPersonaNatural = (mensaje: unknown): boolean =>
-  /declaraci[oó]n jurada/i.test(String(mensaje ?? '')) && /persona natural/i.test(String(mensaje ?? ''));
+/**
+ * La declaración jurada no se pudo mandar: Shalom no la acepta en una cuenta
+ * de empresa, o Mathyu la exige junto con una guía de remisión (demo.ropa,
+ * 04-12: "La declaración jurada va con al menos una guía de remisión
+ * (referralGuides)"). En los dos casos se registra sin ella, como antes.
+ */
+const esDeclaracionNoAceptada = (mensaje: unknown): boolean => {
+  const texto = String(mensaje ?? '');
+  return /declaraci[oó]n jurada/i.test(texto) && /persona natural|referralGuides|gu[ií]a de remisi[oó]n/i.test(texto);
+};
 
 /** Primer valor con contenido real. Trata '' y '   ' como ausentes. */
 function primeroNoVacio(...valores: Array<string | null | undefined>): string {
@@ -1541,8 +1548,8 @@ export class ShalomService {
         try {
           creada = await crearPorMathyu(true);
         } catch (e: any) {
-          if (!esDeclaracionSoloPersonaNatural(e?.message)) throw e;
-          this.logger.warn(`Shalom no acepta declaración jurada para la cuenta de la empresa ${empresa.id} (comprobante ${comprobanteId}); se registra sin ella.`);
+          if (!esDeclaracionNoAceptada(e?.message)) throw e;
+          this.logger.warn(`No se aceptó la declaración jurada para la empresa ${empresa.id} (comprobante ${comprobanteId}): ${e?.message}. Se registra sin ella.`);
           creada = await crearPorMathyu(false);
         }
         if (!creada?.orderNumber) {
