@@ -578,7 +578,7 @@ describe('StockTienda (con Prisma)', () => {
     expect((await st.contexto({ id: 9, tiendaOcultarAgotados: true })).ocultarAgotados).toBe(true);
   });
 
-  it('ocultar agotados, una sede: stock > 0 en la sede, por variante, sin fila con stock global, servicios y preventa', async () => {
+  it('ocultar agotados, una sede: stock > 0 en la sede, por variante, sin fila con stock global y servicios', async () => {
     const prisma = prismaStock({ productos: [] });
     prisma.sede.findMany.mockResolvedValue([CENTRO]);
     prisma.productoStock.groupBy.mockResolvedValue([{ productoId: 70 }, { productoId: 8 }]);
@@ -594,7 +594,6 @@ describe('StockTienda (con Prisma)', () => {
         { variantes: { some: { estado: 'ACTIVO', id: { in: [70, 8] } } } },
         { stock: { gt: 0 }, stocks: { none: { sedeId: { in: [1] } } } },
         { atributosTecnicos: { path: ['tipoProducto'], equals: 'SERVICIO' } },
-        { preventaActiva: true },
       ]),
     );
   });

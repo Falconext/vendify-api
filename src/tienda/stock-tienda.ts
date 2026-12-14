@@ -419,8 +419,7 @@ export class StockTienda {
   /**
    * Con "ocultar agotados": solo lo que tiene stock en las sedes de la tienda
    * (en TODAS, la suma). Un producto con variantes queda si alguna tiene. Los
-   * servicios (y los digitales, que pasan a servicio) y la preventa no llevan
-   * stock: se listan siempre.
+   * servicios no llevan stock: se listan siempre.
    */
   async filtroConStock(
     ctx: ContextoStockTienda,
@@ -429,7 +428,6 @@ export class StockTienda {
       ...['SERVICIO', 'Servicio', 'servicio'].map((v) => ({
         atributosTecnicos: { path: ['tipoProducto'], equals: v },
       })),
-      { preventaActiva: true },
     ];
     if (ctx.sinSedes) {
       return {
