@@ -29,6 +29,7 @@ import {
   escribirPrioridadVenta,
   leerDisponibilidad,
   leerPrioridadVenta,
+  valorDeColumna,
 } from './disponibilidad.util';
 import { Decimal } from '@prisma/client/runtime/library';
 import { PrismaService } from '../prisma/prisma.service';
@@ -36,10 +37,18 @@ import { S3Service } from '../s3/s3.service';
 import { KardexService } from '../kardex/kardex.service';
 import { DigemidService } from '../digemid/digemid.service';
 import {
+  generarCombinacionesVariantes,
   normalizedComboKey,
   sincronizarVariantes,
   type VarianteConfig,
 } from './variantes.util';
+import {
+  agruparFilasVariantes,
+  filaDescribeVariante,
+  normTexto,
+  type FilaConVariante,
+  type GrupoVariantes,
+} from './carga-variantes';
 import {
   esRubroComputo,
   obtenerPlantillaComputo,
@@ -5087,6 +5096,8 @@ export class ProductoService {
       {
         CÓDIGO: 'PR001',
         PRODUCTO: 'Producto sin código de barras (SKU manual)',
+        COLOR: '',
+        TALLA: '',
         'U.M': 'Unidad (bienes)',
         AFECT: '10',
         'PRECIO UNITARIO CON IGV': 10.0,
@@ -5101,6 +5112,8 @@ export class ProductoService {
       {
         CÓDIGO: '7750243072366',
         PRODUCTO: 'Producto con código de barras EAN-13',
+        COLOR: '',
+        TALLA: '',
         'U.M': 'Unidad (bienes)',
         AFECT: '10',
         'PRECIO UNITARIO CON IGV': 25.5,
@@ -5112,6 +5125,63 @@ export class ProductoService {
         CATEGORIAS_EXTRA: 'Ofertas | Más vendidos',
         MARCA: 'Ejemplo',
       },
+      {
+        CÓDIGO: 'PR101',
+        'CÓDIGO DE BARRAS': '',
+        PRODUCTO: 'Polo básico',
+        COLOR: 'Negro',
+        TALLA: 'M',
+        'U.M': 'Unidad (bienes)',
+        AFECT: '10',
+        'PRECIO UNITARIO CON IGV': 35.0,
+        'COSTO CON IGV': 18.0,
+        IGV: 18,
+        STOCK: 5,
+        'STOCK MINIMO': '',
+        DISPONIBILIDAD: '',
+        PRIORIDAD: '',
+        CATEGORIA: 'Polos',
+        CATEGORIAS_EXTRA: '',
+        MARCA: '',
+      },
+      {
+        CÓDIGO: 'PR102',
+        'CÓDIGO DE BARRAS': '',
+        PRODUCTO: 'Polo básico',
+        COLOR: 'Negro',
+        TALLA: 'L',
+        'U.M': 'Unidad (bienes)',
+        AFECT: '10',
+        'PRECIO UNITARIO CON IGV': 35.0,
+        'COSTO CON IGV': 18.0,
+        IGV: 18,
+        STOCK: 3,
+        'STOCK MINIMO': '',
+        DISPONIBILIDAD: '',
+        PRIORIDAD: '',
+        CATEGORIA: 'Polos',
+        CATEGORIAS_EXTRA: '',
+        MARCA: '',
+      },
+      {
+        CÓDIGO: 'PR103',
+        'CÓDIGO DE BARRAS': '',
+        PRODUCTO: 'Polo básico',
+        COLOR: 'Blanco',
+        TALLA: 'M',
+        'U.M': 'Unidad (bienes)',
+        AFECT: '10',
+        'PRECIO UNITARIO CON IGV': 35.0,
+        'COSTO CON IGV': 18.0,
+        IGV: 18,
+        STOCK: 4,
+        'STOCK MINIMO': '',
+        DISPONIBILIDAD: '',
+        PRIORIDAD: '',
+        CATEGORIA: 'Polos',
+        CATEGORIAS_EXTRA: '',
+        MARCA: '',
+      },
     ];
     const worksheet = XLSX.utils.json_to_sheet(filas);
     const workbook = XLSX.utils.book_new();
@@ -5119,6 +5189,8 @@ export class ProductoService {
     worksheet['!cols'] = [
       { wch: 18 }, // CÓDIGO
       { wch: 50 }, // PRODUCTO
+      { wch: 12 }, // COLOR
+      { wch: 10 }, // TALLA
       { wch: 12 }, // U.M
       { wch: 8 }, // AFECT
       { wch: 22 }, // PRECIO UNITARIO CON IGV
@@ -5130,6 +5202,54 @@ export class ProductoService {
       { wch: 30 }, // CATEGORIAS_EXTRA
       { wch: 20 }, // MARCA
     ];
+
+    const instrucciones = [
+      {
+        Columna: 'AFECT',
+        Código: '10',
+        Significado:
+          'Gravado (paga IGV) — el más común, úsalo si no estás seguro',
+      },
+      {
+        Columna: 'AFECT',
+        Código: '20',
+        Significado: 'Exonerado (no paga IGV)',
+      },
+      {
+        Columna: 'AFECT',
+        Código: '30',
+        Significado: 'Inafecto (no paga IGV por ley)',
+      },
+      { Columna: 'AFECT', Código: '40', Significado: 'Exportación' },
+      {
+        Columna: 'CATEGORIAS_EXTRA',
+        Código: 'Ofertas | Regalos',
+        Significado:
+          'Opcional. Otras categorías donde también aparece, separadas por | (la principal va en CATEGORIA). Vacía = no cambia las que ya tiene.',
+      },
+    ];
+    instrucciones.push(
+      {
+        Columna: 'COLOR / TALLA',
+        Código: 'Negro / M',
+        Significado:
+          'Opcional. Productos con colores o tallas: una fila por combinación, con el MISMO nombre en PRODUCTO (ej. "Polo básico") y el color y la talla en sus columnas. Se crea un solo producto con sus variantes, cada una con su código, precio y stock.',
+      },
+      {
+        Columna: 'CÓDIGO',
+        Código: 'PR001',
+        Significado:
+          'Único por producto o variante. Si pones un código que ya tiene otro producto, esa fila se rechaza y no se modifica nada.',
+      },
+    );
+    const hojaInstrucciones = XLSX.utils.json_to_sheet(instrucciones);
+    hojaInstrucciones['!cols'] = [
+      { wch: 16 }, // Columna
+      { wch: 8 }, // Código
+      { wch: 60 }, // Significado
+    ];
+    XLSX.utils.book_append_sheet(workbook, hojaInstrucciones, 'Instrucciones');
+
     return XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' });
   }
 
@@ -5448,10 +5568,20 @@ export class ProductoService {
     // claro antes de tocar nada.
     await this.validarCodigosCoherentes(empresaId, rows);
 
+    // Filas nuevas con COLOR o TALLA: las de un mismo modelo se crean como UN
+    // producto con variantes (ver carga-variantes.ts). Las que ya existen (por
+    // código o código de barras) siguen el camino de siempre.
+    const { grupoDeFila, errorDeFila } = await this.agruparVariantesImport(
+      empresaId,
+      rows,
+    );
+
     const resultados: {
       producto?: any;
       error?: string;
       actualizado?: boolean;
+      /** Fila creada como variante de este modelo. */
+      modelo?: string;
     }[] = [];
     const tiposValidos = ['10', '20', '30', '40'];
     // Se lee una sola vez: decide con qué afectación nacen las filas cuya
@@ -5462,7 +5592,13 @@ export class ProductoService {
     });
 
     for (const [index, row] of rows.entries()) {
+      const grupo = grupoDeFila.get(index);
+      // El modelo se crea entero con su primera fila.
+      if (grupo && grupo.filas[0].index !== index) continue;
       try {
+        if (errorDeFila.has(index)) {
+          throw new ForbiddenException(`Fila ${index + 1}: ${errorDeFila.get(index)}`);
+        }
         const codigo = row['CÓDIGO'] ?? row['Código'] ?? row['codigo'] ?? null;
         const descripcion =
           row['PRODUCTO'] ?? row['Producto'] ?? row['producto'] ?? null;
@@ -5543,6 +5679,11 @@ export class ProductoService {
           barcodeColRaw != null && String(barcodeColRaw).trim() !== ''
             ? String(barcodeColRaw).trim()
             : null;
+        // Fila "TOTAL" del Excel exportado: no es un producto. Reimportar el
+        // export tal cual daba "1 con error" (intentaba crear "TOTAL" sin precio).
+        if (codigoVacio && !barcodeCol && /^\s*total\s*$/i.test(String(descripcion ?? ''))) {
+          continue;
+        }
         if (!descripcion)
           throw new ForbiddenException(
             `Descripción no proporcionada en la fila ${index + 1}`,
@@ -5657,6 +5798,29 @@ export class ProductoService {
           marcaId = id;
         }
 
+        if (grupo) {
+          const padre = await this.crearModeloImport({
+            grupo,
+            rows,
+            empresaId,
+            sedeId: sedeDestinoId,
+            base: {
+              unidadMedidaId: Number(unidadMedidaId),
+              tipoAfectacionIGV,
+              igvPorcentaje,
+              categoriaId,
+              categoriasExtraIds,
+              marcaId,
+              disponibilidad: disponibilidadImport ?? undefined,
+              prioridadVenta: prioridadImport ?? undefined,
+            },
+          });
+          for (const f of grupo.filas) {
+            resultados.push({ producto: padre, actualizado: false, modelo: grupo.modelo });
+          }
+          continue;
+        }
+
         // Upsert: buscar por SKU (codigo) O por código de barras. Buscar por AMBOS
         // evita duplicar en el round-trip export→import cuando el valor numérico de
         // la columna CÓDIGO corresponde en realidad al `codigo` del producto (no a un
@@ -5691,8 +5855,42 @@ export class ProductoService {
             opcionesAtributos: true,
             codigo: true,
             codigoBarras: true,
+            descripcion: true,
+            productoPadreId: true,
+            productoPadre: { select: { descripcion: true } },
           },
         });
+
+        // Un código repetido no puede pisar la variante de OTRO producto
+        // (ELEGAN 20-11: el 8806 de un conjunto nuevo era el Abrigo 932
+        // Negro / L, y la carga le cambió nombre, precio y stock).
+        if (
+          existe?.productoPadreId &&
+          !filaDescribeVariante(descripcion, {
+            descripcion: existe.descripcion,
+            padreDescripcion: existe.productoPadre?.descripcion,
+          })
+        ) {
+          throw new ForbiddenException(
+            `Fila ${index + 1}: el código ${codigoRaw || barcodeCol} ya es la variante «${existe.descripcion}». Usa otro código; no se modificó nada.`,
+          );
+        }
+
+        // Lo mismo con un producto CON variantes: el export no trae su fila (solo
+        // las de sus variantes), así que una fila con su código y otro nombre es
+        // de otro producto y le cambiaría el nombre a todo el modelo.
+        const opcionesDeExiste: any = existe?.opcionesAtributos;
+        if (
+          existe &&
+          !existe.productoPadreId &&
+          Array.isArray(opcionesDeExiste) &&
+          opcionesDeExiste.length > 0 &&
+          normTexto(descripcion) !== normTexto(existe.descripcion)
+        ) {
+          throw new ForbiddenException(
+            `Fila ${index + 1}: el código ${codigoRaw || barcodeCol} ya es el producto «${existe.descripcion}» (con variantes). Usa otro código; no se modificó nada.`,
+          );
+        }
 
         // Resolver código final y código de barras según si el producto ya existe.
         let codigoFinal: string;
@@ -5833,12 +6031,18 @@ export class ProductoService {
         }
         resultados.push({ producto, actualizado: esActualizacion });
       } catch (e: any) {
-        resultados.push({ error: e?.message || 'Error desconocido' });
+        // Si falló un modelo, fallan todas sus filas (nada se creó).
+        for (const _ of grupo?.filas ?? [null]) {
+          resultados.push({ error: e?.message || 'Error desconocido' });
+        }
       }
     }
 
     return {
       total: rows.length,
+      modelosConVariantes: new Set(
+        resultados.filter((r) => r.modelo && r.producto).map((r) => r.modelo),
+      ).size,
       exitosos: resultados.filter((r) => r.producto).length,
       creados: resultados.filter((r) => r.producto && !r.actualizado).length,
       actualizados: resultados.filter((r) => r.producto && r.actualizado)
@@ -5846,6 +6050,143 @@ export class ProductoService {
       fallidos: resultados.filter((r) => r.error).length,
       detalles: resultados,
     };
+  }
+
+  /**
+   * Filas nuevas con COLOR o TALLA, agrupadas por modelo. Una fila cuyo
+   * código o código de barras ya existe no entra: se actualiza como siempre.
+   * Un modelo que ya existe como producto no se duplica: sus filas nuevas
+   * fallan con un mensaje para agregar el color desde la ficha.
+   */
+  private async agruparVariantesImport(empresaId: number, rows: any[]) {
+    const texto = (v: unknown) => String(v ?? '').trim();
+    const candidatas: FilaConVariante[] = [];
+    for (const [index, row] of rows.entries()) {
+      const color = valorDeColumna(row, ['COLOR']);
+      const talla = valorDeColumna(row, ['TALLA']);
+      const descripcion = row['PRODUCTO'] ?? row['Producto'] ?? row['producto'];
+      if ((!texto(color) && !texto(talla)) || !texto(descripcion)) continue;
+      const codigo = texto(row['CÓDIGO'] ?? row['Código'] ?? row['codigo']);
+      const barras = texto(
+        row['CÓDIGO DE BARRAS'] ?? row['CODIGO DE BARRAS'] ?? row['Código de Barras'] ?? row['Codigo de Barras'] ?? row['codigoBarras'],
+      );
+      const claves = [codigo, barras].filter(Boolean);
+      if (claves.length) {
+        const ya = await this.prisma.producto.findFirst({
+          where: {
+            empresaId,
+            estado: { not: 'PLACEHOLDER' as any },
+            OR: claves.flatMap((c) => [{ codigo: c }, { codigoBarras: c }]),
+          },
+          select: { id: true },
+        });
+        if (ya) continue;
+      }
+      candidatas.push({ index, descripcion, color, talla });
+    }
+
+    const { grupos, repetidas } = agruparFilasVariantes(candidatas);
+    const errorDeFila = new Map(repetidas.map((r) => [r.index, r.motivo]));
+    const grupoDeFila = new Map<number, GrupoVariantes>();
+    for (const g of grupos) {
+      const existente = await this.prisma.producto.findFirst({
+        where: {
+          empresaId,
+          productoPadreId: null,
+          estado: { not: 'PLACEHOLDER' as any },
+          descripcion: { equals: g.modelo, mode: 'insensitive' },
+        },
+        select: { codigo: true },
+      });
+      for (const f of g.filas) {
+        if (existente) {
+          errorDeFila.set(
+            f.index,
+            `«${g.modelo}» ya existe (${existente.codigo}): agrega ${Object.values(f.valores).join(' / ')} desde la ficha del producto.`,
+          );
+        } else {
+          grupoDeFila.set(f.index, g);
+        }
+      }
+    }
+    return { grupoDeFila, errorDeFila };
+  }
+
+  /**
+   * Crea un modelo de la carga masiva con sus variantes: cada fila es una
+   * combinación activa con su código, código de barras, precio, costo y stock;
+   * las combinaciones que el Excel no trae quedan INACTIVO (no se venden).
+   */
+  private async crearModeloImport(params: {
+    grupo: GrupoVariantes;
+    rows: any[];
+    empresaId: number;
+    sedeId: number;
+    base: {
+      unidadMedidaId: number;
+      tipoAfectacionIGV: string;
+      igvPorcentaje: number;
+      categoriaId?: number;
+      categoriasExtraIds?: number[];
+      marcaId?: number;
+      disponibilidad?: any;
+      prioridadVenta?: any;
+    };
+  }) {
+    const { grupo, rows, empresaId, sedeId, base } = params;
+    const texto = (v: unknown) => String(v ?? '').trim();
+    const numero = (v: unknown) => {
+      const n = parseFloat(texto(v));
+      return Number.isFinite(n) ? n : undefined;
+    };
+    const gravado = base.tipoAfectacionIGV === '10';
+    const datos = (row: any) => {
+      const costoConIgv = numero(row['COSTO CON IGV'] ?? row['Costo con IGV'] ?? row['costoConIgv']);
+      const costoNeto = numero(
+        row['COSTO COMPRA SIN IGV'] ?? row['COSTO COMPRA'] ?? row['Costo Compra'] ?? row['costoCompra'] ?? row['PRECIO COSTO'] ?? row['Precio Costo'],
+      );
+      return {
+        codigo: texto(row['CÓDIGO'] ?? row['Código'] ?? row['codigo']) || undefined,
+        codigoBarras:
+          texto(row['CÓDIGO DE BARRAS'] ?? row['CODIGO DE BARRAS'] ?? row['Código de Barras'] ?? row['Codigo de Barras'] ?? row['codigoBarras']) || undefined,
+        precio: numero(row['PRECIO UNITARIO CON IGV'] ?? row['PRECIO UNITARIO'] ?? row['Precio Unitario'] ?? row['precioUnitario']),
+        stock: Math.max(0, Math.trunc(numero(row['STOCK'] ?? row['Stock'] ?? row['stock']) ?? 0)),
+        costo: costoConIgv != null ? (gravado ? Number((costoConIgv / 1.18).toFixed(4)) : costoConIgv) : costoNeto,
+      };
+    };
+    const primera = datos(rows[grupo.filas[0].index]);
+    const precioBase = primera.precio;
+    if (precioBase == null) {
+      throw new ForbiddenException(`Fila ${grupo.filas[0].index + 1}: «${grupo.modelo}» sin PRECIO`);
+    }
+    const reales = new Map(grupo.filas.map((f) => [normalizedComboKey(f.valores), f]));
+    const variantesConfig = generarCombinacionesVariantes(grupo.opciones).map((combo: Record<string, string>) => {
+      const fila = reales.get(normalizedComboKey(combo));
+      if (!fila) return { valoresAtributos: combo, precioUnitario: precioBase, stock: 0, estado: 'INACTIVO' };
+      const d = datos(rows[fila.index]);
+      return {
+        valoresAtributos: combo,
+        ...(d.codigo ? { codigo: d.codigo } : {}),
+        ...(d.codigoBarras ? { codigoBarras: d.codigoBarras } : {}),
+        precioUnitario: d.precio ?? precioBase,
+        stock: d.stock,
+        estado: 'ACTIVO',
+        ...(d.costo != null ? { costoUnitario: d.costo } : {}),
+      };
+    });
+    return this.crear(
+      {
+        codigo: await this.obtenerSiguienteCodigo(empresaId, 'PR'),
+        descripcion: grupo.modelo,
+        ...base,
+        precioUnitario: precioBase,
+        stock: 0,
+        opcionesAtributos: grupo.opciones,
+        variantesConfig: variantesConfig as VarianteConfig[],
+      },
+      empresaId,
+      sedeId,
+    );
   }
 
   /**

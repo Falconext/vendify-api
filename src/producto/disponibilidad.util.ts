@@ -93,6 +93,21 @@ export function escribirPrioridadVenta(prioridad: number | null): string {
 }
 
 /**
+ * El valor de una columna del Excel sin importar mayúsculas, tildes ni
+ * espacios del encabezado.
+ */
+export function valorDeColumna(
+  fila: Record<string, unknown>,
+  nombres: string[],
+): unknown {
+  const buscados = new Set(nombres.map(normalizar));
+  for (const [clave, valor] of Object.entries(fila)) {
+    if (buscados.has(normalizar(clave))) return valor;
+  }
+  return undefined;
+}
+
+/**
  * La disponibilidad efectiva de un producto. Si no se fijó a mano, se deduce
  * del stock: quien lleva inventario real no tiene que mantener dos campos en
  * sincronía.
