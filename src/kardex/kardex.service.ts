@@ -42,6 +42,7 @@ import {
 import { filtroPorCategoria } from '../producto/categorias-extra.util';
 import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
 import { normalizarCriterio } from '../finanzas/igv-ventas';
+import { ciudadConstancia } from '../common/utils/lugar-fecha-constancia';
 import {
   PartidaInventario,
   PartidaValorizada,
@@ -2710,6 +2711,9 @@ export class KardexService {
             direccion: true,
             logo: true,
             whatsappTienda: true,
+            provincia: true,
+            distrito: true,
+            ubicacion: { select: { provincia: true } },
           },
         },
         producto: {
@@ -2720,7 +2724,7 @@ export class KardexService {
             marca: { select: { nombre: true } },
           },
         },
-        sede: { select: { nombre: true } },
+        sede: { select: { nombre: true, ubigeo: true } },
         comprobante: {
           select: {
             serie: true,
@@ -2765,7 +2769,22 @@ export class KardexService {
       }
     }
 
+    // La ciudad del encabezado es la del local donde está la serie.
+    const ubigeoSede = serie.sede?.ubigeo
+      ? await this.prisma.ubigeo.findUnique({
+          where: { codigo: serie.sede.ubigeo },
+          select: { provincia: true },
+        })
+      : null;
+    const ciudad = ciudadConstancia({
+      provinciaSede: ubigeoSede?.provincia,
+      provinciaUbigeoEmpresa: serie.empresa.ubicacion?.provincia,
+      provinciaEmpresa: serie.empresa.provincia,
+      distritoEmpresa: serie.empresa.distrito,
+    });
+
     const buffer = await this.pdfGenerator.generarPDFConstanciaGarantia({
+      ciudad,
       empresa: {
         razonSocial: serie.empresa.razonSocial,
         nombreComercial: serie.empresa.nombreComercial,

@@ -3,6 +3,7 @@ import * as puppeteer from 'puppeteer';
 import * as Handlebars from 'handlebars';
 import * as fs from 'fs';
 import * as path from 'path';
+import { lugarYFechaConstancia } from '../common/utils/lugar-fecha-constancia';
 
 /**
  * Construye el objeto de formato configurable (visibilidad + tamaño por
@@ -1074,14 +1075,7 @@ export class PdfGeneratorService {
         }).format(new Date(value));
       };
 
-      const fechaLarga = new Intl.DateTimeFormat('es-PE', {
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric',
-      })
-        .format(new Date())
-        .replace(' de ', ' de ')
-        .replace(/(\d{4})$/, 'del $1');
+      const lugarYFecha = lugarYFechaConstancia(data.ciudad || '', new Date());
 
       const fechaEmision = new Intl.DateTimeFormat('es-PE', {
         day: '2-digit',
@@ -1173,7 +1167,7 @@ export class PdfGeneratorService {
   </div>
 
   {{!-- FECHA --}}
-  <div class="date-line">Lima, {{fechaLarga}}</div>
+  <div class="date-line">{{lugarYFecha}}</div>
 
   {{!-- DESTINATARIO --}}
   {{#if cliente.nombre}}
@@ -1249,7 +1243,7 @@ export class PdfGeneratorService {
 
       const html = template({
         certNumber,
-        fechaLarga,
+        lugarYFecha,
         fechaEmision,
         garantiaHasta: formatDate(data.serie.garantiaHasta),
         garantiaMesesLabel,
