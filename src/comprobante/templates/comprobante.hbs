@@ -274,8 +274,8 @@
         {{#if recibido}}<span class="lbl">RECIBIDO:</span>
         <span class="val">{{simboloMoneda}} {{recibido}}</span>{{/if}}
         {{#if devolucion}}<span class="lbl">DEVOLUCIÓN:</span>
-        <span class="val">{{simboloMoneda}} {{devolucion}}</span>{{else}}<span class="lbl">VUELTO:</span>
-        <span class="val">{{simboloMoneda}} {{vuelto}}</span>{{/if}}
+        <span class="val">{{simboloMoneda}} {{devolucion}}</span>{{else}}{{#if (vis fc 'vuelto')}}<span class="lbl">VUELTO:</span>
+        <span class="val">{{simboloMoneda}} {{vuelto}}</span>{{/if}}{{/if}}
         <span class="lbl">{{#if adelanto}}ADELANTO{{else}}PAGADO{{/if}}:</span>
         <span class="val">{{simboloMoneda}} {{pagado}}</span>
         {{#if saldoPendiente}}
@@ -390,7 +390,7 @@
   </div>
 
   <!-- SON (TOTAL EN LETRAS) -->
-  {{#if (vis fc 'sonTexto')}}<div class="son-box" style="font-size: {{fsz fc 'sonTexto' 18}}px;">SON: {{totalEnLetras}}</div>{{/if}}
+  {{#if (vis fc 'sonTexto')}}<div class="son-box" style="font-size: {{fsz fc 'sonTexto' 18}}px;{{#if fc.sonIzquierda.visible}} text-align: left;{{/if}}">SON: {{totalEnLetras}}</div>{{/if}}
 
   <!-- OBSERVACIONES + TOTALES -->
   <div class="footer-box">

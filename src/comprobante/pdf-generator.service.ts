@@ -44,6 +44,8 @@ export function buildFiscalFormatoFc(
     // Web del sistema en el pie: interruptor propio, para dejar "Sistema punto
     // de venta / Desarrollado por …" sin la URL impresa.
     marcaWeb: 10,
+    // Opciones on/off (sin tamaño): ocultar vuelto / cuenta en el medio de pago.
+    vuelto: 12, cuentaMedioPago: 12,
   };
   const raw = ((tipoDoc === '03'
     ? empresa?.boletaFormatoConfig
@@ -73,6 +75,8 @@ export function buildFiscalFormatoFc(
     visible: raw.qrPagos?.visible === true,
     size: Number(raw.qrPagos?.size) || 90,
   };
+  // Total en letras alineado a la izquierda: apagado salvo que se active.
+  fc.sonIzquierda = { visible: raw.sonIzquierda?.visible === true, size: 12 };
   return fc;
 }
 
