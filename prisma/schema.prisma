@@ -174,6 +174,10 @@ model Empresa {
   // alterar empresas existentes. En RUS se bloquea la emisión de Factura (solo boletas).
   regimenTributario         String                        @default("GENERAL")
   aceptaEfectivo            Boolean                       @default(true)
+  /// Tienda web: sin pago no hay pedido (Yape/Plin/transferencia con captura + N° de operación). Ver pago-tienda.ts.
+  tiendaExigePago           Boolean                       @default(false)
+  /// Con tiendaExigePago: % mínimo de adelanto (1-99). Null = paga el total.
+  tiendaAdelantoMinimoPct   Int?
   colorPrimario             String?                       @default("#000000")
   colorSecundario           String?                       @default("#ffffff")
   descripcionTienda         String?
@@ -1534,6 +1538,9 @@ model PedidoTienda {
   medioPago         MedioPagoTienda         @default(YAPE)
   montoPagado       Decimal                 @default(0)
   saldoPendiente    Decimal                 @default(0)
+  /// Captura del pago (Yape/Plin/transferencia) que subió el comprador; el negocio la verifica.
+  voucherPagoUrl    String?
+  nroOperacionPago  String?
   observaciones     String?
   referenciaTransf  String?
   creadoEn          DateTime                @default(now())

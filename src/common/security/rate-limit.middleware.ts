@@ -35,6 +35,11 @@ const LIBRO_RECLAMACIONES_REGLA = { limit: 5, onlyFailed: false };
 const DEVOLUCION_RE = /^\/api\/public\/store\/[^/]+\/devoluciones\/?$/;
 const DEVOLUCION_REGLA = { limit: 10, onlyFailed: true };
 
+// Captura del pago en el checkout (pago-tienda.ts): cada una es una foto en
+// S3; se cuentan todas las subidas por IP.
+const VOUCHER_RE = /^\/api\/public\/store\/[^/]+\/voucher\/?$/;
+const VOUCHER_REGLA = { limit: 10, onlyFailed: false };
+
 // "Avísame cuando llegue": cada aviso es un WhatsApp futuro a un número que
 // escribe cualquiera; se cuentan todos los envíos por IP.
 const AVISAME_RE = /^\/api\/public\/store\/[^/]+\/products\/\d+\/avisame\/?$/;
@@ -215,12 +220,13 @@ export function authRateLimit() {
     const esLibro = req.method === 'POST' && LIBRO_RECLAMACIONES_RE.test(path);
     const esDevolucion = req.method === 'POST' && DEVOLUCION_RE.test(path);
     const esAvisame = req.method === 'POST' && AVISAME_RE.test(path);
+    const esVoucher = req.method === 'POST' && VOUCHER_RE.test(path);
     const esEventos = req.method === 'POST' && EVENTOS_RE.test(path);
     const esRecurrentes = (req.method === 'POST' || req.method === 'PATCH') && RECURRENTES_RE.test(path);
     const esCompraGift = req.method === 'POST' && COMPRA_GIFT_RE.test(path);
     const esCupon = esIntentoDeCupon(req, path);
     const isSensitive =
-      esLibro || esCupon || esDevolucion || esAvisame || esEventos || esCompraGift || esRecurrentes || SENSITIVE_PATHS.some((item) => path.startsWith(item));
+      esLibro || esCupon || esDevolucion || esAvisame || esVoucher || esEventos || esCompraGift || esRecurrentes || SENSITIVE_PATHS.some((item) => path.startsWith(item));
     if (!isSensitive) return next();
 
     const ip = clientIp(req);
@@ -238,6 +244,8 @@ export function authRateLimit() {
         ? `${ip}:cupon-tienda`
         : esDevolucion
           ? `${ip}:devolucion-tienda`
+          : esVoucher
+            ? `${ip}:voucher-tienda`
           : esAvisame
             ? `${ip}:avisame-tienda`
             : esEventos
@@ -253,6 +261,8 @@ export function authRateLimit() {
         ? CUPON_REGLA
         : esDevolucion
           ? DEVOLUCION_REGLA
+          : esVoucher
+            ? VOUCHER_REGLA
           : esAvisame
             ? AVISAME_REGLA
             : esEventos

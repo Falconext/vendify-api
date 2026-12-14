@@ -9,7 +9,11 @@ import {
   Res,
   Headers,
   Logger,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { imageUploadOptions } from '../common/utils/multer.config';
 import type { Response } from 'express';
 import { TiendaService } from './tienda.service';
 import { CrearPedidoDto } from './dto/crear-pedido.dto';
@@ -294,6 +298,18 @@ export class TiendaPublicController {
     const r = await this.tiendaService.cotizarCarritoPublico(slug, dto);
     if (r.cupon && !r.cupon.valido) res.locals.cuponRechazado = true;
     return r;
+  }
+
+  /**
+   * Captura del pago (Yape/Plin/transferencia) antes de crear el pedido: así
+   * el pedido nace con su voucher o no nace (pago-tienda.ts). Devuelve la
+   * referencia que va en `voucherKey`. Límite por IP en rate-limit.middleware.
+   */
+  @Post(':slug/voucher')
+  @HttpCode(200)
+  @UseInterceptors(FileInterceptor('foto', imageUploadOptions))
+  subirVoucher(@Param('slug') slug: string, @UploadedFile() foto: Express.Multer.File) {
+    return this.tiendaService.subirVoucherPago(slug, foto);
   }
 
   /**

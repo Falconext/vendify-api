@@ -6,6 +6,7 @@ import {
   Matches,
   IsInt,
   Min,
+  Max,
   IsNumber,
   MaxLength,
   IsArray,
@@ -83,6 +84,19 @@ export class ConfigurarTiendaDto {
   @IsBoolean()
   @IsOptional()
   aceptaEfectivo?: boolean;
+
+  /** Sin pago no hay pedido (ver pago-tienda.ts). */
+  @IsBoolean()
+  @IsOptional()
+  tiendaExigePago?: boolean;
+
+  /** % mínimo de adelanto (1-99); null = paga el total. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(99)
+  tiendaAdelantoMinimoPct?: number | null;
 
   @IsBoolean()
   @IsOptional()

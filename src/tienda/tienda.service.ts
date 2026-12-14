@@ -1,3 +1,5 @@
+import { randomBytes } from 'crypto';
+import { PagoTiendaInvalido, porcentajeAdelanto, prefijoVoucher, validarPagoTienda } from './pago-tienda';
 import {
   Injectable,
   NotFoundException,
@@ -739,6 +741,8 @@ export class TiendaService {
         plinQrUrl: true,
         plinNumero: true,
         aceptaEfectivo: true,
+        tiendaExigePago: true,
+        tiendaAdelantoMinimoPct: true,
         // Devolver también campos de envío/recojo para que el frontend los persista
         costoEnvioFijo: true,
         envioGratisDesdeSoles: true,
@@ -822,6 +826,8 @@ export class TiendaService {
         plinQrUrl: true,
         plinNumero: true,
         aceptaEfectivo: true,
+        tiendaExigePago: true,
+        tiendaAdelantoMinimoPct: true,
         esAgenteRetencion: true,
         // Campos de envío/recojo
         costoEnvioFijo: true,
@@ -2703,6 +2709,8 @@ export class TiendaService {
         plinQrUrl: true,
         plinNumero: true,
         aceptaEfectivo: true,
+        tiendaExigePago: true,
+        tiendaAdelantoMinimoPct: true,
         whatsappTienda: true,
         plan: {
           select: {
@@ -2753,7 +2761,10 @@ export class TiendaService {
       yapeNumero: empresa.yapeNumero,
       plinQrUrl: await signIfS3(empresa.plinQrUrl),
       plinNumero: empresa.plinNumero,
-      aceptaEfectivo: empresa.aceptaEfectivo,
+      // Con pago obligatorio no hay contra entrega (pago-tienda.ts).
+      aceptaEfectivo: empresa.aceptaEfectivo && !empresa.tiendaExigePago,
+      exigePago: empresa.tiendaExigePago,
+      adelantoMinimoPct: porcentajeAdelanto(empresa.tiendaAdelantoMinimoPct),
       whatsappTienda: empresa.whatsappTienda,
       aceptaTarjeta,
       culqiPublicKey: aceptaTarjeta ? culqiPublicKey : null,
@@ -2957,6 +2968,25 @@ export class TiendaService {
    * (tienda/recurrentes). Su descuento se aplica como el de los puntos (sobre
    * lo que queda de los productos) y el pedido queda ligado a la suscripción.
    */
+  /**
+   * Captura del pago que sube el comprador en el checkout (pago-tienda.ts).
+   * Va a una carpeta por empresa; `crearPedido` solo acepta referencias de esa
+   * carpeta. Devuelve también un enlace firmado para mostrarla en el checkout.
+   */
+  async subirVoucherPago(slug: string, foto?: Express.Multer.File) {
+    if (!foto?.buffer?.length) throw new BadRequestException('Adjunta la captura de tu pago.');
+    const empresa = await this.prisma.empresa.findUnique({
+      where: { slugTienda: slug },
+      select: { id: true },
+    });
+    if (!empresa) throw new NotFoundException('Tienda no encontrada');
+    const key = `${prefijoVoucher(empresa.id)}${Date.now()}-${randomBytes(6).toString('hex')}`;
+    const url = await this.s3.uploadImage(foto.buffer, key, foto.mimetype, 1600);
+    const subida = url.substring(url.indexOf('amazonaws.com/') + 'amazonaws.com/'.length);
+    const firmada = await this.s3.getSignedGetUrl(subida, 600).catch(() => null);
+    return { voucherKey: url, url: firmada || url };
+  }
+
   async crearPedido(
     slug: string,
     dto: CrearPedidoDto,
@@ -2980,6 +3010,9 @@ export class TiendaService {
         // Si el negocio trabaja por encargo, el pedido entra aunque no haya
         // stock. Sin este campo el guard de abajo lo rechaza por su cuenta.
         tiendaVentaSinStock: true,
+        aceptaEfectivo: true,
+        tiendaExigePago: true,
+        tiendaAdelantoMinimoPct: true,
         couriersTienda: true,
         tiendaStockModo: true,
         tiendaSedeId: true,
@@ -3151,10 +3184,25 @@ export class TiendaService {
     }
     // Lo pagado con gift card cuenta como pagado; el adelanto (o el cobro
     // con tarjeta) es sobre lo que falta.
+    // Contra entrega apagado, pago obligatorio y adelanto mínimo (pago-tienda.ts).
+    let pagoValidado: { adelanto: number; conVoucher: boolean };
+    try {
+      // La compra recurrente la crea el sistema (sin cobro automático, se paga
+      // al recibir el aviso): no lleva voucher, pero tampoco cae en efectivo
+      // si la tienda lo apagó (mediosDeTienda ya lo respeta).
+      const reglas = opts.recurrente ? { ...empresa, tiendaExigePago: false } : empresa;
+      pagoValidado = validarPagoTienda(reglas, { ...dto, medioPago }, aCobrar);
+    } catch (e) {
+      if (e instanceof PagoTiendaInvalido) throw new BadRequestException(e.message);
+      throw e;
+    }
+    if (pagoValidado.conVoucher && !String(dto.voucherKey).includes(`/${prefijoVoucher(empresa.id)}`)) {
+      throw new BadRequestException('La captura del pago no es válida. Súbela de nuevo.');
+    }
     const adelanto =
       medioPago === 'TARJETA'
         ? aCobrar
-        : Math.min(Math.max(Number(dto.adelanto ?? 0), 0), aCobrar);
+        : pagoValidado.adelanto;
     const montoPagado = Math.min(redondear2(montoGiftCard + adelanto), total);
     const saldoPendiente = Math.max(total - montoPagado, 0);
     const estadoEnvioInicial =
@@ -3277,6 +3325,9 @@ export class TiendaService {
         medioPago,
         montoPagado,
         saldoPendiente,
+        ...(pagoValidado.conVoucher
+          ? { voucherPagoUrl: String(dto.voucherKey), nroOperacionPago: String(dto.nroOperacion).replace(/\s+/g, '') }
+          : {}),
         ...(montoGiftCard > 0 ? { montoGiftCard, giftCardsAplicadas: giftCardsAplicadas as unknown as Prisma.InputJsonValue } : {}),
         ...(canjePuntos.puntos > 0 ? { puntosCanjeados: canjePuntos.puntos, descuentoPuntos } : {}),
         ...(opts.recurrente
@@ -4256,6 +4307,15 @@ export class TiendaService {
       throw new NotFoundException('Pedido no encontrado');
     }
 
+    // Captura del pago (pago-tienda.ts): el bucket no es público.
+    if (pedido.voucherPagoUrl) {
+      const i = pedido.voucherPagoUrl.indexOf('amazonaws.com/');
+      const firmada =
+        i >= 0
+          ? await this.s3.getSignedGetUrl(pedido.voucherPagoUrl.substring(i + 'amazonaws.com/'.length), 3600).catch(() => null)
+          : null;
+      return { ...pedido, voucherPagoUrl: firmada || pedido.voucherPagoUrl };
+    }
     return pedido;
   }
 

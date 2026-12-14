@@ -144,6 +144,17 @@ export class CrearPedidoDto {
   @IsOptional()
   adelanto?: number;
 
+  /** Captura del pago subida antes con POST public/store/:slug/voucher (pago-tienda.ts). */
+  @IsString()
+  @IsOptional()
+  @MaxLength(600)
+  voucherKey?: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(40)
+  nroOperacion?: string;
+
   /**
    * Total que el checkout le mostró al comprador. No decide nada del pedido
    * (lo calcula el servidor); solo frena un cobro con tarjeta por MÁS de lo
