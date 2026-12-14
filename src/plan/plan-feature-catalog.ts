@@ -27,7 +27,11 @@ export type PlanFeatureKey =
   // ── Mi negocio ─────────────────────────────────────────────────────────────
   // Agenda del negocio (reuniones, tareas, pagos y recordatorios). Se enciende
   // por plan desde Sistema → Planes.
-  | 'tieneAgenda';
+  | 'tieneAgenda'
+  // Guías recibidas (Comprobantes → Guías de remisión → Recibidas): la foto de
+  // la guía que entrega el cliente con su equipo. El backfill la enciende en
+  // los planes Corporativo; el resto, desde Sistema → Planes.
+  | 'tieneGuiasRecibidas';
 
 export interface PlanFeatureCatalogItem {
   key: PlanFeatureKey;
@@ -218,6 +222,14 @@ export const PLAN_FEATURE_CATALOG: PlanFeatureCatalogItem[] = [
       'Calendario del negocio en Mi negocio → Agenda: reuniones, tareas, pagos y recordatorios por semana o mes, con responsable y aviso antes de cada evento.',
     group: 'operaciones',
     icon: 'solar:calendar-bold-duotone',
+  },
+  {
+    key: 'tieneGuiasRecibidas',
+    label: 'Guías recibidas',
+    description:
+      'Pestaña "Recibidas" en Guías de remisión: guarda con foto la guía que entrega el cliente al dejar un equipo para reparar o darle servicio, con su número, fecha y equipo.',
+    group: 'operaciones',
+    icon: 'solar:document-text-bold-duotone',
   },
 ];
 

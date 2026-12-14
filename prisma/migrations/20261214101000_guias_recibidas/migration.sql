@@ -1,7 +1,8 @@
 -- Guías recibidas: la foto de la guía física que el cliente entrega junto con
 -- un equipo que deja para reparar o darle servicio (pedido de un taller que
--- perdía las guías de papel). Todo es aditivo: dos tablas nuevas y una entrada
--- del menú. Se puede correr dos veces sin romper nada.
+-- perdía las guías de papel). Va como pestaña "Recibidas" dentro de Guías de
+-- remisión, sin entrada propia en el menú. Todo es aditivo: dos tablas nuevas
+-- y la característica del plan. Se puede correr dos veces sin romper nada.
 
 CREATE TABLE IF NOT EXISTS "GuiaRecibida" (
     "id" SERIAL NOT NULL,
@@ -58,41 +59,13 @@ BEGIN
   END IF;
 END $$;
 
--- Entrada del menú "Guías recibidas" bajo Comprobantes, justo debajo de
--- "Guías de remisión" (mismo patrón que 20261227120000_submodulo_leads_contactos):
--- se da a los planes que ya tienen el módulo y a los usuarios con lista propia
--- que ya tienen permiso a comprobantes.
-SELECT setval(pg_get_serial_sequence('"SubModulo"', 'id'), COALESCE((SELECT MAX(id) FROM "SubModulo"), 0) + 1, false);
-SELECT setval(pg_get_serial_sequence('"PlanSubModulo"', 'id'), COALESCE((SELECT MAX(id) FROM "PlanSubModulo"), 0) + 1, false);
-SELECT setval(pg_get_serial_sequence('"UsuarioSubModulo"', 'id'), COALESCE((SELECT MAX(id) FROM "UsuarioSubModulo"), 0) + 1, false);
+-- Característica del plan `tieneGuiasRecibidas` (Sistema → Planes). El backfill
+-- la enciende en los planes Corporativo, igual que la Agenda
+-- (20261104120200_agenda). El resto se enciende a mano.
+-- Secuencia alineada antes de insertar.
+SELECT setval(pg_get_serial_sequence('"PlanFeature"', 'id'), COALESCE((SELECT MAX(id) FROM "PlanFeature"), 0) + 1, false);
 
--- Lo que está debajo de Guías de remisión baja un lugar (solo la primera vez).
-UPDATE "SubModulo" s SET orden = s.orden + 1
-FROM "Modulo" m, "SubModulo" g
-WHERE s."moduloId" = m.id AND m.codigo = 'comprobantes' AND m.producto = 'facturacion'
-  AND g.codigo = 'comprobantes:guias'
-  AND s.orden > g.orden
-  AND NOT EXISTS (SELECT 1 FROM "SubModulo" WHERE codigo = 'comprobantes:guias-recibidas');
-
-INSERT INTO "SubModulo" (codigo, nombre, ruta, orden, "moduloId")
-SELECT 'comprobantes:guias-recibidas', 'Guías recibidas', '/administrador/facturacion/guias-recibidas',
-       COALESCE((SELECT orden FROM "SubModulo" WHERE codigo = 'comprobantes:guias'), 4) + 1, m.id
-FROM "Modulo" m
-WHERE m.codigo = 'comprobantes' AND m.producto = 'facturacion'
-  AND NOT EXISTS (SELECT 1 FROM "SubModulo" WHERE codigo = 'comprobantes:guias-recibidas')
-ON CONFLICT (codigo) DO NOTHING;
-
-INSERT INTO "PlanSubModulo" ("planId", "subModuloId")
-SELECT pm."planId", sm.id
-FROM "SubModulo" sm
-JOIN "PlanModulo" pm ON pm."moduloId" = sm."moduloId"
-WHERE sm.codigo = 'comprobantes:guias-recibidas'
-ON CONFLICT DO NOTHING;
-
-INSERT INTO "UsuarioSubModulo" ("usuarioId", "subModuloId")
-SELECT DISTINCT u.id, sm.id
-FROM "SubModulo" sm
-JOIN "Usuario" u ON EXISTS (SELECT 1 FROM "UsuarioSubModulo" us WHERE us."usuarioId" = u.id)
-WHERE sm.codigo = 'comprobantes:guias-recibidas'
-  AND (u.permisos LIKE '%"*"%' OR u.permisos LIKE '%"comprobantes"%')
-ON CONFLICT DO NOTHING;
+INSERT INTO "PlanFeature" ("planId", "featureKey", "enabled", "createdAt", "updatedAt")
+SELECT p.id, 'tieneGuiasRecibidas', UPPER(p.nombre) LIKE '%CORPORAT%', NOW(), NOW()
+FROM "Plan" p
+ON CONFLICT ("planId", "featureKey") DO NOTHING;

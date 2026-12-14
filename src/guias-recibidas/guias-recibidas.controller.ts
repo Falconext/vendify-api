@@ -2,7 +2,8 @@
  * Guías recibidas: archivo de las guías físicas que el cliente entrega con el
  * equipo que deja para reparar o darle servicio. Lo usa cualquier usuario de
  * la empresa (quien atiende el mostrador es quien recibe la guía); anular es
- * solo de administración.
+ * solo de administración. Solo con la característica `tieneGuiasRecibidas`
+ * del plan (desde Corporativo).
  */
 import {
   BadRequestException,
@@ -21,6 +22,7 @@ import {
 } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { GuiasRecibidasPlanGuard } from './guias-recibidas-plan.guard';
 import { User } from '../common/decorators/user.decorator';
 import { evidenciaUploadOptions } from '../common/utils/multer.config';
 import {
@@ -53,7 +55,7 @@ const quienEs = (user: any) => ({
 });
 
 @Controller('guias-recibidas')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, GuiasRecibidasPlanGuard)
 export class GuiasRecibidasController {
   constructor(private readonly guias: GuiasRecibidasService) {}
 
