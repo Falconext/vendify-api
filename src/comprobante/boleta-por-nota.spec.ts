@@ -105,6 +105,23 @@ describe('descuentoParaLaBoleta', () => {
     expect(descuentoParaLaBoleta(nota({ mtoImpVenta: 70 }))).toBeNull();
     expect(boletaDeNota(nota({ mtoImpVenta: 70, mtoDescuentoGlobal: 4 }), { leyAmazonia: false }).montoDescuentoGlobal).toBe(4);
   });
+  it('el céntimo del reparto va a la línea más grande: la boleta sale por el total de la nota', () => {
+    // NV01-290 (QA): 3 × 19.90 + 15 con S/ 1.11 de descuento = S/ 73.59, guardada en 58.81 + 14.77.
+    const n = nota({
+      mtoImpVenta: 73.59,
+      mtoDescuentoGlobal: 1.11,
+      detalles: [
+        linea({ cantidad: 3, mtoPrecioUnitario: 19.6, mtoValorVenta: 49.84, igv: 8.97 }),
+        linea({ cantidad: 1, mtoPrecioUnitario: 14.78, mtoValorVenta: 12.52, igv: 2.25 }),
+      ],
+    });
+    expect(motivoNoEmitir(n, libre)).toBeNull();
+    const b = boletaDeNota(n, { leyAmazonia: false });
+    expect(b.montoDescuentoGlobal).toBeUndefined();
+    const total = b.detalles.reduce((s, l) => s + l.nuevoValorUnitario * l.cantidad, 0);
+    expect(Math.round(total * 100) / 100).toBe(73.59);
+    expect(b.detalles[1].nuevoValorUnitario).toBe(14.77);
+  });
 });
 
 describe('precioDeLinea', () => {

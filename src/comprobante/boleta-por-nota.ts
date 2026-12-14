@@ -129,21 +129,48 @@ export function sumaDeLineas(nota: NotaParaBoleta): number {
 }
 
 /**
- * El descuento global que hay que mandarle a la boleta, o null si las líneas
- * no cuadran con el total de la nota.
+ * Los precios con que sale la boleta y el descuento global a mandarle, o null
+ * si las líneas no cuadran con el total de la nota.
  *
  * Desde OWENSOFT NV01-300 la nota guarda las líneas con el descuento ya
  * repartido (descuento-global.ts): mandarlo otra vez lo restaría dos veces,
  * así que va 0. Las notas de antes guardaban el bruto y restaban al final:
  * ahí sí va el descuento.
+ *
+ * Al repartir, cada línea redondea a céntimos y pueden sumar uno o dos de
+ * más o de menos (NV01-290: 58.81 + 14.77 = 73.58 de una nota de S/ 73.59).
+ * Esa diferencia va a la línea más grande para que la boleta salga por el
+ * total exacto de la nota.
  */
-export function descuentoParaLaBoleta(nota: NotaParaBoleta): number | null {
+export function preciosParaLaBoleta(nota: NotaParaBoleta): { precios: number[]; descuento: number } | null {
   const total = round2(Number(nota.mtoImpVenta) || 0);
-  const suma = sumaDeLineas(nota);
   const descuento = round2(Math.max(0, Number(nota.mtoDescuentoGlobal) || 0));
-  if (Math.abs(suma - total) <= 0.01) return 0;
-  if (descuento > 0 && Math.abs(suma - descuento - total) <= 0.01) return descuento;
-  return null;
+  const precios = nota.detalles.map((l) => precioDeLinea(l));
+  const cantidades = nota.detalles.map((l) => Number(l.cantidad));
+  const suma = sumaDeLineas(nota);
+  // En céntimos enteros: 73.59 - 73.58 da 0.010000000000005 y no pasaba de 0.01.
+  const centimos = (n: number) => Math.round(n * 100);
+  const margen = Math.max(2, Math.floor(nota.detalles.length / 2));
+  const cuadrar = (objetivo: number, desc: number) => {
+    const falta = centimos(objetivo) - centimos(suma);
+    if (Math.abs(falta) > margen) return null;
+    if (falta === 0) return { precios, descuento: desc };
+    let mayor = 0;
+    precios.forEach((p, i) => {
+      if (p * cantidades[i] > precios[mayor] * cantidades[mayor]) mayor = i;
+    });
+    const linea = round2(precios[mayor] * cantidades[mayor]) + falta / 100;
+    if (!(cantidades[mayor] > 0) || !(linea > 0)) return null;
+    const ajustados = [...precios];
+    ajustados[mayor] = Math.round((linea / cantidades[mayor]) * 10000) / 10000;
+    return { precios: ajustados, descuento: desc };
+  };
+  return cuadrar(total, 0) ?? (descuento > 0 ? cuadrar(total + descuento, descuento) : null);
+}
+
+/** El descuento global que hay que mandarle a la boleta, o null si las líneas no cuadran. */
+export function descuentoParaLaBoleta(nota: NotaParaBoleta): number | null {
+  return preciosParaLaBoleta(nota)?.descuento ?? null;
 }
 
 /** Por qué esta nota no sale en el lote (null = sí sale). */
@@ -190,6 +217,7 @@ export function boletaDeNota(nota: NotaParaBoleta, opts: { leyAmazonia: boolean 
   const saldo = round2(Number(nota.saldo) || 0);
   // Crédito solo si todavía falta cobrar; uno ya pagado sale al contado (OWENSOFT NV01-297).
   const credito = esCredito(nota) && saldo > 0.009;
+  const cuadre = preciosParaLaBoleta(nota);
   const observaciones = [`Nota: ${documentoCorto(nota)}`, String(nota.observaciones ?? '').trim()]
     .filter(Boolean)
     .join('\n');
@@ -209,14 +237,14 @@ export function boletaDeNota(nota: NotaParaBoleta, opts: { leyAmazonia: boolean 
     medioPago: nota.medioPago || 'EFECTIVO',
     paymentDetails: parsear(nota.paymentDetails) ?? undefined,
     tipoOperacionId: nota.tipoOperacionId ?? undefined,
-    montoDescuentoGlobal: descuentoParaLaBoleta(nota) || undefined,
+    montoDescuentoGlobal: cuadre?.descuento || undefined,
     observaciones,
     vendedorCampoId: nota.vendedorCampoId ?? undefined,
     vendedorCampoNombre: nota.vendedorCampoNombre ?? undefined,
     listaPrecioId: nota.listaPrecioId ?? undefined,
     listaPrecioNombre: nota.listaPrecioNombre ?? undefined,
-    detalles: nota.detalles.map((l) => {
-      const precio = precioDeLinea(l);
+    detalles: nota.detalles.map((l, i) => {
+      const precio = cuadre ? cuadre.precios[i] : precioDeLinea(l);
       const cantidad = Number(l.cantidad);
       const descuento = Number(l.mtoDescuento) || 0;
       return {
