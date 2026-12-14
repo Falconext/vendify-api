@@ -53,8 +53,12 @@ export class OlvaService {
 
   // ─── Catálogo ──────────────────────────────────────────────────────────────
 
-  estadoServicio() {
-    return this.api.estadoServicio();
+  /** Igual que Shalom: con Mathyu activo, solo se avisa si tampoco responde Mathyu. */
+  async estadoServicio() {
+    const salud = this.api.estadoServicio();
+    if (!salud.caido || !this.api.mathyuActivo) return salud;
+    const ahora = await this.api.revisarDisponibilidad();
+    return ahora.caido ? salud : { caido: false, desde: null };
   }
 
   revisarDisponibilidad() {

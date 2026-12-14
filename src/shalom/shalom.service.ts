@@ -196,8 +196,17 @@ export class ShalomService {
   // agencias, comprobante, etiqueta y cotización solo requieren la API key global
   // (sin cuenta Shalom Pro). El proveedor legacy (api.shalom-api-peru.com) quedó
   // retirado; `oseId` ya no se usa (la nueva API indexa por orderNumber+orderCode).
-  estadoServicio() {
-    return this.lat.estadoServicio();
+  /**
+   * ¿Avisar en el despacho que Shalom no responde? Lo que falla puede ser solo
+   * .lat (cotización, catálogo, RENIEC) mientras las guías salen por Mathyu: el
+   * 21-11 MARELL vio "Shalom no está respondiendo desde las 2:16" y hizo la
+   * guía a mano. Con Mathyu activo, solo se avisa si tampoco responde Mathyu.
+   */
+  async estadoServicio() {
+    const salud = this.lat.estadoServicio();
+    if (!salud.caido || !this.lat.mathyuCliente?.activo) return salud;
+    const ahora = await this.lat.revisarDisponibilidad();
+    return ahora.caido ? salud : { caido: false, desde: null };
   }
 
   revisarDisponibilidad() {
