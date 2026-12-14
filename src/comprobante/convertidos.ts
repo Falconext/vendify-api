@@ -32,3 +32,16 @@ export const SELECT_CONVERSION = {
 /** El formal en que terminó la nota, o null. */
 export const formalDeNota = (nota: any): { id: number; tipoDoc: string; serie: string; correlativo: number } | null =>
   nota?.comprobantesDerivados?.[0] ?? nota?.consolidadoEn?.formal ?? null;
+
+/**
+ * Filtro "Estado de pago" de la lista de notas. Una nota convertida ya no debe
+ * nada: la deuda pasó al formal y se cobra allí. Su `estadoPago` queda como
+ * estaba al convertirse (no se toca: es lo que cuenta lo cobrado en origen), así
+ * que "Pendiente de pago" la mostraba aunque su factura ya estuviera pagada
+ * (WAWABB, NV01-16/17/18 → FK01-2/4/5, 04-12). Mismo criterio que
+ * `cuentasPorCobrar`.
+ */
+export const filtroEstadoPagoNota = (estadoPago: string) => ({
+  estadoPago: estadoPago as any,
+  ...(['PENDIENTE_PAGO', 'PAGO_PARCIAL'].includes(estadoPago) ? NOTA_SIN_CONVERTIR : {}),
+});

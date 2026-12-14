@@ -31,7 +31,7 @@ import {
   normalizarDetalleAdicional,
 } from './detalle-adicional';
 import { fechaLima, vencimientoCobro } from './utils/vencimiento-cobro';
-import { NOTA_SIN_CONVERTIR } from './convertidos';
+import { NOTA_SIN_CONVERTIR, filtroEstadoPagoNota } from './convertidos';
 import { saldoPorDevolver } from '../kardex/stock-no-descontado';
 import { repartirPago } from './cobro-varias';
 import { excesosSobreSaldo, lineasPorConvertir, totalDeLineas } from './saldo-por-convertir';
@@ -536,7 +536,7 @@ export class ComprobanteService {
           ? { estadoEnvioSunat: estadoSunatFilter }
           : {}),
         ...(['INFORMAL', 'TODOS'].includes(tipoComprobante) && estadoPago
-          ? { estadoPago: estadoPago as any }
+          ? filtroEstadoPagoNota(estadoPago)
           : {}),
         ...(String(params.soloPendientesSunat) === 'true'
           ? {
@@ -9357,7 +9357,7 @@ export class ComprobanteService {
         ? { estadoEnvioSunat: estadoSunatFilter }
         : {}),
       ...(['INFORMAL', 'TODOS'].includes(tipoComprobante) && estadoPago
-        ? { estadoPago: estadoPago as any }
+        ? filtroEstadoPagoNota(estadoPago)
         : {}),
     };
   }

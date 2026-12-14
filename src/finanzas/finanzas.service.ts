@@ -8,6 +8,7 @@ import {
   EGRESO_CAJA_SELECT,
 } from '../common/utils/egresos-caja.util';
 import { montoCompraEnSoles, pagoCompraEnSoles } from '../common/utils/moneda-compra';
+import { NOTA_SIN_CONVERTIR } from '../comprobante/convertidos';
 import {
   filtroExcluirConvertidos,
   ingresoLineaSinIgv,
@@ -72,7 +73,12 @@ export class FinanzasService {
         ...(usuarioId ? { usuarioId } : {}),
         estadoEnvioSunat: { notIn: ['ANULADO'] },
         estadoPago: { notIn: ['COMPLETADO', 'ANULADO'] },
+        // Mismo criterio que Cuentas por cobrar: sin pedidos (NP), cotizaciones ni
+        // notas de crédito, y sin notas ya convertidas: su deuda vive en el formal.
+        // Si no, una NV a crédito facturada y cobrada seguía sumando (WAWABB, 04-12).
+        tipoDoc: { notIn: ['NP', 'COT', '07'] },
         saldo: { gt: 0 },
+        ...NOTA_SIN_CONVERTIR,
       },
       _sum: { saldo: true },
     });
