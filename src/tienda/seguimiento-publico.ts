@@ -69,6 +69,10 @@ export interface PedidoParaSeguimiento {
   promocionesAplicadas?: unknown;
   /** Lo pagado con gift card (medio de pago, no descuento). */
   montoGiftCard?: unknown;
+  /** Puntos de fidelidad: canjeados (descuento) y ganados al entregarse. */
+  puntosCanjeados?: number | null;
+  descuentoPuntos?: unknown;
+  puntosGanados?: number | null;
   numeroTracking?: string | null;
   agenciaEnvio?: string | null;
   envioCourier?: string | null;
@@ -225,6 +229,9 @@ export function seguimientoPublico(
     descuentoPromociones: num(p.descuentoPromociones),
     promociones: promociones(p.promocionesAplicadas),
     montoGiftCard: num(p.montoGiftCard),
+    puntosCanjeados: num(p.puntosCanjeados),
+    descuentoPuntos: num(p.descuentoPuntos),
+    puntosGanados: num(p.puntosGanados),
     numeroTracking: texto(p.numeroTracking),
     entrega: entregaPublica(p, despacho),
     items: p.items.map((i) => ({

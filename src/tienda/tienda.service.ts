@@ -81,6 +81,8 @@ import { NOTA_CONVERTIDA } from '../comprobante/convertidos';
 import type { DisponibilidadCarritoDto } from './dto/disponibilidad-carrito.dto';
 import type { ValidarCuponTiendaDto } from './cupones/dto/cupon-tienda.dto';
 import { GiftCardNoValidaException, GiftCardsTiendaService } from './gift-cards/gift-cards-tienda.service';
+import { PuntosTiendaService } from './puntos/puntos-tienda.service';
+import { pedidoEntregado } from './puntos/puntos-tienda';
 import { repartirGiftCards, sumaGiftCards } from './gift-cards/gift-card-tienda';
 import type { PromocionParaEvaluar } from './promociones/promocion-tienda';
 import {
@@ -392,6 +394,14 @@ export class TiendaService {
       this.giftCardsInstancia = new GiftCardsTiendaService(this.prisma);
     }
     return this.giftCardsInstancia;
+  }
+
+  private puntosInstancia?: PuntosTiendaService;
+  private get puntos(): PuntosTiendaService {
+    if (!this.puntosInstancia) {
+      this.puntosInstancia = new PuntosTiendaService(this.prisma);
+    }
+    return this.puntosInstancia;
   }
 
   // ==================== STOCK DE LA TIENDA POR SEDE ====================
@@ -3052,7 +3062,18 @@ export class TiendaService {
         ];
       }),
     );
-    const { descuentoCupon, descuentoPromociones, costoEnvio, baseProductos, total } = cotizacion;
+    const { descuentoCupon, descuentoPromociones, costoEnvio } = cotizacion;
+    // Puntos de fidelidad (tienda/puntos): descuento como el cupón, sobre lo
+    // que queda de los productos. Se validan aquí y se descuentan antes de cobrar.
+    const canjePuntos = await this.puntos.evaluarParaPedido(
+      empresa.id,
+      opts.clienteTiendaId,
+      dto.puntosCanjear,
+      cotizacion.baseProductos,
+    );
+    const descuentoPuntos = canjePuntos.descuento;
+    const baseProductos = redondear2(Math.max(0, cotizacion.baseProductos - descuentoPuntos));
+    const total = redondear2(Math.max(0, cotizacion.total - descuentoPuntos));
     const promosAplicadas = cotizacion.promociones.aplicadas;
     // La línea guarda lo que la promo le descontó: el comprobante lo pliega en su precio.
     if (descuentoPromociones > 0) {
@@ -3128,7 +3149,19 @@ export class TiendaService {
     // El saldo se descuenta antes de cobrar: si otro pedido lo gastó mientras
     // tanto, aquí se frena y no se cobra de menos. Si el cobro o el pedido
     // fallan después, el saldo vuelve a la tarjeta.
-    const movimientosGift = await this.giftCards.canjear(empresa.id, giftCardsAplicadas, ahora);
+    const movimientoPuntos = canjePuntos.puntos > 0 && opts.clienteTiendaId
+      ? await this.puntos.canjear(empresa.id, opts.clienteTiendaId, canjePuntos.puntos)
+      : null;
+    const deshacerPuntos = () =>
+      movimientoPuntos && opts.clienteTiendaId
+        ? this.puntos.deshacerCanje(empresa.id, opts.clienteTiendaId, canjePuntos.puntos).catch((err) =>
+            this.logger.error(`No se pudieron devolver los puntos (empresa ${empresa.id}): ${err?.message ?? err}`),
+          )
+        : undefined;
+    const movimientosGift = await this.giftCards.canjear(empresa.id, giftCardsAplicadas, ahora).catch(async (e) => {
+      await deshacerPuntos();
+      throw e;
+    });
     const pedido = await (async () => {
       let referenciaTarjeta: string | null = null;
       if (medioPago === 'TARJETA') {
@@ -3198,6 +3231,7 @@ export class TiendaService {
         montoPagado,
         saldoPendiente,
         ...(montoGiftCard > 0 ? { montoGiftCard, giftCardsAplicadas: giftCardsAplicadas as unknown as Prisma.InputJsonValue } : {}),
+        ...(canjePuntos.puntos > 0 ? { puntosCanjeados: canjePuntos.puntos, descuentoPuntos } : {}),
         estadoEntrega: 'PENDIENTE',
         estadoEnvio: estadoEnvioInicial,
         agenciaEnvio: envioAgencia?.agenciaEnvio ?? agenciaEnvioInicial,
@@ -3271,10 +3305,14 @@ export class TiendaService {
       await this.giftCards.deshacerCanje(giftCardsAplicadas).catch((err) =>
         this.logger.error(`No se pudo devolver el saldo de gift card (empresa ${empresa.id}): ${err?.message ?? err}`),
       );
+      await deshacerPuntos();
       throw e;
     });
     await this.giftCards.ligarAlPedido(movimientosGift, pedido.id).catch((err) =>
       this.logger.error(`Canje de gift card sin ligar al pedido ${pedido.id}: ${err?.message ?? err}`),
+    );
+    await this.puntos.ligarAlPedido(movimientoPuntos, pedido.id).catch((err) =>
+      this.logger.error(`Canje de puntos sin ligar al pedido ${pedido.id}: ${err?.message ?? err}`),
     );
 
     // Crear registro inicial en historial de estados
@@ -4298,10 +4336,25 @@ export class TiendaService {
     // vuelve a cobrar (si ya no alcanza, no se reactiva).
     const cancela = estadoAnterior !== 'CANCELADO' && estadoNuevo === 'CANCELADO';
     const mueveGiftCards = Number(pedido.montoGiftCard ?? 0) > 0 && (cancela || reactiva);
-    const [pedidoActualizado] = reactivaCupon || promosDelPedido.length || mueveGiftCards
+    // Puntos: cancelar devuelve los canjeados y quita los ganados; reactivar
+    // vuelve a descontar los canjeados (los ganados vuelven al entregarse).
+    const muevePuntos =
+      !!pedido.clienteTiendaId &&
+      (pedido.puntosCanjeados > 0 || pedido.puntosGanados > 0) &&
+      (cancela || reactiva);
+    const [pedidoActualizado] = reactivaCupon || promosDelPedido.length || mueveGiftCards || muevePuntos
       ? await this.prisma.$transaction(async (tx) => {
           if (mueveGiftCards && cancela) {
             await this.giftCards.devolverDePedido(tx, pedidoId, dto.usuarioConfirma);
+          }
+          if (muevePuntos && cancela) {
+            await this.puntos.alCancelar(tx, pedido, dto.usuarioConfirma);
+          }
+          if (muevePuntos && reactiva) {
+            const sinPuntos = await this.puntos.motivoParaReactivar(tx, pedido, dto.usuarioConfirma);
+            if (sinPuntos) {
+              throw new BadRequestException(`No se puede reactivar el pedido: ${sinPuntos}.`);
+            }
           }
           if (mueveGiftCards && reactiva) {
             const sinSaldo = await this.giftCards.motivoParaReactivar(tx, pedido, dto.usuarioConfirma);
@@ -4335,6 +4388,11 @@ export class TiendaService {
           return [await actualizado, await historial] as const;
         })
       : await this.prisma.$transaction([...escribir(this.prisma)]);
+
+    // Entregado: el comprador con cuenta gana sus puntos (una sola vez).
+    if (pedido.clienteTiendaId && pedidoEntregado(pedidoActualizado)) {
+      void this.puntos.otorgarSinFallar(pedidoId, dto.usuarioConfirma);
+    }
 
     const estadoEnvioCambia =
       dto.estadoEnvio && dto.estadoEnvio !== pedido.estadoEnvio;
@@ -4864,6 +4922,9 @@ export class TiendaService {
         cupon: { select: { tipo: true } },
         descuentoPromociones: true,
         montoGiftCard: true,
+        puntosCanjeados: true,
+        descuentoPuntos: true,
+        puntosGanados: true,
         promocionesAplicadas: true,
         numeroTracking: true,
         agenciaEnvio: true,

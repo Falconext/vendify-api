@@ -40,7 +40,8 @@ export type PlanFeatureKey =
   | 'tieneCuponesAvanzados'
   | 'tieneRetencionTienda'
   | 'tienePortadaConfigurable'
-  | 'tieneGiftCardsTienda';
+  | 'tieneGiftCardsTienda'
+  | 'tienePuntosTienda';
 
 
 export interface PlanFeatureCatalogItem {
@@ -286,6 +287,15 @@ export const PLAN_FEATURE_CATALOG: PlanFeatureCatalogItem[] = [
     group: 'tienda',
     icon: 'solar:gift-bold-duotone',
     dependsOn: 'tieneTienda',
+  },
+  {
+    key: 'tienePuntosTienda',
+    label: 'Puntos de fidelidad',
+    description:
+      'Programa de puntos: el comprador con cuenta gana puntos por cada sol cuando su pedido se entrega y los canjea como descuento en el checkout. El negocio fija cuánto gana, cuánto vale cada punto, el mínimo y el tope por pedido. Requiere Retención de clientes.',
+    group: 'tienda',
+    icon: 'solar:medal-ribbon-star-bold-duotone',
+    dependsOn: 'tieneRetencionTienda',
   },
 ];
 

@@ -118,6 +118,9 @@ export class PedidoNotaVentaService {
           // dicho de dónde salió.
           textoPromocionesDelPedido(pedido),
           textoCuponDelPedido(pedido),
+          pedido.puntosCanjeados > 0
+            ? `Puntos canjeados: ${pedido.puntosCanjeados} (−S/ ${Number(pedido.descuentoPuntos).toFixed(2)})`
+            : '',
           pagoGiftCard ? `Pagado con gift card: S/ ${Number(pedido.montoGiftCard).toFixed(2)}` : '',
         ]
           .filter(Boolean)

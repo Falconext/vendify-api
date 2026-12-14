@@ -9,6 +9,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { EnvioRetencionService } from './envio-retencion.service';
+import { PuntosTiendaService } from '../puntos/puntos-tienda.service';
 import { demasiados, Limitador, QUINCE_MIN } from './limitador';
 import {
   destinoDe,
@@ -78,6 +79,13 @@ export class CuentaClienteService {
     private readonly prisma: PrismaService,
     private readonly envio: EnvioRetencionService,
   ) {}
+
+  // Puntos de fidelidad (tienda/puntos): perezoso para no tocar la inyección.
+  private puntosInstancia?: PuntosTiendaService;
+  private get puntos(): PuntosTiendaService {
+    this.puntosInstancia ??= new PuntosTiendaService(this.prisma);
+    return this.puntosInstancia;
+  }
 
   // ── Público ───────────────────────────────────────────────────────────────
 
@@ -198,6 +206,8 @@ export class CuentaClienteService {
     if (count !== 1) throw new CodigoAccesoException('Agotado', 'Ese código ya no sirve. Pide uno nuevo.');
 
     const cliente = await this.clienteVerificado(tienda.id, d.canal, d.destino, ahora);
+    // Puntos de bienvenida del programa de fidelidad (una sola vez por cuenta).
+    await this.puntos.darBienvenida(tienda.id, cliente.id).catch(() => undefined);
     return {
       token: emitirSesion(tienda.id, cliente.id, cliente.sesionVersion, ahora),
       cliente: this.perfilPublico(cliente),
@@ -266,6 +276,7 @@ export class CuentaClienteService {
       emailVerificado: !!c.emailVerificadoEn,
       documento: c.documento,
       avisosCarrito: c.avisosCarrito,
+      puntos: c.puntos ?? 0,
       direcciones: direcciones.map((d) => ({
         id: d.id,
         etiqueta: d.etiqueta,
@@ -274,6 +285,18 @@ export class CuentaClienteService {
         predeterminada: d.predeterminada,
       })),
     };
+  }
+
+  /** Saldo y movimientos de puntos del comprador con sesión. */
+  async misPuntos(slug: string, token: unknown) {
+    const { tienda, cliente } = await this.requerir(slug, token);
+    return this.puntos.deCliente(tienda.id, cliente.id);
+  }
+
+  /** Programa de puntos de la tienda (sin sesión); null si no hay. */
+  async programaPuntos(slug: string) {
+    const tienda = await tiendaDeSlug(this.prisma, slug);
+    return { programa: await this.puntos.programaPublico(tienda.id) };
   }
 
   async perfil(slug: string, token: unknown) {

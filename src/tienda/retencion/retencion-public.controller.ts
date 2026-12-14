@@ -64,6 +64,17 @@ export class RetencionPublicController {
     return this.cuentas.eliminarCuenta(slug, sesion);
   }
 
+  @Get('cuenta/puntos')
+  misPuntos(@Param('slug') slug: string, @Headers(CABECERA_SESION) sesion?: string) {
+    return this.cuentas.misPuntos(slug, sesion);
+  }
+
+  /** Programa de puntos (reglas) para el checkout, con o sin sesión. */
+  @Get('puntos/programa')
+  programaPuntos(@Param('slug') slug: string) {
+    return this.cuentas.programaPuntos(slug);
+  }
+
   @Get('cuenta/pedidos')
   pedidos(@Param('slug') slug: string, @Headers(CABECERA_SESION) sesion?: string) {
     return this.cuentas.misPedidos(slug, sesion);

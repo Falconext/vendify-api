@@ -430,6 +430,8 @@ model Empresa {
   envioSoloZonas                Boolean                       @default(false)
   cuponesTienda                 CuponTienda[]
   giftCardsTienda               GiftCardTienda[]
+  programaPuntosTienda          ProgramaPuntosTienda?
+  movimientosPuntosTienda       MovimientoPuntosTienda[]
   promocionesTienda             PromocionTienda[]
   sireClientSecret        String?
   sireUsuarioSol          String?
@@ -1569,6 +1571,14 @@ model PedidoTienda {
   /// `giftCardsAplicadas` = [{ giftCardId, codigo (últimos 4), monto }].
   montoGiftCard      Decimal @default(0) @db.Decimal(10, 2)
   giftCardsAplicadas Json?
+
+  /// Puntos de fidelidad (tienda/puntos): canjear es un DESCUENTO, como el
+  /// cupón. `total` = subtotal − descuentoPromociones − descuentoCupon −
+  /// descuentoPuntos + envío, y el comprobante lo reparte como descuento global.
+  /// `puntosGanados` se otorgan al entregarse el pedido (0 hasta entonces).
+  puntosCanjeados Int     @default(0)
+  descuentoPuntos Decimal @default(0) @db.Decimal(10, 2)
+  puntosGanados   Int     @default(0)
 
   /// Cuenta del comprador con la que se hizo el pedido (tienda/retencion).
   /// Null = invitado. "Mis pedidos" también muestra los pedidos con su
@@ -4113,6 +4123,8 @@ model ClienteTienda {
   /// Consentimiento para el recordatorio de carrito abandonado.
   avisosCarrito       Boolean   @default(false)
   avisosCarritoEn     DateTime?
+  /// Saldo de puntos de fidelidad (tienda/puntos). Nunca negativo.
+  puntos              Int       @default(0)
   /// Subirlo invalida todas las sesiones abiertas (cerrar sesión en todos).
   sesionVersion       Int       @default(0)
   ultimoAccesoEn      DateTime?
@@ -4121,6 +4133,7 @@ model ClienteTienda {
   direcciones         DireccionClienteTienda[]
   pedidos             PedidoTienda[]
   carritos            CarritoAbandonadoTienda[]
+  movimientosPuntos   MovimientoPuntosTienda[]
 
   @@unique([empresaId, celular])
   @@unique([empresaId, email])
@@ -4324,4 +4337,54 @@ model MovimientoGiftCard {
 
   @@index([giftCardId])
   @@index([pedidoId])
+}
+
+/// Programa de puntos de la tienda (uno por empresa). Solo para compradores
+/// con cuenta (tienda/retencion): ganan al entregarse el pedido y canjean en
+/// el checkout como descuento.
+model ProgramaPuntosTienda {
+  id            Int      @id @default(autoincrement())
+  empresaId     Int      @unique
+  empresa       Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  activo        Boolean  @default(false)
+  /// Puntos que gana por cada S/ 1 de productos (después de descuentos, sin envío).
+  puntosPorSol  Decimal  @default(1) @db.Decimal(10, 2)
+  /// Cuánto descuenta cada punto al canjear (S/ 0.05 = 100 puntos son S/ 5).
+  valorPunto    Decimal  @default(0.05) @db.Decimal(10, 4)
+  /// Mínimo de puntos para poder canjear.
+  minimoCanje   Int      @default(100)
+  /// Tope del descuento por pedido, en % de los productos (1–100).
+  maxPorcentaje Int      @default(50)
+  /// Puntos de regalo al crear la cuenta (0 = no).
+  puntosBienvenida Int   @default(0)
+  actualizadoEn DateTime @updatedAt
+}
+
+enum TipoMovimientoPuntos {
+  GANADOS
+  CANJE
+  DEVOLUCION
+  AJUSTE
+  BIENVENIDA
+}
+
+/// Historial de puntos del comprador. `puntos` con signo; el saldo vive en
+/// ClienteTienda.puntos y `saldoDespues` lo deja auditado.
+model MovimientoPuntosTienda {
+  id              Int                  @id @default(autoincrement())
+  empresaId       Int
+  empresa         Empresa              @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  clienteTiendaId Int
+  cliente         ClienteTienda        @relation(fields: [clienteTiendaId], references: [id], onDelete: Cascade)
+  tipo            TipoMovimientoPuntos
+  puntos          Int
+  saldoDespues    Int
+  pedidoId        Int?
+  usuarioId       Int?
+  nota            String?
+  creadoEn        DateTime             @default(now())
+
+  @@index([clienteTiendaId])
+  @@index([pedidoId])
+  @@index([empresaId, creadoEn])
 }

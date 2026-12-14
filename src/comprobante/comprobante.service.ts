@@ -3300,7 +3300,7 @@ export class ComprobanteService {
    * Sin pedido no cambia nada.
    */
   /**
-   * Descuento que trae el pedido de tienda (promociones + cupón) y qué parte
+   * Descuento que trae el pedido de tienda (promociones, cupón y puntos) y qué parte
    * va por línea: es lo único que un cajero con `bloquearDescuentos` puede
    * documentar (sin-descuentos.util). Cero si no hay o no es de la empresa.
    */
@@ -3311,11 +3311,13 @@ export class ComprobanteService {
       where: { id, empresaId },
       select: {
         descuentoCupon: true,
+        descuentoPuntos: true,
         descuentoPromociones: true,
         items: { where: { descuentoPromocion: { gt: 0 } }, select: { productoId: true, descuentoPromocion: true } },
       },
     });
-    const cupon = Number(pedido?.descuentoCupon ?? 0) || 0;
+    // Los puntos canjeados son un descuento global, como el cupón.
+    const cupon = (Number(pedido?.descuentoCupon ?? 0) || 0) + (Number(pedido?.descuentoPuntos ?? 0) || 0);
     const promos = Number(pedido?.descuentoPromociones ?? 0) || 0;
     // Por línea va solo lo que las promos le descontaron a cada línea; el
     // "monto fijo por pedido" (parte de descuentoPromociones) es global, como el cupón.

@@ -29,6 +29,7 @@ import { planPermiteShalomPro } from '../shalom/shalom.util';
 import { documentoParaGuia } from '../shalom/shalom.service';
 import { parseFechaSoloDia } from '../common/utils/fecha';
 import { cobradoEnOrigenOT } from '../comprobante/cobrado-en-origen';
+import { PuntosTiendaService } from '../tienda/puntos/puntos-tienda.service';
 
 /** Mensaje que saldría al cliente, armado sin enviarlo (vista previa). */
 type MensajeArmado = { telefono: string; texto: string };
@@ -1291,6 +1292,20 @@ export class EnvioDespachoService {
       where: { comprobanteId },
       data: mapped,
     });
+    // Entregado: el comprador con cuenta gana sus puntos de fidelidad.
+    if (mapped.estadoEnvio === 'ENTREGADO') {
+      const pedidos = await this.prisma.pedidoTienda.findMany({
+        where: { comprobanteId, clienteTiendaId: { not: null }, puntosGanados: 0 },
+        select: { id: true },
+      });
+      for (const p of pedidos) await this.puntosTienda.otorgarSinFallar(p.id);
+    }
+  }
+
+  private puntosInstancia?: PuntosTiendaService;
+  private get puntosTienda(): PuntosTiendaService {
+    this.puntosInstancia ??= new PuntosTiendaService(this.prisma);
+    return this.puntosInstancia;
   }
 
   // ─── Reparto propio / motorizado externo ──────────────────────────────────

@@ -205,4 +205,15 @@ export class CrearPedidoDto {
   @IsString({ each: true })
   @MaxLength(40, { each: true })
   giftCardCodigos?: string[];
+
+  /**
+   * Puntos de fidelidad que canjea (tienda/puntos): descuento del pedido. Solo
+   * con la sesión del comprador; el servidor revalida saldo, mínimo y tope.
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000)
+  puntosCanjear?: number;
 }

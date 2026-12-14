@@ -32,6 +32,7 @@ export const CLAVE_FUNCION_TIENDA = {
   retencion: 'tieneRetencionTienda',
   portadaConfigurable: 'tienePortadaConfigurable',
   giftCards: 'tieneGiftCardsTienda',
+  puntos: 'tienePuntosTienda',
 } as const satisfies Record<string, PlanFeatureKey>;
 
 export type FuncionTienda = keyof typeof CLAVE_FUNCION_TIENDA;
@@ -43,6 +44,7 @@ const NOMBRE_FUNCION: Record<FuncionTienda, string> = {
   retencion: 'retención de clientes (cuenta del comprador, carritos abandonados y popup de bienvenida)',
   portadaConfigurable: 'portada configurable',
   giftCards: 'gift cards',
+  puntos: 'puntos de fidelidad',
 };
 
 /** Mensaje del 403 del panel cuando el plan no trae la función. */
@@ -58,6 +60,7 @@ export const SIN_FUNCIONES: Readonly<FuncionesTienda> = Object.freeze({
   retencion: false,
   portadaConfigurable: false,
   giftCards: false,
+  puntos: false,
 });
 
 /** Las funciones del plan (sin plan, todas apagadas). */
@@ -68,6 +71,10 @@ export function funcionesDePlan(plan: PlanConFeatures): FuncionesTienda {
     retencion: planTieneFeature(plan, CLAVE_FUNCION_TIENDA.retencion),
     portadaConfigurable: planTieneFeature(plan, CLAVE_FUNCION_TIENDA.portadaConfigurable),
     giftCards: planTieneFeature(plan, CLAVE_FUNCION_TIENDA.giftCards),
+    // Los puntos viven en la cuenta del comprador: sin retención no hay dónde.
+    puntos:
+      planTieneFeature(plan, CLAVE_FUNCION_TIENDA.puntos) &&
+      planTieneFeature(plan, CLAVE_FUNCION_TIENDA.retencion),
   };
 }
 
