@@ -162,6 +162,9 @@ model Empresa {
   // la venta con un comprobante interno (nota de venta, ticket…): exige Boleta o
   // Factura. Efectivo sigue libre. Criterio propio de cada empresa (opt-in).
   posExigirCpeMedioPago     Boolean                       @default(false)
+  /// Medios de pago adicionales que la empresa usa ('IZIPAY LINK', 'NIUBIZ POS'…).
+  /// Los cinco de siempre salen siempre; estos solo si se activan aquí.
+  mediosPagoExtra           String[]                      @default([])
   rubroId                   Int?
   providerId                String?
   tipoEmpresa               TipoEmpresa                   @default(FORMAL)
@@ -1303,6 +1306,10 @@ model CuentaBancaria {
   /// depósitos de caja (solo el efectivo). Máx. una cuenta activa por medio
   /// por empresa (validado en servicio).
   medioPagoVinculado         String?
+  /// Medios digitales que abonan en esta cuenta ('YAPE', 'NIUBIZ POS', 'MERCADO PAGO'…).
+  /// Reemplaza a `medioPagoVinculado`, que solo admitía uno: el BCP recibe Yape,
+  /// Niubiz y Mercado Pago a la vez. Cada medio, en una sola cuenta activa.
+  mediosPagoVinculados       String[]         @default([])
   /// Lo que había en la cuenta al empezar `saldoInicialFecha`. El saldo cuenta
   /// desde ahí: lo anterior ya está dentro de este monto.
   saldoInicial               Decimal?         @db.Decimal(12, 2)

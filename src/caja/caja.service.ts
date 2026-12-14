@@ -1,4 +1,6 @@
+import { grupoCajaDeMedio } from '../common/utils/medios-pago';
 import {
+
   Injectable,
   BadRequestException,
   ForbiddenException,
@@ -23,6 +25,11 @@ import {
   validarReparto,
 } from './reparto-deposito';
 import { randomUUID } from 'crypto';
+
+const vinculadaA = (
+  c: { medioPagoVinculado: string | null; mediosPagoVinculados: string[] },
+  medio: string,
+) => c.mediosPagoVinculados.includes(medio) || c.medioPagoVinculado === medio;
 
 @Injectable()
 export class CajaService {
@@ -1220,23 +1227,8 @@ export class CajaService {
         comp.tipoCambio,
       );
 
-      // Normalizar nombres de medios de pago
-      if (medio === 'EFECTIVO' || medio === 'CASH') {
-        medio = 'EFECTIVO';
-      } else if (medio === 'YAPE') {
-        medio = 'YAPE';
-      } else if (medio === 'PLIN') {
-        medio = 'PLIN';
-      } else if (medio === 'TRANSFERENCIA' || medio === 'TRANSFER') {
-        medio = 'TRANSFERENCIA';
-      } else if (medio === 'TARJETA' || medio === 'CARD') {
-        medio = 'TARJETA';
-      } else {
-        console.log(
-          `Medio de pago no reconocido: "${comp.medioPago}" -> "${medio}", asignando a EFECTIVO`,
-        );
-        medio = 'EFECTIVO';
-      }
+      // Cada medio cae en su columna del arqueo (Izipay → tarjeta, etc.).
+      medio = grupoCajaDeMedio(medio);
 
       mediosPago[medio as keyof typeof mediosPago] += monto;
     });
@@ -1248,23 +1240,7 @@ export class CajaService {
         .trim();
       const monto = Number(pago.monto || 0);
 
-      // Normalizar nombres de medios de pago para pagos
-      if (medio === 'EFECTIVO' || medio === 'CASH') {
-        medio = 'EFECTIVO';
-      } else if (medio === 'YAPE') {
-        medio = 'YAPE';
-      } else if (medio === 'PLIN') {
-        medio = 'PLIN';
-      } else if (medio === 'TRANSFERENCIA' || medio === 'TRANSFER') {
-        medio = 'TRANSFERENCIA';
-      } else if (medio === 'TARJETA' || medio === 'CARD') {
-        medio = 'TARJETA';
-      } else {
-        console.log(
-          `Medio de pago de pago no reconocido: "${pago.medioPago}" -> "${medio}", asignando a EFECTIVO`,
-        );
-        medio = 'EFECTIVO';
-      }
+      medio = grupoCajaDeMedio(medio);
 
       mediosPago[medio as keyof typeof mediosPago] += monto;
     });
@@ -1947,7 +1923,10 @@ export class CajaService {
         where: {
           empresaId,
           activo: true,
-          medioPagoVinculado: { in: ['YAPE', 'PLIN'] },
+          OR: [
+            { medioPagoVinculado: { in: ['YAPE', 'PLIN'] } },
+            { mediosPagoVinculados: { hasSome: ['YAPE', 'PLIN'] } },
+          ],
         },
         select: {
           id: true,
@@ -1955,6 +1934,7 @@ export class CajaService {
           numeroCuenta: true,
           alias: true,
           medioPagoVinculado: true,
+          mediosPagoVinculados: true,
         },
       }),
     ]);
@@ -1967,10 +1947,10 @@ export class CajaService {
         totalYape: Number(total._sum.montoYape || 0),
         totalPlin: Number(total._sum.montoPlin || 0),
         cuentaYape:
-          cuentasVinculadas.find((c) => c.medioPagoVinculado === 'YAPE') ??
+          cuentasVinculadas.find((c) => vinculadaA(c, 'YAPE')) ??
           null,
         cuentaPlin:
-          cuentasVinculadas.find((c) => c.medioPagoVinculado === 'PLIN') ??
+          cuentasVinculadas.find((c) => vinculadaA(c, 'PLIN')) ??
           null,
       },
     };

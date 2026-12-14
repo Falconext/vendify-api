@@ -158,6 +158,12 @@ export class UpdateEmpresaDto {
   @IsBoolean()
   posExigirCpeMedioPago?: boolean;
 
+  /** Medios adicionales del POS ('IZIPAY LINK', 'NIUBIZ POS'…). Se limpian en el servicio. */
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  mediosPagoExtra?: string[];
+
   @IsOptional()
   @IsObject()
   notaVentaFormatoConfig?: Record<string, { visible?: boolean; size?: number }>;

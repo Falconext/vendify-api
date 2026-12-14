@@ -1,4 +1,6 @@
+import { MEDIOS_VINCULABLES } from '../../common/utils/medios-pago';
 import {
+  IsArray,
   IsBoolean,
   IsIn,
   IsNumber,
@@ -22,8 +24,8 @@ const BANCOS_VALIDOS = [
 ];
 const TIPOS_CUENTA = ['AHORROS', 'CORRIENTE'];
 const MONEDAS = ['PEN', 'USD'];
-// Medios de pago digitales que abonan directo a una cuenta bancaria.
-const MEDIOS_VINCULABLES = ['YAPE', 'PLIN'];
+// Medios de pago digitales que abonan directo a una cuenta bancaria (Yape,
+// Plin, Izipay, Niubiz POS, Mercado Pago, BBVA QR).
 
 export class CreateCuentaBancariaDto {
   @IsString()
@@ -64,6 +66,12 @@ export class CreateCuentaBancariaDto {
   @IsString()
   @IsIn(MEDIOS_VINCULABLES)
   medioPagoVinculado?: string;
+
+  /** Todos los medios que abonan en esta cuenta. Reemplaza a `medioPagoVinculado`. */
+  @IsOptional()
+  @IsArray()
+  @IsIn(MEDIOS_VINCULABLES, { each: true })
+  mediosPagoVinculados?: string[];
 
   // null quita el saldo inicial; @IsOptional también deja pasar null.
   @IsOptional()
@@ -123,6 +131,12 @@ export class UpdateCuentaBancariaDto {
   @IsString()
   @IsIn(MEDIOS_VINCULABLES)
   medioPagoVinculado?: string | null;
+
+  /** Todos los medios que abonan en esta cuenta. Reemplaza a `medioPagoVinculado`. */
+  @IsOptional()
+  @IsArray()
+  @IsIn(MEDIOS_VINCULABLES, { each: true })
+  mediosPagoVinculados?: string[];
 
   // null quita el saldo inicial; @IsOptional también deja pasar null.
   @IsOptional()

@@ -1,3 +1,4 @@
+import { CODIGOS_MEDIOS_EXTRA } from '../common/utils/medios-pago';
 /**
  * Corregir el método de pago de una nota ya cobrada (pedido MEDICA DEL SUR
  * 2026-11-04: NV01-169 se registró con el método equivocado).
@@ -8,8 +9,9 @@
  * cambie de medio, sacando el cobro del turno en que entró.
  */
 
-export const MEDIOS_CORREGIBLES = ['EFECTIVO', 'YAPE', 'PLIN', 'TRANSFERENCIA', 'TARJETA'];
-export const MEDIOS_CON_CUENTA = ['YAPE', 'PLIN', 'TRANSFERENCIA'];
+export const MEDIOS_CORREGIBLES = ['EFECTIVO', 'YAPE', 'PLIN', 'TRANSFERENCIA', 'TARJETA', ...CODIGOS_MEDIOS_EXTRA];
+// Los adicionales (Izipay, Niubiz, Mercado Pago, BBVA QR) abonan en una cuenta.
+export const MEDIOS_CON_CUENTA = ['YAPE', 'PLIN', 'TRANSFERENCIA', ...CODIGOS_MEDIOS_EXTRA];
 
 export const normalizarMedio = (m?: string | null) =>
   String(m ?? '')

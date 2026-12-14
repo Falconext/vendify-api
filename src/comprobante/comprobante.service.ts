@@ -1,5 +1,6 @@
 import { normalizarCanalVenta } from './canal-venta';
 import { esEnvioContraentrega } from '../envio-despacho/saldo-contraentrega';
+import { codigoMedioExtra } from '../common/utils/medios-pago';
 import { ventanaTurnoAbierto } from '../caja/turno-abierto';
 import { resolverDespachoAgrupado, selectDespachoAgrupado } from '../envio-despacho/despacho-agrupado';
 import { num, round3 } from '../common/utils/stock';
@@ -4011,7 +4012,7 @@ export class ComprobanteService {
       formaPagoTipo,
       formaPagoMoneda,
       tipoMoneda,
-      medioPago,
+      medioPago: medioPagoRecibido,
       clienteId,
       leyenda,
       detalles,
@@ -4038,6 +4039,10 @@ export class ComprobanteService {
       splitPayments,
       fechaVencimientoCredito,
     } = input;
+    // Los medios nuevos (Izipay, Niubiz, Mercado Pago, BBVA QR) se guardan con su
+    // código ("NIUBIZ POS") como en las notas de venta, para que los reportes no
+    // los separen por cómo se escribió. Los de siempre quedan tal cual.
+    const medioPago = codigoMedioExtra(medioPagoRecibido) ?? medioPagoRecibido;
 
     // Régimen RUS: no puede emitir Facturas (solo Boletas). Guard de defensa en profundidad
     // (el POS ya oculta la opción; esto blinda el endpoint ante llamadas directas).
@@ -6226,9 +6231,11 @@ export class ComprobanteService {
       'TARJETA',
       'MIXTO',
     ];
+    // Izipay, Niubiz, Mercado Pago, BBVA QR: se guardan tal cual. Antes un medio
+    // desconocido se reescribía a EFECTIVO y se sumaba al cajón.
     const medioPagoValido = mediosPermitidos.includes(medioPagoFinal)
       ? medioPagoFinal
-      : 'EFECTIVO';
+      : (codigoMedioExtra(medioPagoFinal) ?? 'EFECTIVO');
 
     // Determinar estado y saldo según tipo de comprobante y condición de pago
     // PRIORIDAD:
@@ -6265,7 +6272,10 @@ export class ComprobanteService {
       saldoInicial = mtoImpVenta;
     }
     // PRIORIDAD 4: medioPago al contado → COMPLETADO
-    else if (pagosAlContado.includes(medioPagoValido)) {
+    else if (
+      pagosAlContado.includes(medioPagoValido) ||
+      codigoMedioExtra(medioPagoValido)
+    ) {
       estadoPagoInicial = 'COMPLETADO' as any;
       saldoInicial = 0;
     }
@@ -7206,9 +7216,11 @@ export class ComprobanteService {
       'TARJETA',
       'MIXTO',
     ];
+    // Izipay, Niubiz, Mercado Pago, BBVA QR: se guardan tal cual. Antes un medio
+    // desconocido se reescribía a EFECTIVO y se sumaba al cajón.
     const medioPagoValido = mediosPermitidos.includes(medioPagoFinal)
       ? medioPagoFinal
-      : 'EFECTIVO';
+      : (codigoMedioExtra(medioPagoFinal) ?? 'EFECTIVO');
     const esCredito = (formaPagoTipo ?? '').toUpperCase() === 'CREDITO';
     const adelantoNorm = adelanto ? Math.max(Number(adelanto), 0) : 0;
 

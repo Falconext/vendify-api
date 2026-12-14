@@ -1,4 +1,8 @@
 import {
+  mediosExtraValidos,
+  mediosVinculablesValidos,
+} from '../common/utils/medios-pago';
+import {
   BadRequestException,
   ForbiddenException,
   forwardRef,
@@ -1327,6 +1331,8 @@ export class EmpresaService {
       }
       if (dto.posExigirCpeMedioPago !== undefined)
         updateData.posExigirCpeMedioPago = Boolean(dto.posExigirCpeMedioPago);
+      if (dto.mediosPagoExtra !== undefined)
+        updateData.mediosPagoExtra = mediosExtraValidos(dto.mediosPagoExtra);
       if (dto.cuentaDetraccionBN !== undefined)
         updateData.cuentaDetraccionBN = dto.cuentaDetraccionBN;
       if (dto.fechaActivacion !== undefined)
@@ -3066,36 +3072,75 @@ export class EmpresaService {
   }
 
   /**
-   * Máximo una cuenta ACTIVA por medio digital (YAPE/PLIN) por empresa: es la
-   * cuenta a la que ese medio abona automáticamente, tener dos sería ambiguo.
+   * Máximo una cuenta ACTIVA por medio digital por empresa: es la cuenta a la
+   * que ese medio abona automáticamente, tener dos sería ambiguo.
    */
-  private async validarMedioVinculadoUnico(
+  private async validarMediosVinculadosUnicos(
     empresaId: number,
-    medioPagoVinculado: string,
+    medios: string[],
     excludeCuentaId?: number,
   ) {
-    const existente = await this.prisma.cuentaBancaria.findFirst({
+    if (medios.length === 0) return;
+    const otras = await this.prisma.cuentaBancaria.findMany({
       where: {
         empresaId,
-        medioPagoVinculado,
         activo: true,
         ...(excludeCuentaId ? { id: { not: excludeCuentaId } } : {}),
+        OR: [
+          { mediosPagoVinculados: { hasSome: medios } },
+          { medioPagoVinculado: { in: medios } },
+        ],
       },
-      select: { banco: true, numeroCuenta: true, alias: true },
+      select: {
+        banco: true,
+        numeroCuenta: true,
+        alias: true,
+        medioPagoVinculado: true,
+        mediosPagoVinculados: true,
+      },
     });
-    if (existente) {
-      const nombre =
-        existente.alias || `${existente.banco} · ${existente.numeroCuenta}`;
+    for (const otra of otras) {
+      const choca = medios.find(
+        (m) =>
+          otra.mediosPagoVinculados.includes(m) ||
+          otra.medioPagoVinculado === m,
+      );
+      if (!choca) continue;
+      const nombre = otra.alias || `${otra.banco} · ${otra.numeroCuenta}`;
       throw new BadRequestException(
-        `${medioPagoVinculado} ya está vinculado a la cuenta "${nombre}". Desvincúlala primero si quieres cambiarlo.`,
+        `${choca} ya está vinculado a la cuenta "${nombre}". Desvincúlalo primero si quieres cambiarlo.`,
       );
     }
   }
 
-  async crearCuentaBancaria(empresaId: number, dto: CreateCuentaBancariaDto) {
-    if (dto.medioPagoVinculado) {
-      await this.validarMedioVinculadoUnico(empresaId, dto.medioPagoVinculado);
+  /**
+   * La lista de medios que quedará en la cuenta. Un cliente viejo (la app
+   * móvil) solo manda `medioPagoVinculado` (Yape o Plin): se cambia ese y se
+   * conservan los demás (Izipay, Niubiz…) para no borrarlos sin querer.
+   */
+  private mediosVinculadosDe(
+    dto: { mediosPagoVinculados?: string[]; medioPagoVinculado?: string | null },
+    actuales: string[] = [],
+  ): string[] | undefined {
+    if (dto.mediosPagoVinculados !== undefined) {
+      return mediosVinculablesValidos(dto.mediosPagoVinculados);
     }
+    if (dto.medioPagoVinculado === undefined) return undefined;
+    const sinBilletera = actuales.filter((m) => m !== 'YAPE' && m !== 'PLIN');
+    return mediosVinculablesValidos([
+      ...(dto.medioPagoVinculado ? [dto.medioPagoVinculado] : []),
+      ...sinBilletera,
+    ]);
+  }
+
+  /** El campo viejo sigue lleno para quien todavía lo lee: Yape o Plin, si hay. */
+  private medioVinculadoCompat(medios: string[]): string | null {
+    return medios.find((m) => m === 'YAPE' || m === 'PLIN') ?? null;
+  }
+
+  async crearCuentaBancaria(empresaId: number, dto: CreateCuentaBancariaDto) {
+    const medios = this.mediosVinculadosDe(dto) ?? [];
+    await this.validarMediosVinculadosUnicos(empresaId, medios);
     return this.prisma.cuentaBancaria.create({
       data: {
         empresaId,
@@ -3107,7 +3152,8 @@ export class EmpresaService {
         moneda: dto.moneda ?? 'PEN',
         alias: dto.alias ?? null,
         mostrarEnCotizacion: dto.mostrarEnCotizacion ?? true,
-        medioPagoVinculado: dto.medioPagoVinculado ?? null,
+        mediosPagoVinculados: medios,
+        medioPagoVinculado: this.medioVinculadoCompat(medios),
         ...datosSaldoInicial(dto),
       },
     });
@@ -3125,10 +3171,18 @@ export class EmpresaService {
     if (cuenta.empresaId !== empresaId)
       throw new BadRequestException('La cuenta no pertenece a tu empresa');
 
-    if (dto.medioPagoVinculado) {
-      await this.validarMedioVinculadoUnico(
+    const actuales = cuenta.mediosPagoVinculados.length
+      ? cuenta.mediosPagoVinculados
+      : cuenta.medioPagoVinculado
+        ? [cuenta.medioPagoVinculado]
+        : [];
+    const medios = this.mediosVinculadosDe(dto, actuales);
+    // Reactivar una cuenta también puede chocar con otra que tomó su medio.
+    const quedaActiva = dto.activo ?? cuenta.activo;
+    if (quedaActiva && (medios !== undefined || dto.activo === true)) {
+      await this.validarMediosVinculadosUnicos(
         empresaId,
-        dto.medioPagoVinculado,
+        medios ?? actuales,
         id,
       );
     }
@@ -3149,8 +3203,9 @@ export class EmpresaService {
         ...(dto.mostrarEnCotizacion !== undefined && {
           mostrarEnCotizacion: dto.mostrarEnCotizacion,
         }),
-        ...(dto.medioPagoVinculado !== undefined && {
-          medioPagoVinculado: dto.medioPagoVinculado,
+        ...(medios !== undefined && {
+          mediosPagoVinculados: medios,
+          medioPagoVinculado: this.medioVinculadoCompat(medios),
         }),
         ...datosSaldoInicial(dto),
       },

@@ -1,3 +1,4 @@
+import { grupoCajaDeMedio } from '../common/utils/medios-pago';
 /**
  * Depositar el efectivo de caja repartido entre varias cuentas.
  *
@@ -52,8 +53,7 @@ export function validarReparto(
 
 /** Normaliza el texto de medio de pago como lo hace el arqueo del turno. */
 export function esEfectivo(medioPago?: string | null): boolean {
-  const m = (medioPago || 'EFECTIVO').toString().toUpperCase().trim();
-  return !['YAPE', 'PLIN', 'TRANSFERENCIA', 'TRANSFER', 'TARJETA', 'CARD'].includes(m);
+  return grupoCajaDeMedio(medioPago) === 'EFECTIVO';
 }
 
 /**
