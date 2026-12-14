@@ -1,5 +1,7 @@
 import { BadRequestException, HttpException, Injectable, Logger, Optional } from '@nestjs/common';
 import { esCaidaDelCourier, esEstadoDeCaida, excepcionCaida, mensajeCaida, SaludCourier, TIMEOUT_COURIER_MS } from '../common/couriers/disponibilidad-courier';
+import { SondeoCourier } from '../common/couriers/sondeo-courier';
+import { MathyuClient } from '../common/couriers/mathyu.client';
 import { guardarAgencias, leerAgencias, agenciaDesdeEtiqueta } from '../common/couriers/respaldo-agencias';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -132,10 +134,28 @@ export class ShalomLatService {
 
   /** Salud del intermediario (ver disponibilidad-courier.ts). */
   private readonly salud = new SaludCourier();
+  /** Intermediario principal desde el 20-11 (mathyu.client.ts); .lat queda de respaldo. */
+  private readonly mathyu = new MathyuClient();
 
   /** ¿Está caído? Para avisarlo en el panel. */
   estadoServicio() {
     return this.salud.estado();
+  }
+
+  /** Sondeo para el aviso del panel (sondeo-courier.ts). */
+  private readonly sondeo = new SondeoCourier(() => this.baseUrl);
+  private readonly sondeoMathyu = new SondeoCourier(() => this.mathyu.baseUrl);
+  /** Shalom está "caído" para el panel solo si no responde ninguno de los dos intermediarios. */
+  async revisarDisponibilidad() {
+    const lat = await this.sondeo.revisar();
+    if (!lat.caido || !this.mathyu.activo) return lat;
+    const m = await this.sondeoMathyu.revisar();
+    return m.caido ? lat : { caido: false, desde: null, revisadoEn: m.revisadoEn };
+  }
+
+  /** El intermediario principal (Mathyu), para crear guías y bajar documentos desde ShalomService. */
+  get mathyuCliente(): MathyuClient {
+    return this.mathyu;
   }
 
   private readonly logger = new Logger(ShalomLatService.name);
@@ -297,6 +317,23 @@ export class ShalomLatService {
         total: this.agenciasCache.length,
       };
     }
+    // Mathyu primero (intermediario principal desde el 20-11): lista completa
+    // con code = ter_id. Si no responde, se sigue con .lat y sus respaldos.
+    if (this.mathyu.activo) {
+      try {
+        const lista = await this.mathyu.agenciasShalom();
+        if (lista.length) {
+          this.agenciasCache = lista;
+          this.lastCacheTime = now;
+          void guardarAgencias(this.prisma, 'SHALOM', lista).catch((e) =>
+            this.logger.warn(`No se guardó el respaldo de agencias Shalom (Mathyu): ${e?.message}`),
+          );
+          return { success: true, data: lista, total: lista.length };
+        }
+      } catch (e: any) {
+        this.logger.warn(`Mathyu no respondió agencias Shalom (${e?.message}); se intenta con .lat`);
+      }
+    }
     // Sin key privada se puede usar el listado público (misma forma).
     const path = this.apiKey ? '/agencies' : '/public/agencies';
     try {
@@ -387,6 +424,15 @@ export class ShalomLatService {
     orderCode: string,
     empresaId?: number,
   ): Promise<any> {
+    // Mathyu primero; si no responde, .lat. Sin `ose_id` en la respuesta de
+    // Mathyu: ese dato queda guardado en el despacho al crear la guía.
+    if (this.mathyu.activo) {
+      try {
+        return await this.mathyu.trackShalom(orderNumber, orderCode);
+      } catch (e: any) {
+        this.logger.warn(`Mathyu no respondió /track ${orderNumber} (${e?.message}); se intenta con .lat`);
+      }
+    }
     try {
       const raw = await this.obtenerTrackingRaw(orderNumber, orderCode, empresaId);
       // Verificado con orden real: la API devuelve

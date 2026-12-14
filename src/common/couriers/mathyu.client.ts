@@ -1,0 +1,291 @@
+import { Logger } from '@nestjs/common';
+import { esEstadoDeCaida } from './disponibilidad-courier';
+
+/**
+ * Mathyu's Solutions (apis.mathyusolutions.com): intermediario principal de
+ * Shalom y Olva desde el 20-11.
+ *
+ * El 19-11 api.shalom-api.lat y api.olva-api.lat estuvieron caídos el día
+ * entero mientras Shalom y Olva funcionaban, y Krezka se quedó sin agencias,
+ * rastreo ni guías. Mathyu lee los couriers por su cuenta: probado esa noche
+ * con guías reales (crear en 3 s, rótulo y ticket correctos, rastreo al
+ * instante) mientras .lat seguía caído. Por eso va primero; .lat queda de
+ * respaldo en todo (shalom-lat.service.ts, olva-api.service.ts).
+ *
+ * Una key por producto (MATHYU_SHALOM_API_KEY, MATHYU_OLVA_API_KEY); una key
+ * "de todas las APIs" puede ir en MATHYU_API_KEY para los dos. Sin key de un
+ * producto, ese producto sigue solo por .lat.
+ *
+ * Cuenta Shalom Pro: Mathyu guarda UNA cuenta de pro.shalom.pe por key
+ * (`PUT /shalom/pro/account`), no una por negocio como las "instancias" de
+ * .lat. Como cada negocio tiene su propia cuenta, antes de crear una guía o
+ * bajar un documento se conecta la cuenta de ese negocio, y todo eso pasa en
+ * fila (una operación a la vez) para que dos negocios a la vez no se crucen.
+ */
+export const MATHYU_BASE_URL_DEFAULT = 'https://mathyu-apis-vzuxpxsama-rj.a.run.app/v1';
+/** El primer rastreo de una guía les toma ~14 s (van a Shalom en vivo). */
+export const TIMEOUT_MATHYU_MS = 25_000;
+/** Crear una guía tomó 3 s en las pruebas; se deja holgura por si Shalom se pone lento. */
+export const TIMEOUT_GUIA_MATHYU_MS = 90_000;
+
+export type ProductoMathyu = 'shalom' | 'olva';
+
+export interface MathyuAgenciaShalom {
+  code: string;
+  name: string;
+  department: string;
+  province: string;
+  district: string;
+  address?: string;
+  ubigeo?: string;
+  latitude?: number;
+  longitude?: number;
+  airService?: boolean;
+  receivesShipments?: boolean;
+  sendsShipments?: boolean;
+}
+
+export interface MathyuTracking {
+  carrier: string;
+  trackingNumber: string;
+  status: string;
+  delivered: boolean;
+  deliveredAt: string | null;
+  destination?: string | null;
+  events: { status: string; rawStatus: string; at: string; location?: string }[];
+}
+
+export interface CredencialesPro {
+  email: string;
+  password: string;
+}
+
+/** Tamaños que acepta `POST /shalom/shipments` (los validó el 20-11). */
+export type PaqueteMathyu = 'envelope' | 'xxs' | 'xs' | 's' | 'm' | 'l';
+
+export interface GuiaShalomInput {
+  origin: string;
+  destination: string;
+  package: PaqueteMathyu;
+  payer: 'sender' | 'recipient';
+  quantity?: number;
+  air?: boolean;
+  /** Clave de retiro de 4 dígitos. Si no va, Mathyu genera una. */
+  securityCode?: string;
+  recipient: {
+    document: string;
+    name: string;
+    paternalSurname: string;
+    maternalSurname?: string;
+    phone: string;
+  };
+}
+
+/** Respuesta real de `POST /shalom/shipments` (guía 104643741, 20-11). */
+export interface GuiaShalomCreada {
+  orderNumber: string;
+  series?: string;
+  orderCode: string;
+  securityCode?: string;
+  oseId: string;
+  price?: number;
+  currency?: string;
+  service?: string;
+  package?: string;
+  quantity?: number;
+  payer?: string;
+  origin?: { code: string; name: string };
+  destination?: { code: string; name: string };
+}
+
+/** Tamaño del despacho (SOBRE|XXS|XS|S|M|L) → tamaño de Mathyu. */
+export function paqueteMathyu(tamanoKey: string | null | undefined): PaqueteMathyu {
+  const k = String(tamanoKey ?? '').toUpperCase();
+  if (k === 'SOBRE') return 'envelope';
+  if (k === 'XXS' || k === 'XS' || k === 'S' || k === 'M' || k === 'L') return k.toLowerCase() as PaqueteMathyu;
+  return 'xs';
+}
+
+/** La forma de agencia que usa el resto del sistema (ShalomAgencia de shalom-lat.service). */
+export function agenciaShalomDesdeMathyu(a: MathyuAgenciaShalom) {
+  const limpio = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim();
+  const nombre = limpio(a.name);
+  const dep = limpio(a.department);
+  const prov = limpio(a.province);
+  return {
+    terId: String(a.code ?? ''),
+    nombre,
+    departamento: dep,
+    provincia: prov,
+    distrito: limpio(a.district),
+    estado: a.receivesShipments === false ? 'INACTIVO' : 'ACTIVO',
+    aereo: Boolean(a.airService),
+    label: [nombre, prov, dep].filter(Boolean).join(' - '),
+    nombreAnterior: nombre,
+    labelAnterior: [nombre, prov, dep].filter(Boolean).join(' - '),
+    direccion: a.address ? limpio(a.address) : undefined,
+    latitud: a.latitude != null ? String(a.latitude) : undefined,
+    longitud: a.longitude != null ? String(a.longitude) : undefined,
+  };
+}
+
+/**
+ * Mathyu devuelve una lista de eventos ({ rawStatus: registrado|origen|transito|
+ * destino|entregado, at }); el sistema espera la forma de .lat: `statuses.data`
+ * con una entrada { fecha } por etapa y `search.data.entregado`
+ * (derivarEstadoShalom y ShalomTrackingModal leen eso). Sin `ose_id`: ese
+ * dato ya queda guardado en el despacho al crear la guía.
+ */
+export function trackingShalomDesdeMathyu(raw: MathyuTracking) {
+  const etapas: Record<string, { fecha: string }> = {};
+  for (const ev of raw?.events ?? []) {
+    const etapa = String(ev.rawStatus ?? '').toLowerCase();
+    if (!etapa) continue;
+    // Si una etapa viene repetida, se queda la fecha más reciente.
+    if (!etapas[etapa] || ev.at > etapas[etapa].fecha) etapas[etapa] = { fecha: ev.at };
+  }
+  const entregado = Boolean(raw?.delivered) || Boolean(etapas.entregado);
+  if (entregado && !etapas.entregado && raw?.deliveredAt) etapas.entregado = { fecha: raw.deliveredAt };
+  const search = { success: true, data: { entregado, fuente: 'mathyu' } };
+  const statuses = { success: true, data: etapas };
+  return { success: true, search, statuses, order: search.data, ose_id: null, respaldo: 'mathyu' as const };
+}
+
+export class MathyuClient {
+  private readonly logger = new Logger(MathyuClient.name);
+  /** Correo de la cuenta Shalom Pro que Mathyu tiene conectada ahora (null = no se sabe). */
+  private cuentaProConectada: string | null = null;
+  /** Fila de operaciones que dependen de la cuenta conectada. */
+  private fila: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private readonly pedir: (url: string, init: RequestInit) => Promise<Response> = (u, i) => fetch(u, i),
+  ) {}
+
+  key(producto: ProductoMathyu): string {
+    const propia = producto === 'shalom' ? process.env.MATHYU_SHALOM_API_KEY : process.env.MATHYU_OLVA_API_KEY;
+    return propia || process.env.MATHYU_API_KEY || '';
+  }
+
+  /** ¿Hay key para ese producto? Sin key, ese producto sigue solo por .lat. */
+  activoPara(producto: ProductoMathyu): boolean {
+    return Boolean(this.key(producto));
+  }
+  get activo(): boolean {
+    return this.activoPara('shalom');
+  }
+
+  get baseUrl(): string {
+    return (process.env.MATHYU_BASE_URL ?? MATHYU_BASE_URL_DEFAULT).replace(/\/$/, '');
+  }
+
+  private async request(
+    producto: ProductoMathyu,
+    method: string,
+    path: string,
+    body?: object,
+    timeoutMs = TIMEOUT_MATHYU_MS,
+  ): Promise<Response> {
+    const res = await this.pedir(`${this.baseUrl}${path}`, {
+      method,
+      headers: { 'x-api-key': this.key(producto), 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(timeoutMs),
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      let mensaje = '';
+      let detalles: any[] = [];
+      try {
+        const cuerpo = JSON.parse(text);
+        mensaje = cuerpo?.message || '';
+        detalles = Array.isArray(cuerpo?.errors) ? cuerpo.errors : [];
+      } catch { /* no-JSON */ }
+      // Los 400 de validación traen el detalle por campo: eso es lo útil.
+      const porCampo = detalles.map((d) => d?.message).filter(Boolean).join('; ');
+      const err: any = new Error(porCampo || mensaje || `Mathyu respondió ${res.status}`);
+      err.mathyuStatus = res.status;
+      err.courierCaido = esEstadoDeCaida(res.status);
+      throw err;
+    }
+    return res;
+  }
+
+  private async json<T>(producto: ProductoMathyu, method: string, path: string, body?: object, timeoutMs?: number): Promise<T> {
+    const res = await this.request(producto, method, path, body, timeoutMs);
+    return (await res.json()) as T;
+  }
+
+  // ─── Shalom: solo lectura ──────────────────────────────────────────────────
+
+  /** Lista completa de agencias Shalom (570 el 19-11), con el mismo `code` = ter_id de Shalom. */
+  async agenciasShalom() {
+    const raw = await this.json<MathyuAgenciaShalom[] | { data: MathyuAgenciaShalom[] }>('shalom', 'GET', '/shalom/agencies');
+    const items = Array.isArray(raw) ? raw : (raw?.data ?? []);
+    this.logger.log(`Mathyu: ${items.length} agencias Shalom`);
+    return items.map(agenciaShalomDesdeMathyu);
+  }
+
+  /** Rastreo de una guía Shalom por número + código de orden. */
+  async trackShalom(orderNumber: string, orderCode: string) {
+    const raw = await this.json<MathyuTracking>('shalom', 'POST', '/shalom/track', { orderNumber, orderCode });
+    return trackingShalomDesdeMathyu(raw);
+  }
+
+  // ─── Shalom Pro: cuenta del negocio ────────────────────────────────────────
+
+  /**
+   * Corre `fn` con la cuenta Shalom Pro del negocio conectada en Mathyu. Las
+   * operaciones van en fila: si dos negocios piden guía a la vez, la segunda
+   * espera a que termine la primera y recién se cambia la cuenta.
+   */
+  private conCuenta<T>(creds: CredencialesPro, fn: () => Promise<T>): Promise<T> {
+    const turno = this.fila.then(async () => {
+      if (this.cuentaProConectada?.toLowerCase() !== creds.email.toLowerCase()) {
+        await this.json('shalom', 'PUT', '/shalom/pro/account', { email: creds.email, password: creds.password }, TIMEOUT_GUIA_MATHYU_MS);
+        this.cuentaProConectada = creds.email;
+        this.logger.log(`Mathyu: cuenta Shalom Pro conectada (${creds.email.replace(/(.{2}).+(@.+)/, '$1***$2')})`);
+      }
+      try {
+        return await fn();
+      } catch (e: any) {
+        // Si Mathyu dice que no hay cuenta conectada, la próxima vuelve a conectarla.
+        if (e?.mathyuStatus === 404 && /conecta tu cuenta/i.test(String(e?.message))) this.cuentaProConectada = null;
+        throw e;
+      }
+    });
+    // La fila sigue aunque este turno falle.
+    this.fila = turno.catch(() => undefined);
+    return turno;
+  }
+
+  /** Crea una guía real en la cuenta Shalom Pro del negocio. */
+  crearGuiaShalom(creds: CredencialesPro, input: GuiaShalomInput): Promise<GuiaShalomCreada> {
+    return this.conCuenta(creds, () =>
+      this.json<GuiaShalomCreada>('shalom', 'POST', '/shalom/shipments', input, TIMEOUT_GUIA_MATHYU_MS),
+    );
+  }
+
+  /** Rótulo (`label`) o ticket (`ticket`) en PDF de una guía creada por Mathyu. */
+  documentoShalom(creds: CredencialesPro, oseId: string, tipo: 'label' | 'ticket'): Promise<{ buffer: Buffer; contentType: string }> {
+    return this.conCuenta(creds, async () => {
+      const res = await this.request('shalom', 'GET', `/shalom/shipments/${encodeURIComponent(oseId)}/${tipo}`, undefined, TIMEOUT_GUIA_MATHYU_MS);
+      return { buffer: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get('content-type') || 'application/pdf' };
+    });
+  }
+
+  // ─── Olva: solo lectura ────────────────────────────────────────────────────
+
+  /** Agencias Olva en crudo: traen los mismos nombres de campo que .lat (code, name, department…). */
+  async agenciasOlvaCrudas(): Promise<any[]> {
+    const raw = await this.json<any>('olva', 'GET', '/olva/agencies');
+    const items: any[] = Array.isArray(raw) ? raw : (raw?.data ?? []);
+    this.logger.log(`Mathyu: ${items.length} agencias Olva`);
+    return items;
+  }
+
+  /** Rastreo Olva en crudo: misma forma que .lat ({ status, events[], deliveredAt… }). */
+  trackOlvaCrudo(orderNumber: string, orderCode?: string): Promise<any> {
+    return this.json<any>('olva', 'POST', '/olva/track', { orderNumber, ...(orderCode ? { orderCode } : {}) });
+  }
+}

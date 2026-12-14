@@ -57,6 +57,7 @@ import { VentasModule } from './ventas/ventas.module';
 import { ShalomModule } from './shalom/shalom.module';
 import { OlvaModule } from './olva/olva.module';
 import { SyncMovilModule } from './sync-movil/sync-movil.module';
+import { CouriersModule } from './couriers/couriers.module';
 import { VehiculoModule } from './vehiculo/vehiculo.module';
 import { ContratoVehicularModule } from './contrato-vehicular/contrato-vehicular.module';
 import { TipoCambioModule } from './tipo-cambio/tipo-cambio.module';
@@ -121,6 +122,7 @@ import { AgendaModule } from './agenda/agenda.module';
     ShalomModule,
     OlvaModule,
     SyncMovilModule,
+    CouriersModule,
     VehiculoModule,
     ContratoVehicularModule,
     TipoCambioModule,

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ForbiddenException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -22,6 +23,7 @@ import { destinatarioNoCuadra } from './destinatario-guia';
 import { destinoDelEnvio } from '../envio-despacho/destino-envio';
 import { lineasDelRotulo } from './rotulo-datos';
 import { esCaidaDelCourier, excepcionCaida } from '../common/couriers/disponibilidad-courier';
+import { paqueteMathyu } from '../common/couriers/mathyu.client';
 import { limpiarPendiente, marcarPendiente } from '../common/couriers/guia-pendiente';
 
 export type { ShalomAgencia, ShalomOrderInput } from './shalom-lat.service';
@@ -198,6 +200,10 @@ export class ShalomService {
     return this.lat.estadoServicio();
   }
 
+  revisarDisponibilidad() {
+    return this.lat.revisarDisponibilidad();
+  }
+
   async getAgencias(_empresaId?: number) {
     return this.lat.getAgencias();
   }
@@ -211,12 +217,52 @@ export class ShalomService {
   }
 
 
+  /**
+   * Documento por Mathyu (rótulo o ticket) cuando el negocio tiene sus
+   * credenciales Shalom Pro y la guía tiene `ose_id` (el que da Mathyu al
+   * crearla, o el que .lat haya resuelto). Si no se puede, null y se sigue por .lat.
+   */
+  private async documentoPorMathyu(
+    tipo: 'label' | 'ticket',
+    orderNumber: string,
+    orderCode: string,
+    empresaId: number,
+    oseId?: number | string,
+  ): Promise<{ buffer: Buffer; contentType: string } | null> {
+    if (!this.lat.mathyuCliente?.activo) return null;
+    const empresa = await this.prisma.empresa.findUnique({
+      where: { id: empresaId },
+      select: { shalomEmail: true, shalomPassword: true },
+    });
+    const creds = empresa ? this.credencialesPro(empresa) : null;
+    if (!creds) return null;
+    let ose = /^\d+$/.test(String(oseId ?? '')) ? String(oseId) : null;
+    if (!ose) {
+      const envio = await this.prisma.envioDespacho.findFirst({
+        where: { nroOrden: orderNumber, claveOrden: orderCode, comprobante: { empresaId } },
+        select: { shalomOseId: true },
+      });
+      ose = envio?.shalomOseId ?? null;
+    }
+    if (!ose) return null;
+    try {
+      return await this.lat.mathyuCliente.documentoShalom(creds, ose, tipo);
+    } catch (e: any) {
+      this.logger.warn(`Mathyu no entregó ${tipo} de ${orderNumber} (${e?.message}); se intenta con .lat`);
+      return null;
+    }
+  }
+
   async ticketImage(
     orderNumber: string,
     orderCode: string,
     empresaId?: number,
     oseId?: number | string,
   ): Promise<{ buffer: Buffer; contentType: string }> {
+    if (empresaId) {
+      const m = await this.documentoPorMathyu('ticket', orderNumber, orderCode, empresaId, oseId);
+      if (m) return m;
+    }
     const empresa = empresaId
       ? await this.prisma.empresa.findUnique({
           where: { id: empresaId },
@@ -238,6 +284,10 @@ export class ShalomService {
     empresaId?: number,
     _oseId?: number | string,
   ): Promise<{ buffer: Buffer; contentType: string }> {
+    if (empresaId) {
+      const m = await this.documentoPorMathyu('label', orderNumber, orderCode, empresaId, _oseId);
+      if (m) return m;
+    }
     // Igual que el comprobante, exige `instanceId` en el querystring: sin él
     // responde 400 "querystring must have required property 'instanceId'".
     const empresa = empresaId
@@ -653,6 +703,13 @@ export class ShalomService {
     return empresa;
   }
 
+  /** Correo y contraseña de Shalom Pro del negocio, si están completos. */
+  private credencialesPro(empresa: { shalomEmail?: string | null; shalomPassword?: string | null }) {
+    const email = String(empresa?.shalomEmail ?? '').trim();
+    const password = String(empresa?.shalomPassword ?? '');
+    return email && password ? { email, password } : null;
+  }
+
   /** Estado de la conexión, sin exponer nunca la contraseña. */
   async getInstancia(empresaId?: number) {
     // ADMIN_SISTEMA y sesiones sin empresa: la sección simplemente no aplica.
@@ -1062,7 +1119,11 @@ export class ShalomService {
     dto: CrearGuiaDto = {},
   ) {
     const empresa = await this.empresaConShalomPro(empresaId);
-    if (!empresa.shalomInstanceId) {
+    // Con Mathyu alcanza con el correo y la contraseña de Shalom Pro guardados;
+    // la "instancia" solo la necesita .lat.
+    const credsPro = this.credencialesPro(empresa);
+    const porMathyu = Boolean(this.lat.mathyuCliente?.activo && credsPro);
+    if (!empresa.shalomInstanceId && !porMathyu) {
       throw new BadRequestException(
         'Conecta tu cuenta Shalom Pro antes de generar guías.',
       );
@@ -1202,7 +1263,7 @@ export class ShalomService {
     const fijo = tamanoPorId(tipoProducto);
     if (fijo) {
       tamano = TARIFA_POR_TAMANO[fijo.key];
-    } else if (tipoProducto > 0) {
+    } else if (tipoProducto > 0 && empresa.shalomInstanceId) {
       // Id del catálogo por cuenta: se pregunta al proveedor solo para saber a
       // qué tamaño corresponde; si falla, se sigue con el default.
       try {
@@ -1225,18 +1286,6 @@ export class ShalomService {
     }
     const tamanoKey = Object.keys(TARIFA_POR_TAMANO).find((k) => TARIFA_POR_TAMANO[k] === tamano) ?? 'XS';
 
-    // Flete cotizado para ese tamaño y ruta: se guarda en el despacho para
-    // mostrarlo (resumen, WhatsApp al cliente, rótulo). Si la cotización falla
-    // la guía se crea igual.
-    let fleteCotizado: number | null = null;
-    try {
-      const q = await this.lat.quote(Number(origen.terId), Number(destino.terId));
-      const precio = Number((q?.data?.tariff ?? q?.tariff ?? {})[tamano.tarifaKey]);
-      if (Number.isFinite(precio) && precio > 0) fleteCotizado = precio;
-    } catch (e: any) {
-      this.logger.warn(`No se pudo cotizar el flete del comprobante ${comprobanteId}: ${e?.message}`);
-    }
-
     // Clave de retiro (4 dígitos que presenta el destinatario en agencia). Si no
     // se manda, el proveedor reutiliza la última clave de la cuenta Shalom Pro y
     // Shalom la rechaza con "No puede usar la clave del día anterior" — así se
@@ -1250,6 +1299,77 @@ export class ShalomService {
       dto.clave ?? (envio.nroOrden ? null : envio.claveEnvio),
     );
 
+    // ── Mathyu primero (intermediario principal desde el 20-11) ─────────────
+    // Crea la guía en la cuenta Shalom Pro del negocio y devuelve de una vez el
+    // N° de orden, el código, la clave de retiro, el ose_id y el precio. Si
+    // Mathyu rechaza los datos (400) se avisa tal cual y NO se reintenta por
+    // .lat: Shalom ya dijo que no. Si Mathyu no responde, tampoco se pasa a
+    // .lat en el mismo intento (la guía pudo quedar creada): queda pendiente y
+    // el reintento de los 10 minutos decide.
+    if (porMathyu && credsPro) {
+      try {
+        const creada = await this.lat.mathyuCliente.crearGuiaShalom(credsPro, {
+          origin: String(origen.terId),
+          destination: String(destino.terId),
+          package: paqueteMathyu(tamanoKey),
+          payer: 'sender',
+          quantity: Number(envio.nroPaquetes) > 0 ? Number(envio.nroPaquetes) : 1,
+          air: false,
+          securityCode: clave,
+          recipient: {
+            document: dni,
+            name: partes.nombres,
+            paternalSurname: partes.apellidoPaterno,
+            maternalSurname: partes.apellidoMaterno || undefined,
+            phone: String(digitos),
+          },
+        });
+        if (!creada?.orderNumber) {
+          throw new BadRequestException('Shalom no devolvió el N° de orden de la guía.');
+        }
+        const precio = Number(creada.price);
+        const actualizado = await this.prisma.envioDespacho.update({
+          where: { id: envio.id },
+          data: {
+            nroOrden: String(creada.orderNumber),
+            ...(creada.orderCode ? { claveOrden: String(creada.orderCode) } : {}),
+            claveEnvio: String(creada.securityCode || clave),
+            ...(creada.oseId ? { shalomOseId: String(creada.oseId) } : {}),
+            shalomAgenciaDestinoId: destino.terId,
+            shalomGuiaCreadaEn: new Date(),
+            shalomTamano: tamanoKey,
+            ...(Number.isFinite(precio) && precio > 0 ? { shalomFleteCotizado: precio } : {}),
+          },
+          select: { id: true, nroOrden: true, claveOrden: true, claveEnvio: true, shalomGuiaCreadaEn: true },
+        });
+        this.logger.log(`Guía Shalom ${creada.orderNumber} creada por Mathyu para el comprobante ${comprobanteId}`);
+        return { ...actualizado, respuesta: creada, proveedor: 'mathyu' };
+      } catch (error: any) {
+        if (error instanceof HttpException) throw error;
+        if (error?.courierCaido || error?.mathyuStatus == null) {
+          // Sin respuesta o 5xx: se trata como caída (guía pendiente).
+          this.logger.warn(`Mathyu no respondió al crear la guía del comprobante ${comprobanteId}: ${error?.message}`);
+          throw excepcionCaida('SHALOM', 'La guía quedó pendiente y se reintenta sola.');
+        }
+        // 4xx: Shalom (vía Mathyu) rechazó los datos.
+        this.logger.error(`Mathyu rechazó la guía del comprobante ${comprobanteId}: ${error?.message}`);
+        throw new BadRequestException(`Shalom rechazó el envío: ${error?.message}`);
+      }
+    }
+
+    // Flete cotizado para ese tamaño y ruta: se guarda en el despacho para
+    // mostrarlo (resumen, WhatsApp al cliente, rótulo). Si la cotización falla
+    // la guía se crea igual.
+    let fleteCotizado: number | null = null;
+    try {
+      const q = await this.lat.quote(Number(origen.terId), Number(destino.terId));
+      const precio = Number((q?.data?.tariff ?? q?.tariff ?? {})[tamano.tarifaKey]);
+      if (Number.isFinite(precio) && precio > 0) fleteCotizado = precio;
+    } catch (e: any) {
+      this.logger.warn(`No se pudo cotizar el flete del comprobante ${comprobanteId}: ${e?.message}`);
+    }
+
+
     // La declaración jurada solo la acepta Shalom cuando la cuenta Shalom Pro
     // que envía es de una persona natural; a una empresa (TIENDA MINERA SAC,
     // 21-10) le rechaza la guía con "La declaración jurada solo es para
@@ -1261,9 +1381,14 @@ export class ShalomService {
     // a la forma vieja, los reintentos de abajo nunca corrían (TIENDA MINERA,
     // 10-11). Se guarda la excepción original para lanzarla tal cual si
     // ningún reintento la salva.
+    // Camino .lat: sí o sí con instancia (si no hay, ya se avisó arriba).
+    const instanceId = empresa.shalomInstanceId;
+    if (!instanceId) {
+      throw new BadRequestException('Conecta tu cuenta Shalom Pro antes de generar guías.');
+    }
     const registrar = (claveRetiro: string): Promise<any> =>
       this.lat.createOrder({
-        instanceId: empresa.shalomInstanceId!,
+        instanceId,
         origen: Number(origen.terId),
         destino: Number(destino.terId),
         documento: dni,
@@ -1365,7 +1490,7 @@ export class ShalomService {
     // en cuanto falte cualquiera de las dos, no solo cuando falte claveOrden.
     if (guia.nroOrden && (!guia.claveOrden || !guia.claveEnvio)) {
       const desdePendientes = await this.buscarClaveEnPendientes(
-        empresa.shalomInstanceId,
+        instanceId,
         guia.nroOrden,
       );
       if (desdePendientes) {

@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import { separarGuiaOlva } from './olva.util';
 import { esCaidaDelCourier, esEstadoDeCaida, excepcionCaida, mensajeCaida, SaludCourier, TIMEOUT_COURIER_MS } from '../common/couriers/disponibilidad-courier';
+import { SondeoCourier } from '../common/couriers/sondeo-courier';
+import { MathyuClient } from '../common/couriers/mathyu.client';
 import { guardarAgencias, leerAgencias } from '../common/couriers/respaldo-agencias';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -105,6 +107,23 @@ export class OlvaApiService {
   /** ¿Está caído? Para avisarlo en el panel. */
   estadoServicio() {
     return this.salud.estado();
+  }
+
+  /** Mathyu primero para agencias y rastreo (mathyu.client.ts); .lat de respaldo y para crear envíos. */
+  private readonly mathyu = new MathyuClient();
+  private get mathyuActivo(): boolean {
+    return this.mathyu.activoPara('olva');
+  }
+
+  /** Sondeo para el aviso del panel (sondeo-courier.ts). */
+  private readonly sondeo = new SondeoCourier(() => this.baseUrl);
+  private readonly sondeoMathyu = new SondeoCourier(() => this.mathyu.baseUrl);
+  /** Olva está "caído" para el panel solo si no responde ninguno de los dos intermediarios. */
+  async revisarDisponibilidad() {
+    const lat = await this.sondeo.revisar();
+    if (!lat.caido || !this.mathyuActivo) return lat;
+    const m = await this.sondeoMathyu.revisar();
+    return m.caido ? lat : { caido: false, desde: null, revisadoEn: m.revisadoEn };
   }
 
   private readonly logger = new Logger(OlvaApiService.name);
@@ -294,6 +313,23 @@ export class OlvaApiService {
         total: this.agenciasCache.length,
       };
     }
+    // Mathyu primero: mismos nombres de campo que .lat (code, name, department…),
+    // sin headquarterId; para crear el envío alcanza con agencyCode (armar-envio.ts).
+    if (this.mathyuActivo) {
+      try {
+        const items = await this.mathyu.agenciasOlvaCrudas();
+        if (items.length) {
+          this.agenciasCache = items.map((a) => this.mapAgencia(a));
+          this.lastCacheTime = now;
+          void guardarAgencias(this.prisma, 'OLVA', this.agenciasCache).catch((e) =>
+            this.logger.warn(`No se guardó el respaldo de agencias Olva (Mathyu): ${e?.message}`),
+          );
+          return { success: true, data: this.agenciasCache, total: this.agenciasCache.length };
+        }
+      } catch (e: any) {
+        this.logger.warn(`Mathyu no respondió agencias Olva (${e?.message}); se intenta con .lat`);
+      }
+    }
     const path = this.apiKey ? '/agencies' : '/public/agencies';
     try {
       const res = await this.requestConReintento('GET', path);
@@ -393,6 +429,15 @@ export class OlvaApiService {
     trackingNumber: string,
     opts: { year?: string; fresh?: boolean; empresaId?: number } = {},
   ): Promise<any> {
+    // Mathyu primero; su respuesta trae la misma forma que .lat (status, events…).
+    if (this.mathyuActivo) {
+      try {
+        const data = await this.mathyu.trackOlvaCrudo(trackingNumber, opts.year);
+        return { success: true, data, respaldo: 'mathyu' };
+      } catch (e: any) {
+        this.logger.warn(`Mathyu no respondió Olva /track ${trackingNumber} (${e?.message}); se intenta con .lat`);
+      }
+    }
     try {
       const raw = await this.obtenerTrackingRaw(trackingNumber, opts);
       const data = raw?.data ?? raw ?? {};

@@ -55,6 +55,10 @@ export class OlvaService {
     return this.api.estadoServicio();
   }
 
+  revisarDisponibilidad() {
+    return this.api.revisarDisponibilidad();
+  }
+
   async getAgencias(_empresaId?: number) {
     return this.api.getAgencias();
   }
