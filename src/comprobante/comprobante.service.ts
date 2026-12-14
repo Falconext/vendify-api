@@ -7475,6 +7475,10 @@ export class ComprobanteService {
     if (!comp) throw new NotFoundException('Comprobante no encontrado');
 
     let motivoBloqueo: string | null = null;
+    // Nota ya convertida: el método sale impreso en su boleta/factura, así que
+    // no cambia; la cuenta y el N° de operación sí, que son datos internos del
+    // cobro (IRBA 23-11: cobró a la cuenta equivocada y la nota ya era factura).
+    let convertidaA: string | null = null;
     if (!['NV', 'TICKET', 'NP', 'OT', 'RH', 'CP'].includes(comp.tipoDoc)) {
       motivoBloqueo = 'Solo se corrige el método de pago de comprobantes informales.';
     } else if (comp.estadoEnvioSunat === 'ANULADO') {
@@ -7484,7 +7488,7 @@ export class ComprobanteService {
     } else {
       const derivado = await this.formalQueContieneNota(comprobanteId);
       if (derivado) {
-        motivoBloqueo = `Esta nota ya se convirtió a ${derivado.serie}-${String(derivado.correlativo).padStart(8, '0')}.`;
+        convertidaA = `${derivado.serie}-${String(derivado.correlativo).padStart(8, '0')}`;
       }
     }
 
@@ -7530,11 +7534,11 @@ export class ComprobanteService {
       }),
     );
 
-    return { comp, motivoBloqueo, turnos };
+    return { comp, motivoBloqueo, convertidaA, turnos };
   }
 
   async obtenerCorreccionPago(comprobanteId: number, empresaId: number) {
-    const { comp, motivoBloqueo, turnos } = await this.cargarCorreccionPago(
+    const { comp, motivoBloqueo, convertidaA, turnos } = await this.cargarCorreccionPago(
       comprobanteId,
       empresaId,
     );
@@ -7542,6 +7546,8 @@ export class ComprobanteService {
       comprobanteId: comp.id,
       numero: `${comp.serie}-${String(comp.correlativo).padStart(8, '0')}`,
       motivoBloqueo,
+      // Con valor, solo se corrigen cuenta y N° de operación (el método no).
+      convertidaA,
       // Para que la pantalla de edición abierta no vuelva a guardar el método viejo.
       nota: {
         mtoImpVenta: comp.mtoImpVenta,
@@ -7586,7 +7592,7 @@ export class ComprobanteService {
       confirmarCajaCerrada?: boolean;
     },
   ) {
-    const { comp, motivoBloqueo, turnos } = await this.cargarCorreccionPago(
+    const { comp, motivoBloqueo, convertidaA, turnos } = await this.cargarCorreccionPago(
       comprobanteId,
       empresaId,
     );
@@ -7612,6 +7618,11 @@ export class ComprobanteService {
       const medioPago = normalizarMedio(linea.medioPago);
       if (!MEDIOS_CORREGIBLES.includes(medioPago)) {
         throw new BadRequestException(`Método de pago no válido: ${linea.medioPago}`);
+      }
+      if (convertidaA && medioPago !== normalizarMedio(pago.medioPago)) {
+        throw new BadRequestException(
+          `Esta nota ya se convirtió a ${convertidaA}: el método sale en ese comprobante y no se cambia. Solo se corrigen la cuenta y el N° de operación.`,
+        );
       }
 
       let cuentaBancariaId: number | null = null;

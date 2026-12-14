@@ -8,6 +8,12 @@ import { coordenadasDeDestino } from './peru-coordenadas';
 import { CrearGastoDto } from './dto/crear-gasto.dto';
 import { ActualizarGastoDto } from './dto/actualizar-gasto.dto';
 import {
+  convertidoEnEtiqueta,
+  etiquetaDocumento,
+  FORMAL_SIN_COBROS_EN_SUS_NOTAS,
+} from './metodos-pago';
+import { SELECT_CONVERSION } from '../comprobante/convertidos';
+import {
   egresosCajaWhere,
   normalizarEgresoCaja,
   mapCategoriaCaja,
@@ -3450,7 +3456,9 @@ export class AnalisisFinancieroService {
         fecha: { gte: range.gte, lte: range.lte },
         comprobante: {
           estadoEnvioSunat: { not: EstadoSunat.ANULADO },
-          ...this.filtroExcluirConvertidos,
+          // Los cobros de una nota convertida SÍ van: es plata que entró, con
+          // su cuenta y N° de operación reales (ver metodos-pago.ts).
+          tipoDoc: { notIn: ['COT', 'OT'] },
           // Pago no tiene sedeId propio: la sede es la del comprobante que cobra.
           ...(sedeId ? { sedeId } : {}),
         },
@@ -3475,6 +3483,7 @@ export class AnalisisFinancieroService {
             estadoPago: true,
             mtoImpVenta: true,
             cliente: { select: { nombre: true, nroDoc: true } },
+            ...SELECT_CONVERSION,
           },
         },
       },
@@ -3488,7 +3497,7 @@ export class AnalisisFinancieroService {
         estadoPago: 'COMPLETADO',
         formaPagoTipo: { in: ['Contado', 'CONTADO', 'contado'] },
         pagos: { none: {} },
-        ...this.filtroExcluirConvertidos,
+        AND: [this.filtroExcluirConvertidos, FORMAL_SIN_COBROS_EN_SUS_NOTAS],
       },
       orderBy: { fechaEmision: 'desc' },
       select: {
@@ -3556,7 +3565,8 @@ export class AnalisisFinancieroService {
         referencia: pago.referencia || null,
         cuenta: cuentaLabel(pago.cuentaBancaria),
         observacion: pago.observacion || null,
-        documento: `${pago.comprobante.tipoDoc} ${pago.comprobante.serie}-${String(pago.comprobante.correlativo).padStart(8, '0')}`,
+        documento: etiquetaDocumento(pago.comprobante),
+        convertidoEn: convertidoEnEtiqueta(pago.comprobante),
         comprobanteId: pago.comprobante.id,
         cliente: pago.comprobante.cliente?.nombre || 'CLIENTES VARIOS',
         clienteDoc: pago.comprobante.cliente?.nroDoc || null,
@@ -3596,7 +3606,8 @@ export class AnalisisFinancieroService {
           referencia: line.referencia,
           cuenta: line.cuenta,
           observacion: 'Respaldo por comprobante antiguo sin pago separado',
-          documento: `${comp.tipoDoc} ${comp.serie}-${String(comp.correlativo).padStart(8, '0')}`,
+          documento: etiquetaDocumento(comp),
+          convertidoEn: null,
           comprobanteId: comp.id,
           cliente: comp.cliente?.nombre || 'CLIENTES VARIOS',
           clienteDoc: comp.cliente?.nroDoc || null,
