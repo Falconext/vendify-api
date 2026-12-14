@@ -6,7 +6,11 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { esRechazo0154, ESPERA_REINTENTO_0154_MS } from './rechazo-0154';
+import {
+  esRechazo0154,
+  ESPERA_REINTENTO_0154_MS,
+  mensajeBoletaGuardada,
+} from './rechazo-0154';
 import type { ComprobanteService } from './comprobante.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ComisionesService } from '../comisiones/comisiones.service';
@@ -490,16 +494,26 @@ export class EnviarSunatService {
   }
 
   async execute(comprobanteId: number) {
+    let primero: any;
+    let error: unknown = null;
     try {
-      return await this.enviarUnaVez(comprobanteId);
+      primero = await this.enviarUnaVez(comprobanteId);
     } catch (err) {
-      if (!esRechazo0154(err) || !(await this.yaEmitioAntes(comprobanteId))) throw err;
+      if (!esRechazo0154(err)) throw err;
+      error = err;
+    }
+    // El 0154 vuelve guardado como PENDIENTE (ver classifyError); a un negocio
+    // que ya emite se le reintenta al toque una vez: casi siempre sale aceptado.
+    const fue0154 = error !== null || primero?.rechazo0154 === true;
+    if (fue0154 && (await this.yaEmitioAntes(comprobanteId))) {
       console.warn(
         `🔁 Comprobante ${comprobanteId} → 0154 de un negocio que ya emite: se reintenta una vez.`,
       );
       await new Promise((r) => setTimeout(r, ESPERA_REINTENTO_0154_MS));
       return this.enviarUnaVez(comprobanteId);
     }
+    if (error !== null) throw error;
+    return primero;
   }
 
   /** El negocio de este comprobante ya tiene otros aceptados por SUNAT. */
@@ -2929,7 +2943,9 @@ export class EnviarSunatService {
           const esPerfilQpse =
             msgLower.includes('no tiene el perfil') ||
             msgLower.includes('rejected by policy');
-          const hint = esPerfilQpse
+          const hint = esRechazo0154(err)
+            ? 'SUNAT todavía no reconoce a QPSE como proveedor de este RUC (negocio recién registrado) o QPSE falló de paso. El comprobante es válido y se reenvía solo, también apenas otro comprobante del negocio sea aceptado.'
+            : esPerfilQpse
             ? 'Tu proveedor de facturación electrónica (QPSE) rechazó este comprobante por una restricción de su plan o política (no es un error de esta venta ni de tus datos). Suele pasar con boletas cuando se llega a un límite o cupo del plan contratado. Seguir presionando "Emitir" no lo va a resolver: contacta a soporte para verificarlo con el proveedor. El sistema lo reenviará solo cuando la cuenta vuelva a emitir.'
             : `Revisa el entorno de la empresa (usaDemo) y el QPSE_BASE_URL del servidor; corrige la configuración y reenvía manualmente.`;
           // Reintento "suave": no cada pocos minutos (contra un rechazo de política
@@ -3042,6 +3058,17 @@ export class EnviarSunatService {
       // con el proveedor — por eso ya se disparó una notificación CRITICAL arriba.
       const rawMsg =
         err.response?.data?.message || err.message || 'Error al enviar a SUNAT';
+      if (finalErrorType === 'CONFIG' && esRechazo0154(err)) {
+        return {
+          status: 'PENDIENTE',
+          documentId: comprobanteId,
+          comprobanteId,
+          serie: comp?.serie,
+          correlativo: comp?.correlativo,
+          rechazo0154: true,
+          message: mensajeBoletaGuardada(comp?.serie, comp?.correlativo),
+        };
+      }
       if (finalErrorType === 'CONFIG') {
         return {
           status: 'PENDIENTE',
@@ -4187,6 +4214,12 @@ export class EnviarSunatService {
       msg.includes('rejected by policy')
     )
       return 'CONFIG';
+
+    // 0154: SUNAT todavía no reconoce a QPSE como proveedor de este RUC (negocio
+    // recién dado de alta) o QPSE falla de paso. El comprobante es válido: se
+    // guarda y se reenvía como CONFIG (y de inmediato apenas otro sea aceptado),
+    // nunca se borra ni se agota en 5 intentos como un error de datos.
+    if (esRechazo0154(err)) return 'CONFIG';
 
     // HttpException lanzada por nosotros al detectar rechazo explícito de SUNAT/QPSE
     if (

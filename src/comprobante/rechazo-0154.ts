@@ -15,3 +15,12 @@ export function esRechazo0154(err: unknown): boolean {
   if (!e || e.name === 'SunatPayloadException') return false;
   return /\b0154\b/.test(String(e.message ?? ''));
 }
+
+/** Lo que ve la cajera: la venta quedó hecha y no tiene que volver a emitir. */
+export function mensajeBoletaGuardada(
+  serie: string | null | undefined,
+  correlativo: number | string | null | undefined,
+): string {
+  const numero = serie && correlativo != null ? ` ${serie}-${correlativo}` : '';
+  return `La boleta${numero} quedó guardada y se enviará sola a SUNAT. No la emitas de nuevo.`;
+}
