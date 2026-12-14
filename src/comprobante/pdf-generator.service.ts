@@ -27,6 +27,21 @@ export function normalizarFormatoPdf(valor?: string | null): FormatoPdf {
 /** Documentos informales que comparten el perfil de formato de nota de venta. */
 export const TIPOS_INFORMALES = ['NV', 'NP', 'OT', 'TICKET', 'CP', 'RH'];
 
+/** Pasa cada línea de precio con IGV a valor sin IGV usando su `factorValor`. */
+export function aValorSinIgv<T extends { precioUnitario: string; total: string; factorValor?: number }>(
+  productos: T[],
+): T[] {
+  return (productos || []).map((p) => {
+    const f = Number(p.factorValor);
+    if (!(f > 0) || f === 1) return p;
+    return {
+      ...p,
+      precioUnitario: (Number(p.precioUnitario) * f).toFixed(2),
+      total: (Number(p.total) * f).toFixed(2),
+    };
+  });
+}
+
 export function buildFiscalFormatoFc(
   empresa: any,
   tipoDoc: string,
@@ -77,6 +92,9 @@ export function buildFiscalFormatoFc(
   };
   // Total en letras alineado a la izquierda: apagado salvo que se active.
   fc.sonIzquierda = { visible: raw.sonIzquierda?.visible === true, size: 12 };
+  // Precios unitarios SIN IGV (valor unitario): apagado salvo que se active.
+  // Para quien vende "precio + IGV" (Krezka): 129.90 + 50.00 = 179.90 + IGV.
+  fc.preciosSinIgv = { visible: raw.preciosSinIgv?.visible === true, size: 12 };
   return fc;
 }
 
@@ -547,6 +565,8 @@ export class PdfGeneratorService {
       descripcion: string;
       precioUnitario: string;
       total: string;
+      /** valor/precio de la línea: 1/1.18 si es gravada, 1 si no. */
+      factorValor?: number;
       lotes?: Array<{ lote: string; fechaVencimiento: string }>;
     }>;
 
@@ -643,6 +663,12 @@ export class PdfGeneratorService {
         d.esCredito = String(d.formaPago || '').toUpperCase().includes('CRÉDITO');
       }
 
+      // Con "precios sin IGV" el P.UNIT. pasa a VALOR unitario y el importe a
+      // VALOR de venta, con el factor de cada línea (valor/precio): respeta la
+      // afectación real (exonerado e inafecto quedan igual).
+      if ((data as any).fc?.preciosSinIgv?.visible) {
+        (data as any).productos = aValorSinIgv((data as any).productos);
+      }
       const html = usaTicket ? this.ticketTemplate!(data) : this.template(data);
 
       return this.renderPdfBuffer(

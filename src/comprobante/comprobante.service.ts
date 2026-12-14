@@ -7811,6 +7811,7 @@ export class ComprobanteService {
         detalleLineas: isDocumentoFiscalPdf ? [] : lineasDetalleAdicional(d.detalleAdicional),
         precioUnitario: precioLista.toFixed(2),
         total: Number((d.mtoPrecioUnitario || 0) * d.cantidad).toFixed(2),
+        factorValor: Number(d.mtoPrecioUnitario) > 0 ? Number(d.mtoValorUnitario || 0) / Number(d.mtoPrecioUnitario) : 1,
         imagenUrl: buildLogoDataUrl(d.producto?.imagenUrl || d.imagenUrl),
         lotes:
           d.lotes?.map((l: any) => ({

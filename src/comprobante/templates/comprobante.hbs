@@ -365,8 +365,8 @@
       <div class="c-um">UNIDAD</div>
       <div class="c-desc">DESCRIPCIÓN</div>
       <div class="c-moneda">MONEDA</div>
-      <div class="c-pu">P.UNIT.</div>
-      <div class="c-tot">TOTAL</div>
+      <div class="c-pu">{{#if fc.preciosSinIgv.visible}}V.UNIT.{{else}}P.UNIT.{{/if}}</div>
+      <div class="c-tot">{{#if fc.preciosSinIgv.visible}}V.VENTA{{else}}TOTAL{{/if}}</div>
     </div>
     {{#each productos}}
     <div class="tbl-row" style="font-size: {{fsz ../fc 'productos' 11}}px;">

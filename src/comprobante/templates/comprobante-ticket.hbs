@@ -113,7 +113,7 @@
     <div class="head">
       <span class="c-cant">CANT.</span>
       <span class="c-desc">DESCRIPCION</span>
-      <span class="c-pu">P.U.</span>
+      <span class="c-pu">{{#if fc.preciosSinIgv.visible}}V.U.{{else}}P.U.{{/if}}</span>
       <span class="c-imp">IMP.</span>
     </div>
     {{#each productos}}

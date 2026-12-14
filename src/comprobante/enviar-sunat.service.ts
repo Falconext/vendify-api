@@ -2587,6 +2587,7 @@ export class EnviarSunatService {
                 total: Number(
                   (det.mtoPrecioUnitario || 0) * det.cantidad,
                 ).toFixed(2),
+                factorValor: Number(det.mtoPrecioUnitario) > 0 ? Number(det.mtoValorUnitario || 0) / Number(det.mtoPrecioUnitario) : 1,
                 lotes: det.lotes,
               })),
               mostrarLotes: hayLotes,
@@ -3865,6 +3866,7 @@ export class EnviarSunatService {
           descripcion: (det.descripcion || '').toUpperCase(),
           precioUnitario: Number(det.mtoPrecioUnitario || 0).toFixed(2),
           total: Number((det.mtoPrecioUnitario || 0) * det.cantidad).toFixed(2),
+          factorValor: Number(det.mtoPrecioUnitario) > 0 ? Number(det.mtoValorUnitario || 0) / Number(det.mtoPrecioUnitario) : 1,
         })),
         mtoOperGravadas: Number(comp.mtoOperGravadas).toFixed(2),
         mtoIGV: Number(comp.mtoIGV).toFixed(2),
