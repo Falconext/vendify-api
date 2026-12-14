@@ -39,3 +39,36 @@ export function pesoSugeridoKg(lineas: LineaConPeso[]): number {
 export function bultosSugeridos(lineas: LineaConPeso[]): number {
   return lineas.some((l) => Number(l.cantidad) > 0) ? 1 : 0;
 }
+
+/** Lo mínimo de una línea vendida para saber cuánto pesa una unidad de ella. */
+export type LineaVendida = {
+  productoPesoGramos?: number | string | null;
+  comboId?: number | null;
+  kitQuitados?: unknown;
+  kitAgregados?: unknown;
+  unidadesPorPaquete?: number | null;
+};
+
+/**
+ * Peso (g) de UNA unidad de la línea vendida, para la guía de remisión.
+ *
+ * PUNTO FERRETERO (03-12): al hacer la guía desde la nota de venta el peso no
+ * salía en los combos. Un kit vendido como una línea ("KIT: …") no tiene
+ * producto propio, así que su peso es la suma de sus componentes (sin los que
+ * el cliente quitó y con los que agregó). Un paquete vendido como una línea
+ * pesa sus unidades reales. Si nada tiene peso cargado, null (no se inventa).
+ */
+export function pesoGramosDeLinea(
+  linea: LineaVendida,
+  componentesDelKit: (comboId: number, quitados: unknown, agregados: unknown) => { cantidad: number; pesoGramos: number | null }[],
+): number | null {
+  if (linea.comboId != null && (linea.productoPesoGramos == null || linea.productoPesoGramos === '')) {
+    const comps = componentesDelKit(Number(linea.comboId), linea.kitQuitados, linea.kitAgregados);
+    const g = comps.reduce((s, c) => s + (Number(c.pesoGramos) > 0 ? Number(c.cantidad) * Number(c.pesoGramos) : 0), 0);
+    return g > 0 ? Math.round(g * 1000) / 1000 : null;
+  }
+  const g = Number(linea.productoPesoGramos);
+  if (!(g > 0)) return null;
+  const porPaquete = Number(linea.unidadesPorPaquete) > 1 ? Number(linea.unidadesPorPaquete) : 1;
+  return g * porPaquete;
+}

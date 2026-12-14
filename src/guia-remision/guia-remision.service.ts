@@ -26,7 +26,7 @@ import * as XLSX from 'xlsx';
 import { KardexService } from '../kardex/kardex.service';
 import { ComprobanteService } from '../comprobante/comprobante.service';
 import { debeDescontarDesdeOrigen, motivoDeBaja } from './stock-desde-nota';
-import { bultosSugeridos, pesoSugeridoKg } from './peso-desde-items';
+import { bultosSugeridos, pesoGramosDeLinea, pesoSugeridoKg } from './peso-desde-items';
 import { armarSugerencias } from './sugerencias-guia';
 import { armarGreDesdeDespacho, courierDelDespacho, hoyLima, ubigeoPorNombres } from './gre-desde-despacho';
 import { ShalomService } from '../shalom/shalom.service';
@@ -1705,10 +1705,17 @@ export class GuiaRemisionService {
     const tipoRelacionado = TIPO_EN_CATALOGO_61[comprobante.tipoDoc];
 
     // La unidad de la línea vendida manda; si no tiene, la del producto.
-    const lineas = comprobante.detalles.map((d) => ({
+    const lineas = comprobante.detalles.map((d: any) => ({
       cantidad: Number(d.cantidad),
       unidadMedida: d.unidad || d.producto?.unidadMedida?.codigo || 'NIU',
-      pesoGramos: d.producto?.pesoGramos != null ? Number(d.producto.pesoGramos) : null,
+      pesoGramos: pesoGramosDeLinea(
+        {
+          productoPesoGramos: d.producto?.pesoGramos,
+          unidadesPorPaquete: d.unidadesPorPaquete,
+        },
+        // Vendify no vende kits como una sola línea: no hay componentes que sumar.
+        () => [],
+      ),
     }));
     const pesoTotal = pesoSugeridoKg(lineas);
 

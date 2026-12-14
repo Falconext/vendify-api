@@ -29,3 +29,41 @@ describe('Peso y bultos sugeridos para la guía (GONBAQUI 16-11)', () => {
     expect(bultosSugeridos([{ cantidad: 0, unidadMedida: 'NIU' }])).toBe(0);
   });
 });
+
+describe('peso de una unidad de la línea vendida (PUNTO FERRETERO, 03-12)', () => {
+  const { pesoGramosDeLinea } = jest.requireActual('./peso-desde-items');
+  // Kit: cortadora (20 kg) + 2 máscaras (0.5 kg c/u).
+  const items = [{ productoId: 1, cantidad: 1, pesoGramos: 20000 }, { productoId: 2, cantidad: 2, pesoGramos: 500 }];
+  const componentes = (_id: number, quitados: unknown, agregados: unknown) => {
+    const q = Array.isArray(quitados) ? quitados : [];
+    const base = items.filter((i) => !q.includes(i.productoId)).map((i) => ({ cantidad: i.cantidad, pesoGramos: i.pesoGramos }));
+    const extra = (Array.isArray(agregados) ? agregados : []).map((a: any) => ({ cantidad: a.cantidad, pesoGramos: a.pesoGramos ?? 1000 }));
+    return [...base, ...extra];
+  };
+
+  it('producto suelto: su peso', () => {
+    expect(pesoGramosDeLinea({ productoPesoGramos: 20000 }, componentes)).toBe(20000);
+  });
+
+  it('kit en una línea: la suma de sus componentes', () => {
+    expect(pesoGramosDeLinea({ comboId: 9 }, componentes)).toBe(21000);
+  });
+
+  it('kit sin lo que el cliente quitó y con lo que agregó', () => {
+    expect(pesoGramosDeLinea({ comboId: 9, kitQuitados: [2] }, componentes)).toBe(20000);
+    expect(pesoGramosDeLinea({ comboId: 9, kitAgregados: [{ productoId: 3, cantidad: 1 }] }, componentes)).toBe(22000);
+  });
+
+  it('paquete vendido como una línea: sus unidades reales', () => {
+    expect(pesoGramosDeLinea({ productoPesoGramos: 250, unidadesPorPaquete: 10 }, componentes)).toBe(2500);
+  });
+
+  it('sin peso cargado: null, no se inventa', () => {
+    expect(pesoGramosDeLinea({ productoPesoGramos: null }, componentes)).toBeNull();
+    expect(pesoGramosDeLinea({ comboId: 9 }, () => [{ cantidad: 1, pesoGramos: null }])).toBeNull();
+  });
+
+  it('y el total de la guía suma cada línea por su cantidad', () => {
+    expect(pesoSugeridoKg([{ cantidad: 2, pesoGramos: pesoGramosDeLinea({ comboId: 9 }, componentes) }, { cantidad: 1, pesoGramos: 1500 }])).toBe(43.5);
+  });
+});
