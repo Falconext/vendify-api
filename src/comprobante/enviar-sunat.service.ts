@@ -5,6 +5,8 @@ import {
   Logger,
   Optional,
 } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import type { ComprobanteService } from './comprobante.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ComisionesService } from '../comisiones/comisiones.service';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
@@ -305,7 +307,38 @@ export class EnviarSunatService {
     private readonly jambleClient: JambleClient,
     @Optional() private readonly comisionesService?: ComisionesService,
     @Optional() private readonly notificaciones?: NotificacionesService,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
+
+  /**
+   * El A4 con la plantilla y los datos de "Ver PDF" (`ComprobanteService`).
+   *
+   * El PDF que se sube al aceptar SUNAT queda en `s3PdfUrl`, y la app y el
+   * correo lo reusan tal cual porque un fiscal no cambia. Pero se armaba acá con
+   * un juego de datos propio y viejo: sin celular del cliente, PAGADO, VUELTO,
+   * VENDEDOR ni USUARIO, sin código de producto y con " p.m." pegado a la hora
+   * aunque fuera de mañana.
+   * Se resuelve en tiempo de ejecución porque ComprobanteService ya depende de
+   * este servicio. Null si no se pudo: quien llama usa su armado de respaldo.
+   */
+  private async pdfConPlantillaVigente(
+    comprobanteId: number,
+  ): Promise<Buffer | null> {
+    try {
+      const { ComprobanteService } = await import('./comprobante.service');
+      const svc = this.moduleRef?.get<ComprobanteService>(ComprobanteService, {
+        strict: false,
+      });
+      if (!svc) return null;
+      const { buffer } = await svc.generarBufferPdf(comprobanteId, 'a4');
+      return buffer;
+    } catch (e: any) {
+      this.logger.warn(
+        `PDF con plantilla vigente falló para ${comprobanteId}, se usa el respaldo: ${e?.message}`,
+      );
+      return null;
+    }
+  }
 
   /**
    * Registra las comisiones del vendedor cuando un comprobante FORMAL es aceptado
@@ -2595,7 +2628,8 @@ export class EnviarSunatService {
             };
 
             const pdfBuffer =
-              await this.pdfGenerator.generarPDFComprobante(pdfData);
+              (await this.pdfConPlantillaVigente(comp.id)) ??
+              (await this.pdfGenerator.generarPDFComprobante(pdfData));
 
             const pdfKey = this.s3Service.generateComprobanteKey(
               comp.empresaId,
@@ -3865,7 +3899,9 @@ export class EnviarSunatService {
           (comp as any).empresa?.mostrarMarcaSistema === false,
       };
 
-      const pdfBuffer = await this.pdfGenerator.generarPDFComprobante(pdfData);
+      const pdfBuffer =
+        (await this.pdfConPlantillaVigente(comprobanteId)) ??
+        (await this.pdfGenerator.generarPDFComprobante(pdfData));
 
       const pdfKey = this.s3Service.generateComprobanteKey(
         comp.empresaId,
