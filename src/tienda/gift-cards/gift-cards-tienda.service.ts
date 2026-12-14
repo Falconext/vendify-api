@@ -33,7 +33,10 @@ type Db = Pick<PrismaService, 'giftCardTienda' | 'movimientoGiftCard'>;
 /** Error de gift card al confirmar el pedido: el checkout lo reconoce por `error`. */
 export class GiftCardNoValidaException extends BadRequestException {
   constructor(mensaje: string) {
-    super({ message: mensaje, error: 'GiftCardNoValida', statusCode: 400 });
+    super(mensaje);
+    // El filtro global responde `error: exception.name`; el checkout lo usa
+    // para mostrar el motivo junto al campo (como CuponNoValido).
+    this.name = 'GiftCardNoValida';
   }
 }
 
