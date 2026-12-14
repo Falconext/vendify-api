@@ -59,7 +59,7 @@ describe('servicio de guías: envío y edición', () => {
     horaEmision: '16:03:56',
     fechaInicioTraslado: new Date('2026-10-26T00:00:00.000Z'),
     sunatRetriesCount: 0,
-    detalles: [],
+    detalles: [{ descripcion: 'MERCADERIA', cantidad: 1 }],
   });
 
   const armar = (guia: any) => {

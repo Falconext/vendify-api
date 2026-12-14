@@ -302,12 +302,17 @@ export class SunatGuiaService {
     const mismaEmpresa =
       guia.tipoTraslado === '04' ||
       (!!destinatarioRuc && destinatarioRuc === remitenteRuc);
-    const partidaListId = isCompra && !mismaEmpresa
-      ? destinatarioRuc
-      : remitenteRuc;
-    const llegadaListId = isCompra || mismaEmpresa
-      ? remitenteRuc
-      : destinatarioRuc;
+    // Recojo de bienes transformados (07): la partida es el local de quien los
+    // transformó, que no viene en la guía. Con el RUC del remitente SUNAT
+    // rechaza con 3411 (demo.ropa, T001-23): se omite el código.
+    const partidaListId =
+      guia.tipoTraslado === '07'
+        ? ''
+        : isCompra && !mismaEmpresa
+          ? destinatarioRuc
+          : remitenteRuc;
+    const llegadaListId =
+      isCompra || mismaEmpresa ? remitenteRuc : destinatarioRuc;
 
     const deliveryCustomerParty = isCompra
       ? this.buildPartyCac('6', remitenteRuc, guia.remitenteRazonSocial)
@@ -407,8 +412,7 @@ export class SunatGuiaService {
             },
           },
         },
-        ...(guia.modoTransporte === '02' &&
-        !guia.vehiculoM1oL &&
+        ...(this.llevaVehiculoYConductor(guia) &&
         String(guia.vehiculoPlaca || '').trim()
           ? {
               'cac:TransportHandlingUnit':
@@ -526,8 +530,7 @@ export class SunatGuiaService {
     };
 
     if (
-      guia.modoTransporte === '02' &&
-      !guia.vehiculoM1oL &&
+      this.llevaVehiculoYConductor(guia) &&
       String(guia.conductorNumDoc || '').trim()
     ) {
       stage['cac:DriverPerson'] = this.buildDriverPersons(guia);
@@ -771,6 +774,16 @@ export class SunatGuiaService {
     };
   }
 
+  /**
+   * La GRE-R lleva placa y conductor en transporte privado (salvo vehículo M1/L)
+   * y en transporte público cuando el remitente registra el vehículo y los
+   * conductores del transportista (indicador "Datos del transportista").
+   */
+  private llevaVehiculoYConductor(guia: any): boolean {
+    if (guia.modoTransporte === '02') return !guia.vehiculoM1oL;
+    return guia.modoTransporte === '01' && !!guia.datosTransportista;
+  }
+
   private buildSpecialInstructions(guia: any): Array<{ _text: string }> {
     const si: Array<{ _text: string }> = [];
     if (guia.transbordoProgramado)
@@ -781,6 +794,11 @@ export class SunatGuiaService {
       si.push({ _text: 'SUNAT_Envio_IndicadorRetornoVehiculoEnvaseVacio' });
     if (guia.vehiculoM1oL)
       si.push({ _text: 'SUNAT_Envio_IndicadorTrasladoVehiculoM1L' });
+    // Se guardaban en la guía pero nunca llegaban al XML.
+    if (guia.trasladoTotal)
+      si.push({ _text: 'SUNAT_Envio_IndicadorTrasladoTotalDAMoDS' });
+    if (guia.modoTransporte === '01' && guia.datosTransportista)
+      si.push({ _text: 'SUNAT_Envio_IndicadorVehiculoConductoresTransp' });
     return si;
   }
 

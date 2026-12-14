@@ -16,6 +16,17 @@ const forklift = () => ({
   conductorApellidos: 'SALDAÑA ',
   conductorLicencia: '',
   vehiculoPlaca: 'OQ6897',
+  // El resto de la guía, completo para que solo falte lo del conductor.
+  tipoTraslado: '01',
+  destinatarioTipoDoc: '6',
+  destinatarioNumDoc: '20170040938',
+  destinatarioRazonSocial: 'CLIENTE SAC',
+  partidaUbigeo: '150101',
+  partidaDireccion: 'AV. PARTIDA 1',
+  llegadaUbigeo: '150125',
+  llegadaDireccion: 'AV. LLEGADA 2',
+  pesoTotal: 100,
+  detalles: [{ descripcion: 'MONTACARGAS', cantidad: 1 }],
 });
 
 describe('datos del conductor en transporte privado', () => {

@@ -1,5 +1,6 @@
 import { emisionAlEnviar } from './emision-al-enviar';
 import { faltaDatoDelConductor } from './datos-conductor';
+import { mensajeFaltantesGuia } from './reglas-sunat-guia';
 import {
   Injectable,
   NotFoundException,
@@ -752,6 +753,10 @@ export class GuiaRemisionService {
     if (faltaConductor) {
       throw new BadRequestException(`${faltaConductor} Edita la guía y vuelve a enviarla.`);
     }
+    const faltantes = mensajeFaltantesGuia(guia as any);
+    if (faltantes) {
+      throw new BadRequestException(`${faltantes} Edita la guía y vuelve a enviarla.`);
+    }
 
     try {
       let guiaParaEnviar = guia;
@@ -1152,7 +1157,8 @@ export class GuiaRemisionService {
     }
 
     // Validaciones según modo de transporte
-    if (dto.modoTransporte === '01') {
+    // En la GRE-T el emisor ES el transportista: la regla del tercero no aplica.
+    if (dto.modoTransporte === '01' && dto.tipoGuia !== 'TRANSPORTISTA') {
       // Transporte público
       if (!dto.transportistaRuc || !dto.transportistaRazonSocial) {
         throw new BadRequestException(
@@ -1179,6 +1185,9 @@ export class GuiaRemisionService {
     // por SUNAT de identificar conductor y vehículo)
     const faltaConductor = faltaDatoDelConductor(dto as any);
     if (faltaConductor) throw new BadRequestException(faltaConductor);
+
+    const faltantes = mensajeFaltantesGuia(dto as any);
+    if (faltantes) throw new BadRequestException(faltantes);
   }
 
   private getCurrentTime(): string {

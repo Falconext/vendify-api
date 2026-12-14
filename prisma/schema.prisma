@@ -2608,6 +2608,11 @@ model GuiaRemision {
   // En GRE-T, DespatchParty = quien envía la carga (puede ser otra empresa)
   greTRemitenteNumDoc      String? // RUC/DNI del remitente de los bienes
   greTRemitenteRazonSocial String? // Razón social del remitente de los bienes
+  // Motivo 03 (venta con entrega a terceros): a quién se le vendió. El DTO ya lo
+  // recibía pero no se guardaba, así que la guía salía sin BuyerCustomerParty.
+  compradorTipoDoc         String?
+  compradorNumDoc          String?
+  compradorRazonSocial     String?
 
   // Conductor/Vehículo (para transporte privado)
   conductorTipoDoc        String?
