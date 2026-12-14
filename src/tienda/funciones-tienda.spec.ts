@@ -51,6 +51,7 @@ describe('Catálogo de características: funciones vendibles de la tienda', () =
       giftCards: false,
       puntos: false,
       devoluciones: false,
+      preventa: false,
     });
     expect(funcionesDePlan({ tieneTienda: true, features: [] })).toEqual(funcionesDePlan(null));
   });

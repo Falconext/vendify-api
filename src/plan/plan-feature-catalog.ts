@@ -42,7 +42,8 @@ export type PlanFeatureKey =
   | 'tienePortadaConfigurable'
   | 'tieneGiftCardsTienda'
   | 'tienePuntosTienda'
-  | 'tieneDevolucionesTienda';
+  | 'tieneDevolucionesTienda'
+  | 'tienePreventaTienda';
 
 
 export interface PlanFeatureCatalogItem {
@@ -305,6 +306,15 @@ export const PLAN_FEATURE_CATALOG: PlanFeatureCatalogItem[] = [
       'El comprador pide un cambio o devolución desde el seguimiento de su pedido entregado (productos, motivo y fotos). El negocio la aprueba, recibe el producto (reingresa el stock) y la resuelve con reembolso, saldo a favor como gift card o cambio.',
     group: 'tienda',
     icon: 'solar:restart-circle-bold-duotone',
+    dependsOn: 'tieneTienda',
+  },
+  {
+    key: 'tienePreventaTienda',
+    label: 'Preventa y avisos de stock',
+    description:
+      'Vende productos en preventa aunque no tengan stock, con su fecha de llegada, y deja que el comprador pida "Avísame cuando llegue" en un producto agotado: le llega un WhatsApp apenas vuelve el stock.',
+    group: 'tienda',
+    icon: 'solar:bell-bing-bold-duotone',
     dependsOn: 'tieneTienda',
   },
 ];

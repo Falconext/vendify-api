@@ -35,6 +35,11 @@ const LIBRO_RECLAMACIONES_REGLA = { limit: 5, onlyFailed: false };
 const DEVOLUCION_RE = /^\/api\/public\/store\/[^/]+\/devoluciones\/?$/;
 const DEVOLUCION_REGLA = { limit: 10, onlyFailed: true };
 
+// "Avísame cuando llegue": cada aviso es un WhatsApp futuro a un número que
+// escribe cualquiera; se cuentan todos los envíos por IP.
+const AVISAME_RE = /^\/api\/public\/store\/[^/]+\/products\/\d+\/avisame\/?$/;
+const AVISAME_REGLA = { limit: 10, onlyFailed: false };
+
 // Cupones de la tienda: contra la fuerza bruta de códigos. Solo cuentan los
 // intentos con un código que no sirvió (validar responde 200 con
 // `valido: false` y lo marca en `res.locals.cuponRechazado`; un pedido con
@@ -195,9 +200,10 @@ export function authRateLimit() {
     const path = req.path || req.originalUrl || '';
     const esLibro = req.method === 'POST' && LIBRO_RECLAMACIONES_RE.test(path);
     const esDevolucion = req.method === 'POST' && DEVOLUCION_RE.test(path);
+    const esAvisame = req.method === 'POST' && AVISAME_RE.test(path);
     const esCupon = esIntentoDeCupon(req, path);
     const isSensitive =
-      esLibro || esCupon || esDevolucion || SENSITIVE_PATHS.some((item) => path.startsWith(item));
+      esLibro || esCupon || esDevolucion || esAvisame || SENSITIVE_PATHS.some((item) => path.startsWith(item));
     if (!isSensitive) return next();
 
     const ip = clientIp(req);
@@ -215,14 +221,18 @@ export function authRateLimit() {
         ? `${ip}:cupon-tienda`
         : esDevolucion
           ? `${ip}:devolucion-tienda`
-          : `${ip}:${path}`;
+          : esAvisame
+            ? `${ip}:avisame-tienda`
+            : `${ip}:${path}`;
     const { limit, onlyFailed } = esLibro
       ? LIBRO_RECLAMACIONES_REGLA
       : esCupon
         ? CUPON_REGLA
         : esDevolucion
           ? DEVOLUCION_REGLA
-          : ruleFor(path);
+          : esAvisame
+            ? AVISAME_REGLA
+            : ruleFor(path);
 
     const current = buckets.get(key);
     const count = current && current.resetAt > now ? current.count : 0;

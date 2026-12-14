@@ -34,6 +34,7 @@ export const CLAVE_FUNCION_TIENDA = {
   giftCards: 'tieneGiftCardsTienda',
   puntos: 'tienePuntosTienda',
   devoluciones: 'tieneDevolucionesTienda',
+  preventa: 'tienePreventaTienda',
 } as const satisfies Record<string, PlanFeatureKey>;
 
 export type FuncionTienda = keyof typeof CLAVE_FUNCION_TIENDA;
@@ -47,6 +48,7 @@ const NOMBRE_FUNCION: Record<FuncionTienda, string> = {
   giftCards: 'gift cards',
   puntos: 'puntos de fidelidad',
   devoluciones: 'devoluciones y cambios',
+  preventa: 'preventa y avisos de stock',
 };
 
 /** Mensaje del 403 del panel cuando el plan no trae la función. */
@@ -64,6 +66,7 @@ export const SIN_FUNCIONES: Readonly<FuncionesTienda> = Object.freeze({
   giftCards: false,
   puntos: false,
   devoluciones: false,
+  preventa: false,
 });
 
 /** Las funciones del plan (sin plan, todas apagadas). */
@@ -79,6 +82,7 @@ export function funcionesDePlan(plan: PlanConFeatures): FuncionesTienda {
       planTieneFeature(plan, CLAVE_FUNCION_TIENDA.puntos) &&
       planTieneFeature(plan, CLAVE_FUNCION_TIENDA.retencion),
     devoluciones: planTieneFeature(plan, CLAVE_FUNCION_TIENDA.devoluciones),
+    preventa: planTieneFeature(plan, CLAVE_FUNCION_TIENDA.preventa),
   };
 }
 

@@ -82,6 +82,7 @@ import type { DisponibilidadCarritoDto } from './dto/disponibilidad-carrito.dto'
 import type { ValidarCuponTiendaDto } from './cupones/dto/cupon-tienda.dto';
 import { GiftCardNoValidaException, GiftCardsTiendaService } from './gift-cards/gift-cards-tienda.service';
 import { PuntosTiendaService } from './puntos/puntos-tienda.service';
+import { PreventaTiendaService } from './preventa/preventa-tienda.service';
 import { pedidoEntregado } from './puntos/puntos-tienda';
 import { repartirGiftCards, sumaGiftCards } from './gift-cards/gift-card-tienda';
 import type { PromocionParaEvaluar } from './promociones/promocion-tienda';
@@ -394,6 +395,12 @@ export class TiendaService {
       this.giftCardsInstancia = new GiftCardsTiendaService(this.prisma);
     }
     return this.giftCardsInstancia;
+  }
+
+  private preventaInstancia?: PreventaTiendaService;
+  private get preventa(): PreventaTiendaService {
+    this.preventaInstancia ??= new PreventaTiendaService(this.prisma);
+    return this.preventaInstancia;
   }
 
   private puntosInstancia?: PuntosTiendaService;
@@ -1410,6 +1417,9 @@ export class TiendaService {
         // monta lo que está encendido. Sin portada configurable ni retención,
         // el diseño sale sin `secciones` ni `popupBienvenida`.
         funciones,
+        // Productos en preventa (tienda/preventa): la tienda los vende sin
+        // stock y muestra cuándo llegan. Vacío sin la función del plan.
+        preventa: funciones.preventa ? await this.preventa.preventaPublica(empresa.id) : [],
         plan: { tieneTienda: true },
         diseno: disenoSegunFunciones(this.stripPrivateDesignFields(diseno), funciones),
       };
@@ -3017,11 +3027,19 @@ export class TiendaService {
     const { itemsData, pedidoPorProducto, subtotal, unidadesVenta } =
       await this.resolverLineasPedido(empresa.id, dto.items, filtroStock, ahora);
 
+    // Preventa (tienda/preventa): esas líneas no exigen stock y quedan marcadas.
+    const enPreventa = await this.preventa.enPreventa(empresa.id, [...pedidoPorProducto.keys()]);
     await this.validarStockDelPedido(
       ctxStock,
       pedidoPorProducto,
       empresa.tiendaVentaSinStock === true,
+      enPreventa,
     );
+    if (enPreventa.size) {
+      itemsData.forEach((item) => {
+        if (enPreventa.has(item.productoId)) item.esPreventa = true;
+      });
+    }
 
     // Promociones y cupón (tienda/promociones, tienda/cupones): se recalculan
     // aquí con los precios del servidor, nunca con lo que dijo el navegador.
@@ -3662,6 +3680,8 @@ export class TiendaService {
       subtotal: number;
       observacion?: string;
       descuentoPromocion?: number;
+      /// Se pide en preventa (tienda/preventa): sin stock, llega después.
+      esPreventa?: boolean;
     }[] = [];
     // Unidades de venta de cada línea (una presentación "rollo" es 1): las
     // promociones cuentan en lo que eligió el comprador, no en unidades base.
@@ -3794,6 +3814,7 @@ export class TiendaService {
     ctx: ContextoStockTienda,
     pedidoPorProducto: Map<number, { descripcion: string; cantidad: number }>,
     ventaSinStock: boolean,
+    enPreventa: Set<number> = new Set(),
   ) {
     if (!pedidoPorProducto.size) return;
     const mapa = await this.stockTienda.cargar(ctx, [...pedidoPorProducto.keys()]);
@@ -3808,7 +3829,7 @@ export class TiendaService {
           `${linea.descripcion} no está disponible${donde}.`,
         );
       }
-      if (enStock?.esServicio || ventaSinStock) continue;
+      if (enStock?.esServicio || ventaSinStock || enPreventa.has(productoId)) continue;
       if (st.stock < linea.cantidad) {
         throw new BadRequestException(
           `Stock insuficiente para ${linea.descripcion}${donde}. Disponible: ${st.stock}`,
@@ -4940,6 +4961,7 @@ export class TiendaService {
             subtotal: true,
             descuentoPromocion: true,
             esCombo: true,
+            esPreventa: true,
             observacion: true,
             producto: { select: { descripcion: true, imagenUrl: true } },
           },

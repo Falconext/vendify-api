@@ -84,6 +84,7 @@ export interface PedidoParaSeguimiento {
     precioUnit: unknown;
     subtotal: unknown;
     descuentoPromocion?: unknown;
+    esPreventa?: boolean | null;
     esCombo?: boolean | null;
     observacion?: string | null;
     producto: { descripcion: string; imagenUrl: string | null } | null;
@@ -241,6 +242,7 @@ export function seguimientoPublico(
       precioUnit: num(i.precioUnit),
       subtotal: num(i.subtotal),
       descuentoPromocion: num(i.descuentoPromocion),
+      esPreventa: !!i.esPreventa,
       esCombo: !!i.esCombo,
       observacion: texto(i.observacion),
       producto: i.producto

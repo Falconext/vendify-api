@@ -432,6 +432,7 @@ model Empresa {
   giftCardsTienda               GiftCardTienda[]
   programaPuntosTienda          ProgramaPuntosTienda?
   configDevolucionesTienda      ConfigDevolucionesTienda?
+  avisosStockTienda             AvisoStockTienda[]
   devolucionesTienda            DevolucionTienda[]
   movimientosPuntosTienda       MovimientoPuntosTienda[]
   promocionesTienda             PromocionTienda[]
@@ -674,6 +675,13 @@ model Producto {
   videoUrl            String?
   imagenesExtra       String?
   publicarEnTienda    Boolean              @default(true)
+  /// Preventa en la tienda (tienda/preventa): se vende sin stock hasta que
+  /// llegue; el pedido marca esas líneas (ItemPedidoTienda.esPreventa).
+  preventaActiva      Boolean                 @default(false)
+  preventaFechaLlegada DateTime?
+  /// "Llega en 15 días", "Entrega desde el 10 de diciembre"…
+  preventaNota        String?
+  avisosStock         AvisoStockTienda[]
   marcaId             Int?
   ratingAvg           Decimal?             @default(0)
   ratingCount         Int?                 @default(0)
@@ -1616,6 +1624,8 @@ model ItemPedidoTienda {
   esCombo       Boolean      @default(false)
   /// Lo que las promociones descontaron de esta línea (unidades gratis o rebajadas).
   descuentoPromocion Decimal @default(0) @db.Decimal(10, 2)
+  /// Se pidió en preventa (sin stock, llega después).
+  esPreventa    Boolean      @default(false)
   combo         Combo?       @relation(fields: [comboId], references: [id])
   pedido        PedidoTienda @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
   producto      Producto     @relation(fields: [productoId], references: [id])
@@ -4463,4 +4473,23 @@ model DevolucionTienda {
 
   @@index([empresaId, estado])
   @@index([pedidoId])
+}
+
+/// "Avísame cuando llegue" (tienda/preventa): el comprador deja su WhatsApp
+/// en un producto agotado; al volver el stock se le avisa una sola vez.
+model AvisoStockTienda {
+  id         Int       @id @default(autoincrement())
+  empresaId  Int
+  empresa    Empresa   @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  productoId Int
+  producto   Producto  @relation(fields: [productoId], references: [id], onDelete: Cascade)
+  /// Últimos 9 dígitos.
+  celular    String
+  nombre     String?
+  creadoEn   DateTime  @default(now())
+  /// Cuándo se le avisó (null = esperando).
+  avisadoEn  DateTime?
+
+  @@unique([productoId, celular])
+  @@index([empresaId, avisadoEn])
 }
