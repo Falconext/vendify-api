@@ -86,6 +86,14 @@ export function rangoLima(desde: string | undefined, hasta: string | undefined, 
   return { desde: d, hasta: h, dias: Math.round((h.getTime() - d.getTime()) / DIA_MS) };
 }
 
+/** El mes en curso de Lima → instantes [1.º del mes, 1.º del siguiente). */
+export function rangoMesLima(ahora = new Date()): { desde: Date; hasta: Date } {
+  const [a, m] = diaLima(ahora).split('-').map(Number);
+  const desde = new Date(Date.UTC(a, m - 1, 1) + LIMA_MS);
+  const hasta = new Date(Date.UTC(a, m, 1) + LIMA_MS);
+  return { desde, hasta };
+}
+
 /** Los días del rango (Lima), para rellenar con ceros los que no tuvieron nada. */
 export function diasDelRango(desde: Date, hasta: Date): string[] {
   const dias: string[] = [];

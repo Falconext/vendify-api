@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { funcionesDeEmpresa } from '../funciones-tienda';
-import { diasDelRango, limpiarEventos, normalizarOrigen, ORIGENES, rangoLima, tasa } from './analitica-tienda';
+import { diaLima, diasDelRango, limpiarEventos, normalizarOrigen, ORIGENES, rangoLima, rangoMesLima, tasa } from './analitica-tienda';
 
 const TOP_PRODUCTOS = 15;
 const num = (v: unknown) => Number(v ?? 0) || 0;
@@ -17,14 +17,16 @@ export class AnaliticaTiendaService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Eventos que manda el navegador. Sin la función no se guarda nada (y no
-   * es un error: la tienda no tiene por qué saberlo). El mismo paso de la
-   * misma sesión cuenta una sola vez (clave única).
+   * Eventos que manda el navegador. Se guardan en TODAS las tiendas, tenga o
+   * no el plan la analítica (12-12): así quien sube a Empresarial ve su
+   * historial desde el primer día y el panel de Negocio/Corporativo puede
+   * mostrar las visitas del mes (ver `muestra`). El panel completo sigue
+   * siendo de la función. El mismo paso de la misma sesión cuenta una sola
+   * vez (clave única).
    */
   async registrar(slug: string, crudos: unknown) {
     const empresa = await this.prisma.empresa.findFirst({ where: { slugTienda: slug }, select: { id: true } });
     if (!empresa) throw new NotFoundException('Tienda no encontrada');
-    if (!(await funcionesDeEmpresa(this.prisma, empresa.id)).analitica) return { guardados: 0 };
     let eventos = limpiarEventos(crudos);
     // Solo productos de esta tienda.
     const ids = [...new Set(eventos.map((e) => e.productoId).filter((x): x is number => x != null))];
@@ -40,6 +42,30 @@ export class AnaliticaTiendaService {
       skipDuplicates: true,
     });
     return { guardados: r.count };
+  }
+
+  /**
+   * Lo que ve un plan sin la analítica: visitantes y pedidos del mes en curso
+   * (Lima), para invitarlo a ver el embudo completo en Empresarial.
+   */
+  async muestra(empresaId: number, ahora = new Date()) {
+    const { desde, hasta } = rangoMesLima(ahora);
+    const [visitas, pedidos, funciones] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ n: bigint }>>`
+        SELECT COUNT(DISTINCT "visitanteId") AS n FROM "EventoTienda"
+        WHERE "empresaId" = ${empresaId} AND tipo = 'VISITA' AND "creadoEn" >= ${desde} AND "creadoEn" < ${hasta}`,
+      this.prisma.$queryRaw<Array<{ n: bigint; ventas: unknown }>>`
+        SELECT COUNT(*) AS n, COALESCE(SUM(total), 0) AS ventas FROM "PedidoTienda"
+        WHERE "empresaId" = ${empresaId} AND estado <> 'CANCELADO' AND "creadoEn" >= ${desde} AND "creadoEn" < ${hasta}`,
+      funcionesDeEmpresa(this.prisma, empresaId),
+    ]);
+    return {
+      mes: diaLima(desde).slice(0, 7),
+      visitantes: num(visitas[0]?.n),
+      pedidos: num(pedidos[0]?.n),
+      ventas: Math.round(num(pedidos[0]?.ventas) * 100) / 100,
+      tieneAnalitica: funciones.analitica,
+    };
   }
 
   async resumen(empresaId: number, q: { desde?: string; hasta?: string } = {}, ahora = new Date()) {

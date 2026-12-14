@@ -21,6 +21,22 @@ export class AnaliticaTiendaController {
 }
 
 /**
+ * Panel → Tienda Virtual, para TODOS los planes con tienda: visitantes y
+ * pedidos del mes. Es la muestra que invita a ver la analítica completa.
+ */
+@Controller('tienda/analitica-muestra')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@RequiresPermission('tienda')
+export class AnaliticaMuestraController {
+  constructor(private readonly analitica: AnaliticaTiendaService) {}
+
+  @Get()
+  muestra(@Req() req: any) {
+    return this.analitica.muestra(req.user.empresaId);
+  }
+}
+
+/**
  * Eventos anónimos del embudo que manda la tienda (hasta 25 por envío). Sin
  * datos personales. Limitado por IP (rate-limit.middleware).
  */

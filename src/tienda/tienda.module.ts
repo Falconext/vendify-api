@@ -26,7 +26,7 @@ import { DevolucionesTiendaService } from './devoluciones/devoluciones-tienda.se
 import { PreventaTiendaController } from './preventa/preventa-tienda.controller';
 import { PreventaPublicController } from './preventa/preventa-public.controller';
 import { PreventaTiendaService } from './preventa/preventa-tienda.service';
-import { AnaliticaPublicController, AnaliticaTiendaController } from './analitica/analitica-tienda.controller';
+import { AnaliticaMuestraController, AnaliticaPublicController, AnaliticaTiendaController } from './analitica/analitica-tienda.controller';
 import { AnaliticaTiendaService } from './analitica/analitica-tienda.service';
 import { RecurrentesTiendaController } from './recurrentes/recurrentes-tienda.controller';
 import { RecurrentesPublicController } from './recurrentes/recurrentes-public.controller';
@@ -71,6 +71,7 @@ import { EnvioRetencionService } from './retencion/envio-retencion.service';
     PreventaTiendaController,
     PreventaPublicController,
     AnaliticaTiendaController,
+    AnaliticaMuestraController,
     AnaliticaPublicController,
     RecurrentesTiendaController,
     RecurrentesPublicController,

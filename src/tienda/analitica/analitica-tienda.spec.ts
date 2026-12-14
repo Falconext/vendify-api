@@ -4,7 +4,7 @@
  * plan y solo con productos de la tienda; el rango es en días de Lima.
  */
 import { AnaliticaTiendaService } from './analitica-tienda.service';
-import { diasDelRango, limpiarEventos, normalizarOrigen, rangoLima, tasa } from './analitica-tienda';
+import { diasDelRango, limpiarEventos, normalizarOrigen, rangoLima, rangoMesLima, tasa } from './analitica-tienda';
 
 const V = 'visitante_12345678';
 const S = 'sesion_12345678';
@@ -84,9 +84,30 @@ describe('registrar', () => {
     expect(data[0]).toMatchObject({ empresaId: 85, origen: 'instagram', dispositivo: 'MOVIL' });
   });
 
-  it('sin la función no guarda nada (y no es un error)', async () => {
+  it('sin la función del plan también guarda (12-12: datos para la muestra y para cuando suba)', async () => {
     const { service, prisma } = armar({ tieneTienda: true });
-    await expect(service.registrar('t', [ev({ tipo: 'VISITA' })])).resolves.toEqual({ guardados: 0 });
-    expect(prisma.eventoTienda.createMany).not.toHaveBeenCalled();
+    await expect(service.registrar('t', [ev({ tipo: 'VISITA' })])).resolves.toEqual({ guardados: 1 });
+    expect(prisma.eventoTienda.createMany).toHaveBeenCalled();
+  });
+});
+
+describe('muestra del mes', () => {
+  it('rangoMesLima: el mes de Lima, aunque en UTC ya sea el siguiente', () => {
+    // 1-1 a las 02:00 UTC = 31-12 21:00 en Lima → diciembre.
+    const { desde, hasta } = rangoMesLima(new Date('2027-01-01T02:00:00Z'));
+    expect(desde.toISOString()).toBe('2026-12-01T05:00:00.000Z');
+    expect(hasta.toISOString()).toBe('2027-01-01T05:00:00.000Z');
+  });
+
+  it('visitantes y pedidos del mes, con la marca de si tiene la analítica', async () => {
+    const prisma: any = {
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValueOnce([{ n: BigInt(340) }])
+        .mockResolvedValueOnce([{ n: BigInt(3), ventas: '512.5' }]),
+      empresa: { findUnique: jest.fn(async () => ({ plan: { tieneTienda: true } })) },
+    };
+    const r = await new AnaliticaTiendaService(prisma).muestra(85, new Date('2026-12-12T15:00:00Z'));
+    expect(r).toEqual({ mes: '2026-12', visitantes: 340, pedidos: 3, ventas: 512.5, tieneAnalitica: false });
   });
 });
