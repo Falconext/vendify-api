@@ -4,10 +4,9 @@ import type { SunatValidezResult } from './sunat-validez.client';
 /**
  * Consulta de validez de un comprobante por apiperu.dev (POST /cpe).
  *
- * Es la misma consulta de SUNAT, pero con el token de apiperu que Krezka ya
+ * Es la misma consulta de SUNAT, pero con el token de apiperu que el sistema ya
  * usa para DNI/RUC (`RENIEC_TOKEN`): no hace falta que cada empresa genere sus
- * credenciales de API en SOL. Solo 23 empresas las tenían (23-11) y había 212
- * comprobantes "pendientes de conciliación" sin forma de verificarlos.
+ * credenciales de API en SOL.
  * Cada consulta gasta una del plan de apiperu.
  *
  * Docs: https://docs.apiperu.dev/referencia/cpe/

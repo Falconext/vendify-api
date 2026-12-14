@@ -20,7 +20,7 @@ const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Baja de boletas y facturas en SUNAT sin nota de crédito (ver baja-sunat.ts).
- * El comprobante recién se anula en Krezka (stock, cobros) cuando SUNAT
+ * El comprobante recién se anula en el sistema (stock, cobros) cuando SUNAT
  * acepta la baja; mientras tanto queda "baja en trámite".
  */
 @Injectable()
@@ -87,7 +87,7 @@ export class BajaSunatService {
       throw new BadRequestException(
         comp.estadoEnvioSunat === 'ANULADO'
           ? 'Este comprobante ya está anulado.'
-          : 'Solo se da de baja un comprobante aceptado por SUNAT. Si no llegó a SUNAT, anúlalo desde Krezka.',
+          : 'Solo se da de baja un comprobante aceptado por SUNAT. Si no llegó a SUNAT, anúlalo desde el sistema.',
       );
     }
     if (!dentroDePlazoBaja(comp.fechaEmision)) {
@@ -225,7 +225,7 @@ export class BajaSunatService {
     return 'ENVIADA';
   }
 
-  /** SUNAT aceptó: el comprobante se anula en Krezka con la anulación de siempre. */
+  /** SUNAT aceptó: el comprobante se anula en el sistema con la anulación de siempre. */
   private async aplicarAceptada(bajaId: number, respuesta: any): Promise<string> {
     const baja = await this.prisma.bajaSunat.update({
       where: { id: bajaId },

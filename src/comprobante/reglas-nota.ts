@@ -70,7 +70,7 @@ const esExportacion = (a: ComprobanteAfectado) =>
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const soles = (n: number) => `S/ ${r2(n).toFixed(2)}`;
 
-/** El comprobante afectado existe en Krezka pero, ¿lo aceptó SUNAT? */
+/** El comprobante afectado existe en el sistema pero, ¿lo aceptó SUNAT? */
 export function problemaEstadoAfectado(estado: string): string | null {
   if (estado === 'EMITIDO') return null;
   if (estado === 'ANULADO')

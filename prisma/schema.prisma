@@ -2737,7 +2737,7 @@ model GuiaRemision {
   // vuelve a descontar (PUNTO FERRETERO 19-11).
   comprobanteOrigenId Int?
   stockDescontado     Boolean   @default(false)
-  // Baja en Krezka (retorno, error…). SUNAT no anula una guía aceptada: queda
+  // Baja en el sistema (retorno, error…). SUNAT no anula una guía aceptada: queda
   // dada de baja aquí y el stock que movió vuelve.
   bajaEn              DateTime?
   bajaMotivo          String?
@@ -3846,7 +3846,7 @@ model GuiaRecibidaFoto {
 /// entregados al cliente y dentro de los 7 días calendario: la factura va en
 /// una comunicación de baja (RA) y la boleta en un resumen diario con estado
 /// "anulado" (RC). SUNAT responde con un ticket; recién con la respuesta
-/// aceptada el comprobante queda anulado en Krezka (stock y cobros incluidos).
+/// aceptada el comprobante queda anulado en el sistema (stock y cobros incluidos).
 model BajaSunat {
   id             Int         @id @default(autoincrement())
   empresaId      Int

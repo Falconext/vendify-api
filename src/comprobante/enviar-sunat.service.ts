@@ -4257,7 +4257,7 @@ export class EnviarSunatService {
     })) as { usuarioPse: string | null; contrasenaPse: string | null; usaDemo: boolean; billingProvider: string | null } | null;
     if (resolveBillingProvider(empresa) !== 'QPSE') {
       throw new HttpException(
-        'Tu proveedor de facturación no permite dar de baja desde Krezka. Anúlalo con una nota de crédito.',
+        'Tu proveedor de facturación no permite dar de baja desde el sistema. Anúlalo con una nota de crédito.',
         400,
       );
     }

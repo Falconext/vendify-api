@@ -324,7 +324,7 @@ export class GuiaRemisionService {
 
   /**
    * Dar de baja una guía (retorno, error, cliente no recibió): queda anotada en
-   * Krezka con su motivo y el stock que movió vuelve. SUNAT no anula una guía
+   * el sistema con su motivo y el stock que movió vuelve. SUNAT no anula una guía
    * aceptada, así que ante SUNAT no cambia.
    */
   async darDeBaja(id: number, motivo: unknown, empresaId: number, sedeId?: number, usuarioId?: number) {

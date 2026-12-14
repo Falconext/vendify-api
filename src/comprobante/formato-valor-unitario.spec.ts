@@ -1,5 +1,5 @@
 /**
- * Krezka, 18-11: vende "precio + IGV" y la factura imprimía P.U. 153.28 y
+ * Un negocio que vende "precio + IGV" y la factura imprimía P.U. 153.28 y
  * 59.00 sobre "Total gravadas 179.90". Con "Precios unitarios sin IGV" la
  * columna es el valor (129.90 + 50.00 = 179.90) y abajo se suma el IGV.
  */

@@ -11,7 +11,7 @@ import {
 } from '../common/utils/plan-features';
 
 export const MENSAJE_PLAN_SIN_GUIAS_RECIBIDAS =
-  'Tu plan no incluye Guías recibidas. Está disponible desde el plan Corporativo.';
+  'Tu plan no incluye Guías recibidas.';
 
 /**
  * Guías recibidas es una característica del plan (`tieneGuiasRecibidas`,

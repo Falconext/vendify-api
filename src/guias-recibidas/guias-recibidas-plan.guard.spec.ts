@@ -18,7 +18,7 @@ describe('GuiasRecibidasPlanGuard', () => {
 
   it('frena si el plan la tiene apagada', async () => {
     const { guard } = armar({ features: [{ featureKey: 'tieneGuiasRecibidas', enabled: false }] });
-    await expect(guard.canActivate(contexto({ empresaId: 64 }))).rejects.toThrow(/desde el plan Corporativo/);
+    await expect(guard.canActivate(contexto({ empresaId: 64 }))).rejects.toThrow(/no incluye Guías recibidas/);
   });
 
   it('frena si el plan no tiene la fila', async () => {
