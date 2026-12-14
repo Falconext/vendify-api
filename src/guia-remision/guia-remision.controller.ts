@@ -46,6 +46,15 @@ export class GuiaRemisionController {
     return this.guiaRemisionService.findAll(query, empresaId, sedeId);
   }
 
+  /**
+   * Serie y número con que saldrá la próxima guía. El formulario mostraba T001
+   * fijo aunque la empresa tuviera otra serie configurada (WAWA, T004).
+   */
+  @Get('siguiente-numero/:serie')
+  getSiguienteNumero(@Param('serie') serie: string, @Request() req) {
+    return this.guiaRemisionService.getSiguienteNumero(serie, req.user.empresaId);
+  }
+
   @Get('next-correlativo/:serie')
   getNextCorrelativo(@Param('serie') serie: string, @Request() req) {
     const empresaId = req.user.empresaId;

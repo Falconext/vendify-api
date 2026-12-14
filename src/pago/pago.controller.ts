@@ -70,6 +70,7 @@ export class PagoController {
     @Body() dto: CrearPagoDto,
     @User() user: any,
   ) {
+    await this.service.asegurarNoConvertida(comprobanteId);
     exigirNroOperacionEnCobros(user, [{ medio: dto.medioPago, monto: dto.monto, referencia: dto.referencia }]);
     return this.service.registrarPago(
       comprobanteId,

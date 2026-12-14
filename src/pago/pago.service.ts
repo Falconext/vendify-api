@@ -189,6 +189,38 @@ export class PagoService {
    * cobrado hasta ahora. Antes el cobro quedaba solo en la nota y el pedido
    * seguía "Pendiente" en Tienda → Pedidos.
    */
+  /**
+   * Nota ya convertida a boleta/factura: la deuda vive en el formal y cobrarla
+   * a mano la cobraba dos veces (IRBA, NV01-13 → F0A1-3, 11-11). Solo para el
+   * "Registrar pago" del usuario: el cobro de despacho sigue su propio camino.
+   */
+  async asegurarNoConvertida(comprobanteId: number) {
+    const formal = await this.formalVigenteDeNota(comprobanteId);
+    if (formal) {
+      throw new BadRequestException(
+        `Esta nota ya se convirtió a ${formal.serie}-${String(formal.correlativo).padStart(8, '0')}. Registra el pago en ese comprobante.`,
+      );
+    }
+  }
+
+  /** El formal no anulado en que terminó una nota (ver convertidos.ts), o null. */
+  private async formalVigenteDeNota(
+    notaId: number,
+  ): Promise<{ serie: string; correlativo: number } | null> {
+    const directo = await this.prisma.comprobante.findFirst({
+      where: { comprobanteOrigenId: notaId, estadoEnvioSunat: { not: 'ANULADO' } },
+      select: { serie: true, correlativo: true },
+    });
+    if (directo) return directo;
+    const extra = await this.prisma.comprobanteOrigenExtra.findUnique({
+      where: { origenId: notaId },
+      select: { formal: { select: { serie: true, correlativo: true, estadoEnvioSunat: true } } },
+    });
+    return extra?.formal && extra.formal.estadoEnvioSunat !== 'ANULADO'
+      ? { serie: extra.formal.serie, correlativo: extra.formal.correlativo }
+      : null;
+  }
+
   private async sincronizarPedidoTienda(c: { id: number; mtoImpVenta: unknown; saldo: unknown }) {
     const pedidos = await this.prisma.pedidoTienda.findMany({
       where: { comprobanteId: c.id },
