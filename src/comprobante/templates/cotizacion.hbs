@@ -220,6 +220,7 @@
         <div class="data-col cotiz {{#if fc.datosCliente.visible}}with-divider{{/if}}" style="font-size: {{fc.datosCotizacion.size}}px;">
             <table>
                 <tr><td>FECHA EMISIÓN:</td><td>{{fecha}}</td></tr>
+                {{#if editadoEnTicket}}<tr><td>EDITADA:</td><td>{{editadoEnTicket}}</td></tr>{{/if}}
                 <tr><td>CONDICIÓN:</td><td>{{formaPago}}</td></tr>
                 <tr><td>VALIDEZ:</td><td>{{validez}}</td></tr>
                 <tr><td>MONEDA:</td><td>{{monedaNombre}}</td></tr>

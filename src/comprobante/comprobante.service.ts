@@ -152,6 +152,12 @@ const ESTADOS_NOTA_VIGENTE: EstadoSunat[] = [
   EstadoSunat.FALLIDO_ENVIO,
   EstadoSunat.PENDIENTE_CONCILIACION,
 ];
+/** DD/MM/AAAA HH:mm:ss en la hora del proceso (America/Lima), como FECHA/HORA del ticket. */
+const fechaHoraDelTicket = (d: Date) => {
+  const dos = (n: number) => String(n).padStart(2, '0');
+  return `${dos(d.getDate())}/${dos(d.getMonth() + 1)}/${d.getFullYear()} ${dos(d.getHours())}:${dos(d.getMinutes())}:${dos(d.getSeconds())}`;
+};
+
 @Injectable()
 export class ComprobanteService {
   private readonly logger = new Logger(ComprobanteService.name);
@@ -7345,6 +7351,9 @@ export class ComprobanteService {
       data: {
         clienteId: finalClienteId,
         observaciones: observaciones ?? null,
+        // La emisión queda como estaba; el ticket muestra además cuándo se editó
+        // (DEMENVER NV01-13043: emitida 11:00, editada 11:51 y nadie lo notó).
+        editadoEn: new Date(),
         // Si el POS no manda canal se deja el que tenía la nota.
         ...(input.canalVenta !== undefined
           ? { canalVenta: normalizarCanalVenta(input.canalVenta) }
@@ -8292,6 +8301,11 @@ export class ComprobanteService {
         hour: '2-digit',
         minute: '2-digit',
       }),
+      // Nota editada después de emitirse: la fecha de arriba es la de la venta
+      // original, y esta línea dice cuándo se cambió (DEMENVER NV01-13043).
+      editadoEnTicket: (full as any).editadoEn
+        ? fechaHoraDelTicket(new Date((full as any).editadoEn))
+        : undefined,
       clienteNombre: (full.cliente?.nombre || 'CLIENTES VARIOS').toUpperCase(),
       clienteTipoDoc:
         full.cliente?.tipoDocumento?.codigo === '6' ? 'RUC' : 'DNI',

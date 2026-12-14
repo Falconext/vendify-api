@@ -1032,6 +1032,9 @@ model Comprobante {
   tipDocAfectado          String?
   numDocAfectado          String?
   creadoEn                DateTime             @default(now())
+  /// Última vez que la nota se editó en el POS ("Editar comprobante"). La
+  /// fecha de emisión no cambia; el ticket imprime las dos.
+  editadoEn               DateTime?
   tipoOperacionId         Int?
   motivoId                Int?
   mtoOperInafectas        Float                @default(0)

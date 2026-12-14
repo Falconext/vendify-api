@@ -89,6 +89,7 @@
   {{#if (vis fc 'datosCliente')}}
   <div style="font-size:{{tpx tpx 'datosCliente'}}px">
     <p>FECHA/HORA: {{#if fechaHoraTicket}}{{fechaHoraTicket}}{{else}}{{fecha}} {{hora}}{{/if}}</p>
+    {{#if editadoEnTicket}}<p>EDITADA: {{editadoEnTicket}}</p>{{/if}}
     <p>RAZON SOCIAL: {{clienteNombre}}</p>
     <p>NÚMERO DE DOCUMENTO: {{clienteNumDoc}}</p>
     {{#if clienteCelular}}<p>CELULAR: {{clienteCelular}}</p>{{/if}}

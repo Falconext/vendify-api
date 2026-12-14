@@ -752,6 +752,7 @@ export class ComprobanteController {
   // Editar una Nota de Venta (NV) in-place: revierte y re-aplica stock, pagos y
   // comisiones. Editable esté COMPLETADO o PENDIENTE de pago.
   @Patch(':id/nota-venta')
+  @Auditar(AUD.notaVentaEditar)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async editarNotaVenta(
     @Param('id', ParseIntPipe) id: number,

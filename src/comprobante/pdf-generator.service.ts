@@ -935,6 +935,7 @@ export class PdfGeneratorService {
       `Contacto: ${this.normalizePdfText([data.celular, data.email].filter(Boolean).join(' / ') || '-')}`,
       '',
       `Fecha: ${this.normalizePdfText(data.fecha || '-')}  Hora: ${this.normalizePdfText(data.hora || '-')}`,
+      ...(data.editadoEnTicket ? [`Editada: ${this.normalizePdfText(data.editadoEnTicket)}`] : []),
       `Cliente: ${this.normalizePdfText(data.clienteNombre || '-')}`,
       `Documento: ${this.normalizePdfText(data.clienteNumDoc || '-')}`,
       `Direccion cliente: ${this.normalizePdfText(data.clienteDireccion || '-')}`,

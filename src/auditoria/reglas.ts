@@ -71,6 +71,60 @@ const notaCredito: OpcionesAuditar = {
   },
 };
 
+/**
+ * Editar una nota ya emitida reemplaza la venta: lo que salió de la tienda
+ * vuelve al stock y lo cobrado pasa a ser "pago anterior" de lo nuevo. Se anota
+ * qué productos tenía y cuáles quedaron (DEMENVER NV01-13043: una pistola de
+ * S/ 2.90 se volvió una pijama de S/ 6.90 y nadie supo quién ni cuándo).
+ */
+const productosDeLaNota = async (prisma: any, _req: any, id: number | string) => {
+  const detalles = await prisma.detalleComprobante.findMany({
+    where: { comprobanteId: Number(id) },
+    select: { descripcion: true, cantidad: true, mtoPrecioUnitario: true },
+    orderBy: { id: 'asc' },
+  });
+  return {
+    productos: detalles
+      .map((d: any) => `${Number(d.cantidad)} × ${d.descripcion} a ${soles(d.mtoPrecioUnitario)}`)
+      .join('; '),
+  };
+};
+
+const notaVentaEditar: OpcionesAuditar = {
+  modulo: 'COMPROBANTES',
+  accion: 'EDITAR',
+  entidad: 'comprobante',
+  campos: [...CAMPOS_COMPROBANTE, 'fechaEmision'],
+  extra: productosDeLaNota,
+  camposExtra: ['productos'],
+  siempre: true,
+  descripcion: (c) => {
+    if (!c.antes || !c.despues) return null;
+    const a = c.antes;
+    const d = c.despues;
+    const emitida = new Date(a.fechaEmision)
+      .toLocaleString('es-PE', {
+        timeZone: 'America/Lima',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      })
+      .replace(',', '');
+    const total =
+      Number(a.mtoImpVenta) === Number(d.mtoImpVenta)
+        ? soles(d.mtoImpVenta, d.tipoMoneda)
+        : `${soles(a.mtoImpVenta, a.tipoMoneda)} → ${soles(d.mtoImpVenta, d.tipoMoneda)}`;
+    return (
+      `Editó la nota ${d.serie}-${d.correlativo} (emitida ${emitida}). ` +
+      `Antes: ${a.productos || 'sin productos'}. Ahora: ${d.productos || 'sin productos'}. Total ${total}`
+    );
+  },
+};
+
 // ── Productos ───────────────────────────────────────────────────────────────
 
 const CAMPOS_PRODUCTO = [
@@ -647,6 +701,7 @@ export const AUD = {
   comprobanteAnular,
   comprobanteDescartar,
   notaCredito,
+  notaVentaEditar,
   productoEditar,
   productoEstado,
   productoEliminar,
