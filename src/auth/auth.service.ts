@@ -416,6 +416,11 @@ export class AuthService {
         sistemaProducto: true,
         puedeAnularComprobantes: true,
         bloquearDescuentos: true,
+        ocultarCodigosCourier: true,
+        ocultarPedidosConvertidos: true,
+        exigirNroOperacion: true,
+        sinPanelesDespacho: true,
+        sinFechaRetroactiva: true,
         soloImagenesProductos: true,
         sedeId: true,
         sedesAsignadas: {

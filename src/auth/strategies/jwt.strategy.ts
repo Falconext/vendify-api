@@ -41,6 +41,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         puedeAnularComprobantes: true,
         permisos: true,
         bloquearDescuentos: true,
+        ocultarCodigosCourier: true,
+        ocultarPedidosConvertidos: true,
+        exigirNroOperacion: true,
+        sinPanelesDespacho: true,
+        sinFechaRetroactiva: true,
         soloImagenesProductos: true,
         sedesAsignadas: { where: { puedeVender: false }, select: { sedeId: true } },
         empresa: {
@@ -96,6 +101,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       sistemaProducto: user.sistemaProducto ?? payload.sistemaProducto ?? null,
       puedeAnularComprobantes: user.puedeAnularComprobantes,
       bloquearDescuentos: user.bloquearDescuentos,
+      ocultarCodigosCourier: user.ocultarCodigosCourier,
+      ocultarPedidosConvertidos: user.ocultarPedidosConvertidos,
+      exigirNroOperacion: user.exigirNroOperacion,
+      sinPanelesDespacho: user.sinPanelesDespacho,
+      sinFechaRetroactiva: user.sinFechaRetroactiva,
       soloImagenesProductos: user.soloImagenesProductos,
       // Sedes asignadas donde no emite ventas (ver puede-vender-en-sede.util).
       sedesSinVenta: user.sedesAsignadas.map((s) => s.sedeId),

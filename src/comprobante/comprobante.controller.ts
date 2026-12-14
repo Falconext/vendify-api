@@ -45,6 +45,7 @@ import { numeroALetras } from './utils/numero-a-letras';
 import { verificarPuedeAnularComprobante } from './puede-anular-comprobante.util';
 import { verificarPuedeVenderEnSede } from '../usuarios/puede-vender-en-sede.util';
 import { verificarSinDescuentos } from '../usuarios/sin-descuentos.util';
+import { exigirRestriccionesDeEmision } from '../common/utils/restricciones-asesor';
 import { IdempotenciaPanelInterceptor } from '../integraciones/idempotencia/idempotencia-panel.interceptor';
 import { Auditar } from '../auditoria/auditar.decorator';
 import { AUD } from '../auditoria/reglas';
@@ -691,6 +692,7 @@ export class ComprobanteController {
   async crearBoleta(@User() user: any, @Body() dto: CrearComprobanteDto) {
     verificarPuedeVenderEnSede(user, undefined, dto?.sedeId);
     verificarSinDescuentos(user, dto);
+    exigirRestriccionesDeEmision(user, dto);
     let comp;
     try {
       console.log(
@@ -770,6 +772,7 @@ export class ComprobanteController {
   async crearFactura(@User() user: any, @Body() dto: CrearComprobanteDto) {
     verificarPuedeVenderEnSede(user, undefined, dto?.sedeId);
     verificarSinDescuentos(user, dto);
+    exigirRestriccionesDeEmision(user, dto);
     let comp;
     try {
       console.log(
@@ -908,6 +911,7 @@ export class ComprobanteController {
   ) {
     verificarPuedeVenderEnSede(user, dto?.tipoDoc, dto?.sedeId);
     verificarSinDescuentos(user, dto);
+    exigirRestriccionesDeEmision(user, dto);
     const effectiveSedeId = user.sedeId ?? dto?.sedeId ?? undefined;
     const comp = await this.service.crearInformal(
       dto,
@@ -1155,6 +1159,7 @@ export class ComprobanteController {
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async crearOT(@User() user: any, @Body() dto: any) {
     verificarSinDescuentos(user, dto);
+    exigirRestriccionesDeEmision(user, dto);
     const effectiveSedeId = user.sedeId ?? dto?.sedeId ?? undefined;
     return this.service.crearOT(dto, user.empresaId, user.id, effectiveSedeId);
   }

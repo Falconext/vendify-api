@@ -71,6 +71,11 @@ export const CAMPOS_QUE_DECIDE_EL_ADMIN = [
   'restringirTransferenciasASuSede',
   'bloquearCrearEliminarProductos',
   'bloquearDescuentos',
+  'ocultarCodigosCourier',
+  'ocultarPedidosConvertidos',
+  'exigirNroOperacion',
+  'sinPanelesDespacho',
+  'sinFechaRetroactiva',
   'soloImagenesProductos',
   'puedeAnularComprobantes',
 ] as const;

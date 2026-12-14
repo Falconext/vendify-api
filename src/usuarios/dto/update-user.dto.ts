@@ -68,6 +68,31 @@ export class UpdateUserDto {
   @IsOptional()
   bloquearDescuentos?: boolean;
 
+  /** No ve código, N° de orden ni tipo de paquete del courier. */
+  @IsBoolean()
+  @IsOptional()
+  ocultarCodigosCourier?: boolean;
+
+  /** No ve en sus listas la nota de pedido que ya se convirtió por completo (ve la nota de venta). */
+  @IsBoolean()
+  @IsOptional()
+  ocultarPedidosConvertidos?: boolean;
+
+  /** Debe escribir el N° de operación de cada adelanto que no es en efectivo. */
+  @IsBoolean()
+  @IsOptional()
+  exigirNroOperacion?: boolean;
+
+  /** Sin Panel de ventas, Panel de despacho, Couriers, guías de remisión ni editar despacho. */
+  @IsBoolean()
+  @IsOptional()
+  sinPanelesDespacho?: boolean;
+
+  /** Emite con la fecha de hoy: no puede fechar comprobantes en días anteriores. */
+  @IsBoolean()
+  @IsOptional()
+  sinFechaRetroactiva?: boolean;
+
   @IsBoolean()
   @IsOptional()
   soloImagenesProductos?: boolean;

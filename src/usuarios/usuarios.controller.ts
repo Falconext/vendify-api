@@ -50,6 +50,11 @@ export class UsersController {
     // quitárselas a sí mismo.
     if (!esAdmin && body) {
       delete body.soloImagenesProductos;
+      delete body.ocultarCodigosCourier;
+      delete body.ocultarPedidosConvertidos;
+      delete body.exigirNroOperacion;
+      delete body.sinPanelesDespacho;
+      delete body.sinFechaRetroactiva;
       delete body.sedesSinVenta;
     }
   }

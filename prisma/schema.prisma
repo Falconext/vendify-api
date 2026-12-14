@@ -531,6 +531,13 @@ model Usuario {
   /// Solo gestiona las fotos de los productos: no ve ni toca precios, costos ni datos.
   /// No da descuentos (por línea ni global) al vender o cotizar.
   bloquearDescuentos              Boolean                 @default(false)
+  // Restricciones de asesor, por usuario y apagadas por defecto: cada empresa
+  // las activa a quien quiera.
+  ocultarCodigosCourier           Boolean                 @default(false)
+  ocultarPedidosConvertidos       Boolean                 @default(false)
+  exigirNroOperacion              Boolean                 @default(false)
+  sinPanelesDespacho              Boolean                 @default(false)
+  sinFechaRetroactiva             Boolean                 @default(false)
   soloImagenesProductos           Boolean                 @default(false)
   actasInspeccion                 ActaInspeccion[]
   listasPrecio                    ListaPrecioUsuario[]
