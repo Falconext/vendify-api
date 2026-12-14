@@ -9,6 +9,11 @@ import { CrearPagoDto } from './dto/crear-pago.dto';
 import { resolverCuentaVinculada } from '../common/utils/cuenta-vinculada.util';
 import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
 
+
+// Saldo en céntimos exactos. Restar 300 + 300 + 12.30 de 612.30 en coma
+// flotante deja 8.9e-15: la nota quedaba "Parcial" pagada entera (IRBA NV01-33).
+export const centimos = (n: number) => Math.round(n * 100) / 100;
+
 @Injectable()
 export class PagoService {
   constructor(
@@ -74,7 +79,7 @@ export class PagoService {
       );
     }
 
-    let saldoActual = Number(comprobante.saldo ?? 0);
+    let saldoActual = centimos(Number(comprobante.saldo ?? 0));
     const epActual = String(comprobante.estadoPago ?? '');
 
     // Auto-fix: si saldo es 0 pero el doc no está COMPLETADO, recalcularlo desde
@@ -153,7 +158,7 @@ export class PagoService {
       },
     });
 
-    const nuevoSaldo = saldoActual - dto.monto;
+    const nuevoSaldo = centimos(saldoActual - dto.monto);
     let nuevoEstado = 'PAGO_PARCIAL';
     if (nuevoSaldo <= 0) {
       nuevoEstado = 'COMPLETADO';
@@ -438,7 +443,7 @@ export class PagoService {
     await this.prisma.pago.delete({ where: { id: pagoId } });
 
     // Restaurar saldo
-    const nuevoSaldo = (comprobante.saldo ?? 0) + pago.monto;
+    const nuevoSaldo = centimos((comprobante.saldo ?? 0) + pago.monto);
 
     // Determinar nuevo estado según pagos restantes
     const pagosRestantes = await this.prisma.pago.count({
@@ -489,7 +494,7 @@ export class PagoService {
     for (const pago of comprobante.pagos) {
       if (saldoRestante >= pago.monto) {
         // Este pago es válido
-        saldoRestante -= pago.monto;
+        saldoRestante = centimos(saldoRestante - pago.monto);
         pagosValidos.push(pago.id);
       } else if (saldoRestante > 0 && saldoRestante < pago.monto) {
         // Este pago excede el saldo, marcarlo para eliminar
@@ -509,7 +514,7 @@ export class PagoService {
 
     // Calcular nuevo saldo
     const totalPagadoValido = saldoNetoOriginal - saldoRestante;
-    const nuevoSaldo = saldoRestante;
+    const nuevoSaldo = Math.max(0, centimos(saldoRestante));
 
     // Determinar nuevo estado
     let nuevoEstado = 'PENDIENTE_PAGO';
