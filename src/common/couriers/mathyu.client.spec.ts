@@ -46,6 +46,58 @@ describe('trackingShalomDesdeMathyu', () => {
     const t = trackingShalomDesdeMathyu({ ...enTransito, events: [enTransito.events[0]] });
     expect(derivarEstadoShalom(t).estado).toBe('registrado');
   });
+
+  // i-Touch 10-12: Mathyu empezó a mandar en_destino sin `at`; el pedido se
+  // quedaba en "registrado" y no salía el aviso de llegada.
+  it.each([
+    ['en_destino', 'destino'],
+    ['en_transito', 'transito'],
+    ['en_origen', 'origen'],
+    ['EN DESTINO', 'destino'],
+  ])('rawStatus %s sin fecha cuenta como %s', (rawStatus, etapa) => {
+    const t = trackingShalomDesdeMathyu({
+      carrier: 'shalom', trackingNumber: '1', status: '', delivered: false, deliveredAt: null,
+      events: [{ status: '', rawStatus } as any],
+    });
+    expect(derivarEstadoShalom(t).estado).toBe(etapa);
+  });
+
+  it('en_destino con fecha conserva la fecha', () => {
+    const t = trackingShalomDesdeMathyu({
+      ...enTransito,
+      events: [...enTransito.events, { status: 'AT_DESTINATION', rawStatus: 'en_destino', at: '2026-12-10 12:00:00' }],
+    });
+    expect(t.statuses.data.destino).toEqual({ fecha: '2026-12-10 12:00:00' });
+    expect(derivarEstadoShalom(t).estado).toBe('destino');
+  });
+
+  it('un rawStatus desconocido usa el status normalizado del evento', () => {
+    const t = trackingShalomDesdeMathyu({
+      carrier: 'shalom', trackingNumber: '1', status: '', delivered: false, deliveredAt: null,
+      events: [{ status: 'AT_DESTINATION', rawStatus: 'llego_agencia', at: '2026-12-10 12:00:00' }],
+    });
+    expect(derivarEstadoShalom(t).estado).toBe('destino');
+  });
+
+  it('sin eventos, el estado general de la guía', () => {
+    const t = trackingShalomDesdeMathyu({
+      carrier: 'shalom', trackingNumber: '1', status: 'AT_DESTINATION', delivered: false, deliveredAt: null, events: [],
+    });
+    expect(derivarEstadoShalom(t).estado).toBe('destino');
+  });
+
+  it('una etapa con fecha no se pisa con la misma etapa sin fecha', () => {
+    const t = trackingShalomDesdeMathyu({
+      ...enTransito,
+      events: [{ status: '', rawStatus: 'transito', at: '2026-11-18 21:09:05' }, { status: '', rawStatus: 'en_transito' } as any],
+    });
+    expect(t.statuses.data.transito).toEqual({ fecha: '2026-11-18 21:09:05' });
+  });
+
+  it('demora no es una etapa', () => {
+    const t = trackingShalomDesdeMathyu({ ...enTransito, events: [...enTransito.events, { status: '', rawStatus: 'demora' } as any] });
+    expect(derivarEstadoShalom(t).estado).toBe('transito');
+  });
 });
 
 describe('MathyuClient', () => {

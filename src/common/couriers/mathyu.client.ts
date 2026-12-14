@@ -168,6 +168,30 @@ export function agenciaShalomDesdeMathyu(a: MathyuAgenciaShalom) {
   };
 }
 
+/** Fecha de una etapa a la que Mathyu no le puso hora (sigue contando como alcanzada). */
+export const ETAPA_SIN_FECHA = 'sin fecha';
+
+/**
+ * Etapa del sistema de un evento de Mathyu. El 10-12 Mathyu pasó de
+ * `rawStatus: destino` a `en_destino` (y `en_origen`, `en_transito`): el
+ * pedido se quedaba en "registrado" y al cliente no le llegaba el aviso de
+ * "llegó a la agencia" (i-Touch, 10-12); el de entregado sí salía porque ese
+ * viene también en la bandera `delivered`.
+ */
+export function etapaDeEventoMathyu(ev: { status?: string; rawStatus?: string }): string | null {
+  const crudo = String(ev?.rawStatus ?? '').trim().toLowerCase().replace(/^en[_\s-]+/, '');
+  const conocida: Record<string, string> = {
+    registrado: 'registrado',
+    origen: 'origen',
+    transito: 'transito',
+    tránsito: 'transito',
+    destino: 'destino',
+    reparto: 'destino',
+    entregado: 'entregado',
+  };
+  return conocida[crudo] ?? ETAPA_POR_STATUS[String(ev?.status ?? '').toUpperCase()] ?? null;
+}
+
 /**
  * Mathyu devuelve una lista de eventos ({ rawStatus: registrado|origen|transito|
  * destino|entregado, at }); el sistema espera la forma de .lat: `statuses.data`
@@ -178,11 +202,19 @@ export function agenciaShalomDesdeMathyu(a: MathyuAgenciaShalom) {
 export function trackingShalomDesdeMathyu(raw: MathyuTracking) {
   const etapas: Record<string, { fecha: string }> = {};
   for (const ev of raw?.events ?? []) {
-    const etapa = String(ev.rawStatus ?? '').toLowerCase();
+    const etapa = etapaDeEventoMathyu(ev);
     if (!etapa) continue;
+    // Desde el 10-12 algunos eventos llegan sin `at`: la etapa igual cuenta
+    // (sin fecha, derivarEstadoShalom la ignoraba y el pedido no avanzaba).
+    const fecha = String(ev.at ?? '').trim() || ETAPA_SIN_FECHA;
     // Si una etapa viene repetida, se queda la fecha más reciente.
-    if (!etapas[etapa] || ev.at > etapas[etapa].fecha) etapas[etapa] = { fecha: ev.at };
+    if (!etapas[etapa] || etapas[etapa].fecha === ETAPA_SIN_FECHA || (fecha !== ETAPA_SIN_FECHA && fecha > etapas[etapa].fecha)) {
+      etapas[etapa] = { fecha };
+    }
   }
+  // Sin eventos que se entiendan, al menos el estado general de la guía.
+  const general = ETAPA_POR_STATUS[String(raw?.status ?? '').toUpperCase()];
+  if (general && general !== 'entregado' && !Object.keys(etapas).length) etapas[general] = { fecha: ETAPA_SIN_FECHA };
   const entregado = Boolean(raw?.delivered) || Boolean(etapas.entregado);
   if (entregado && !etapas.entregado && raw?.deliveredAt) etapas.entregado = { fecha: raw.deliveredAt };
   const search = { success: true, data: { entregado, fuente: 'mathyu' } };
