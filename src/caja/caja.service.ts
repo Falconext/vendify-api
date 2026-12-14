@@ -7,6 +7,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  SELECT_NOTA_COBRADA,
+  esFormalDeNotaCobrada,
+} from './cobrado-en-la-nota';
 import { montoEnPen } from '../common/utils/moneda.util';
 import {
   AperturaCajaDto,
@@ -582,7 +586,7 @@ export class CajaService {
           creadoEn: { gte: desde, lte: hasta },
           estadoEnvioSunat: { not: 'ANULADO' as any },
         },
-        select: seleccion,
+        select: { ...seleccion, ...SELECT_NOTA_COBRADA },
         orderBy: { creadoEn: 'asc' },
       }),
       this.prisma.movimientoCaja.findMany({
@@ -602,19 +606,34 @@ export class CajaService {
       (m) => m.tipoMovimiento === 'INGRESO',
     );
 
-    const documentos = [...informales, ...formales]
+    const aDocumento = (c: (typeof informales)[number]) => ({
+      id: c.id,
+      documento: `${c.serie}-${String(c.correlativo).padStart(8, '0')}`,
+      tipoDoc: c.tipoDoc,
+      cliente: c.cliente?.nombre ?? 'CLIENTES VARIOS',
+      clienteDoc: c.cliente?.nroDoc ?? '',
+      medioPago: c.medioPago ?? '',
+      moneda: c.tipoMoneda ?? 'PEN',
+      total: Number(c.mtoImpVenta ?? 0),
+      fecha: c.creadoEn,
+    });
+    // La boleta/factura de una nota ya cobrada no es plata del turno: la nota
+    // ya entró (en este turno o en otro). Se informa aparte y no suma a los
+    // ingresos; antes salía en la lista y el papel del arqueo contaba la venta
+    // dos veces (ver cobrado-en-la-nota).
+    const deNotaCobrada = formales.filter(esFormalDeNotaCobrada);
+    const documentos = [
+      ...informales,
+      ...formales.filter((c) => !esFormalDeNotaCobrada(c)),
+    ]
       .sort((a, b) => a.creadoEn.getTime() - b.creadoEn.getTime())
-      .map((c) => ({
-        id: c.id,
-        documento: `${c.serie}-${String(c.correlativo).padStart(8, '0')}`,
-        tipoDoc: c.tipoDoc,
-        cliente: c.cliente?.nombre ?? 'CLIENTES VARIOS',
-        clienteDoc: c.cliente?.nroDoc ?? '',
-        medioPago: c.medioPago ?? '',
-        moneda: c.tipoMoneda ?? 'PEN',
-        total: Number(c.mtoImpVenta ?? 0),
-        fecha: c.creadoEn,
-      }));
+      .map(aDocumento);
+    const formalesDeNotasCobradas = deNotaCobrada.map((c) => ({
+      ...aDocumento(c),
+      nota: c.comprobanteOrigen
+        ? `${c.comprobanteOrigen.serie}-${String(c.comprobanteOrigen.correlativo).padStart(8, '0')}`
+        : null,
+    }));
 
     return {
       empresa: cierre.empresa,
@@ -645,6 +664,7 @@ export class CajaService {
         observaciones: cierre.observaciones ?? null,
       },
       documentos,
+      formalesDeNotasCobradas,
       ingresos: ingresos.map((e) => ({
         id: e.id,
         fecha: e.fecha,

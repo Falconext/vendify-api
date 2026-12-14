@@ -1,5 +1,6 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { FORMAL_DE_NOTA_COBRADA } from '../caja/cobrado-en-la-nota';
 
 @Injectable()
 export class ArqueoService {
@@ -66,9 +67,13 @@ export class ArqueoService {
         tipoDoc: { in: ['01', '03'] }, // Facturas y Boletas
         fechaEmision,
         estadoEnvioSunat: { in: ['EMITIDO', 'REGISTRADO'] as any },
-        NOT: {
-          formaPagoTipo: { equals: 'CREDITO', mode: 'insensitive' } as any,
-        },
+        NOT: [
+          { formaPagoTipo: { equals: 'CREDITO', mode: 'insensitive' } as any },
+          // La boleta/factura de una nota ya cobrada no trae plata nueva: los
+          // pagos se quedaron en la nota y entran en el paso 1 o el 3. Sin
+          // esto el mismo cobro se sumaba dos veces (ver cobrado-en-la-nota).
+          FORMAL_DE_NOTA_COBRADA,
+        ],
         pagos: { none: {} },
       },
       select: {

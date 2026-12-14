@@ -31,7 +31,12 @@ import {
   normalizarDetalleAdicional,
 } from './detalle-adicional';
 import { fechaLima, vencimientoCobro } from './utils/vencimiento-cobro';
-import { NOTA_SIN_CONVERTIR, filtroEstadoPagoNota } from './convertidos';
+import { NOTA_SIN_CONVERTIR, SELECT_CONVERSION, filtroEstadoPagoNota, formalDeNota } from './convertidos';
+import {
+  SIN_NOTAS_CONVERTIDAS,
+  cuantoSumanLasConvertidas,
+} from './convertidas-en-exportes';
+import { notasEnParteDe } from './notas-en-parte';
 import { saldoPorDevolver } from '../kardex/stock-no-descontado';
 import { repartirPago } from './cobro-varias';
 import { excesosSobreSaldo, lineasPorConvertir, totalDeLineas } from './saldo-por-convertir';
@@ -9208,27 +9213,40 @@ export class ComprobanteService {
     fechaFin?: string;
   }): Promise<{ buffer: Buffer; filename: string; contentType: string }> {
     const where = await this.construirWhereComprobantesMasivo(params);
-    const comprobantes = await this.prisma.comprobante.findMany({
-      where,
-      select: { id: true },
-    });
+    // Lo vendido, no lo emitido: sin anulados, y una nota ya facturada no
+    // suma (suma su boleta/factura). Con "TODOS" salían las dos y el Excel
+    // duplicaba cada venta convertida. La facturada en parte suma lo que le
+    // falta facturar, igual que en el dashboard.
+    const vigentes = {
+      AND: [where, { estadoEnvioSunat: { not: EstadoSunat.ANULADO } }],
+    };
+    const [comprobantes, enParte] = await Promise.all([
+      this.prisma.comprobante.findMany({
+        where: { AND: [vigentes, SIN_NOTAS_CONVERTIDAS] },
+        select: { id: true },
+      }),
+      notasEnParteDe(this.prisma, vigentes),
+    ]);
     const compIds = comprobantes.map((c) => c.id);
 
-    const lineas = compIds.length
-      ? await this.prisma.detalleComprobante.findMany({
-          where: { comprobanteId: { in: compIds } },
-          select: {
-            productoId: true,
-            descripcion: true,
-            cantidad: true,
-            mtoValorVenta: true,
-            igv: true,
-          },
-        })
-      : [];
+    const lineas = [
+      ...(compIds.length
+        ? await this.prisma.detalleComprobante.findMany({
+            where: { comprobanteId: { in: compIds } },
+            select: {
+              productoId: true,
+              descripcion: true,
+              cantidad: true,
+              mtoValorVenta: true,
+              igv: true,
+            },
+          })
+        : []),
+      ...enParte.flatMap((n: any) => n.detalles ?? []),
+    ];
 
     const filas = agregarVentasPorProducto(
-      lineas.map((l) => ({
+      lineas.map((l: any) => ({
         productoId: l.productoId,
         descripcion: l.descripcion,
         cantidad: l.cantidad,
@@ -9583,6 +9601,7 @@ export class ComprobanteService {
       where,
       orderBy: [{ fechaEmision: 'asc' }, { id: 'asc' }],
       select: {
+        id: true,
         fechaEmision: true,
         tipoDoc: true,
         serie: true,
@@ -9592,6 +9611,8 @@ export class ComprobanteService {
         estadoEnvioSunat: true,
         mtoImpVenta: true,
         saldo: true,
+        // En qué formal terminó la nota: la convertida no suma al TOTAL.
+        ...SELECT_CONVERSION,
         // Cobranza en campo: vendedor de campo atribuido (se muestra en vez del usuario).
         vendedorCampoNombre: true,
         cliente: { select: { nombre: true, nroDoc: true } },
@@ -9685,8 +9706,17 @@ export class ComprobanteService {
     };
     const TIPOS_SUNAT_EXPORT = ['01', '03', '07', '08'];
 
+    // Una nota ya facturada se lista (es lo que se ve en pantalla) pero no
+    // suma al TOTAL: ya suma su boleta/factura. Facturada en parte, suma lo
+    // que le falta facturar.
+    const sumaConvertida = await cuantoSumanLasConvertidas(
+      this.prisma,
+      comprobantes as any[],
+    );
+
     const filas = comprobantes.map((c) => {
       const anulado = String(c.estadoEnvioSunat) === 'ANULADO';
+      const convertidaEn = sumaConvertida.has((c as any).id) ? formalDeNota(c) : null;
       const dirigidos: string[] = [];
       for (const p of c.pagos ?? []) {
         const et = etiquetaDirigido(p.dirigidoA, p.vendedorNombre);
@@ -9733,14 +9763,18 @@ export class ComprobanteService {
         ),
         estadoPago: anulado
           ? 'Anulado'
-          : (ESTADO_PAGO_LABEL[String(c.estadoPago)] ?? String(c.estadoPago ?? '')),
+          : convertidaEn
+            ? `Convertida en ${convertidaEn.serie}-${String(convertidaEn.correlativo).padStart(8, '0')}`
+            : (ESTADO_PAGO_LABEL[String(c.estadoPago)] ?? String(c.estadoPago ?? '')),
         total: Number(c.mtoImpVenta ?? 0),
         anulado,
+        // Lo que aporta al TOTAL una nota ya facturada (0, o su saldo).
+        sumaConvertida: sumaConvertida.get((c as any).id),
       };
     });
     const totalGeneral = filas
       .filter((f) => !f.anulado)
-      .reduce((s, f) => s + f.total, 0);
+      .reduce((s, f) => s + (f.sumaConvertida ?? f.total), 0);
 
     const tituloTipo =
       params.tipoComprobante === 'INFORMAL'

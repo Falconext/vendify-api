@@ -115,8 +115,29 @@ export async function notasEnParte(
   where: Record<string, any>,
   incluir: Record<string, any> = {},
 ): Promise<any[]> {
+  return notasEnParteDe(prisma, whereDeNotasEnParte(where), incluir);
+}
+
+/**
+ * Igual que `notasEnParte`, pero con un `where` que se respeta entero: sirve
+ * cuando el filtro del reporte vive en su propio `AND` (vendedor, búsqueda…),
+ * que `whereDeNotasEnParte` descartaría. Las condiciones de "nota con un
+ * formal directo" se agregan aparte.
+ */
+export async function notasEnParteDe(
+  prisma: any,
+  whereNotas: Record<string, any>,
+  incluir: Record<string, any> = {},
+): Promise<any[]> {
   const notas = await prisma.comprobante.findMany({
-    where: whereDeNotasEnParte(where),
+    where: {
+      AND: [
+        whereNotas,
+        { tipoDoc: { in: TIPOS_NOTA } },
+        { comprobantesDerivados: { some: {} } },
+        { consolidadoEn: { is: null } },
+      ],
+    },
     include: {
       ...incluir,
       detalles: {

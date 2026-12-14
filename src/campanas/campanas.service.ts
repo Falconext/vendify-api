@@ -7,6 +7,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateCampanaDto } from './dto/create-campana.dto';
 import { UpdateCampanaDto } from './dto/update-campana.dto';
 import { EstadoCampana } from '@prisma/client';
+import { NOTA_CONVERTIDA } from '../comprobante/convertidos';
+import { TIPOS_INFORMALES } from '../finanzas/igv-ventas';
+
+/** Tipos que no son una venta (o la corrigen). */
+const TIPOS_NO_VENTA = ['07', '08', 'COT', 'OT'];
 
 @Injectable()
 export class CampanasService {
@@ -52,6 +57,12 @@ export class CampanasService {
             empresaId,
             estadoEnvioSunat: { not: 'ANULADO' },
             fechaEmision: { gte: inicioMes, lte: finMes },
+            // Unidades vendidas, no emitidas: sin cotizaciones, OT ni notas
+            // de crédito/débito, y la nota ya facturada no suma (suma su
+            // boleta/factura). Antes la misma venta contaba dos veces y una
+            // cotización pasaba por venta: el CPA salía más bajo de lo real.
+            tipoDoc: { notIn: TIPOS_NO_VENTA },
+            NOT: { tipoDoc: { in: TIPOS_INFORMALES }, ...NOTA_CONVERTIDA },
           },
         },
         _sum: { cantidad: true },
