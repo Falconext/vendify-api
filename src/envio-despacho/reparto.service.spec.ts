@@ -540,6 +540,60 @@ describe('RepartoService', () => {
     });
   });
 
+  describe('pago del flete al confirmar el cobro', () => {
+    const conPlan = (enabled: boolean) =>
+      prisma.empresa.findUnique.mockImplementation(async (args: any) =>
+        args?.select?.plan
+          ? { plan: { nombre: 'X', features: [{ featureKey: 'tieneGastosEnvio', enabled }] } }
+          : { nroOperacionUnico: false },
+      );
+    const datosDelHistorial = () =>
+      prisma.envioDespacho.update.mock.calls.map((c: any[]) => c[0].data);
+
+    beforeEach(() => {
+      prisma.envioDespacho.findFirst.mockResolvedValue({ ...despachoBase(), costoCourier: 5 });
+    });
+
+    it('con el plan, guarda el flete en el despacho y lo anota en el historial', async () => {
+      conPlan(true);
+      await servicio.confirmarCobro(jefe, 120, { pagoFlete: 12.345 } as any);
+      expect(pagos.registrarPago).toHaveBeenCalledTimes(1);
+      const datos = datosDelHistorial().find((d: any) => 'costoCourier' in d);
+      expect(datos.costoCourier).toBe(12.35);
+      expect(datos.historial.at(-1).nota).toMatch(/Pago del flete: S\/ ?12\.35/);
+    });
+
+    it('sin el plan responde 403 y NO confirma ni registra el pago', async () => {
+      conPlan(false);
+      await expect(servicio.confirmarCobro(jefe, 120, { pagoFlete: 10 } as any)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(prisma.envioDespacho.updateMany).not.toHaveBeenCalled();
+      expect(pagos.registrarPago).not.toHaveBeenCalled();
+    });
+
+    it('sin el campo no lee el plan ni toca el flete (apps viejas)', async () => {
+      conPlan(false);
+      await servicio.confirmarCobro(jefe, 120, {});
+      expect(pagos.registrarPago).toHaveBeenCalledTimes(1);
+      expect(datosDelHistorial().some((d: any) => 'costoCourier' in d)).toBe(false);
+      expect(prisma.empresa.findUnique.mock.calls.some((c: any[]) => c[0]?.select?.plan)).toBe(false);
+    });
+
+    it('si falla el pago, el flete no se guarda', async () => {
+      conPlan(true);
+      pagos.registrarPago.mockRejectedValueOnce(new Error('caja cerrada'));
+      await expect(servicio.confirmarCobro(jefe, 120, { pagoFlete: 10 } as any)).rejects.toThrow(/caja cerrada/);
+      expect(datosDelHistorial().some((d: any) => 'costoCourier' in d)).toBe(false);
+    });
+
+    it('la fila del jefe trae lo que se pagó de flete', async () => {
+      conPlan(true);
+      const fila: any = await servicio.confirmarCobro(jefe, 120, {});
+      expect(fila.costoCourier).toBe(5);
+    });
+  });
+
   describe('asignar en lote', () => {
     const fila = (comprobanteId: number, extra: Record<string, unknown> = {}) => ({
       id: comprobanteId * 10,

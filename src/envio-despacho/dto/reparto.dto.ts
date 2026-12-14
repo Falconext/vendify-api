@@ -89,6 +89,18 @@ export class ConfirmarCobroDto {
 
   @IsOptional() @IsString() @MaxLength(20) medio?: string;
   @IsOptional() @IsString() @MaxLength(60) referencia?: string;
+
+  /**
+   * "Pago del flete" (plan con Gastos de envío): lo que se le paga al
+   * motorizado por este envío. Va a `EnvioDespacho.costoCourier`. Sin el campo
+   * no se toca (las apps viejas no lo mandan).
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({}, { message: 'El pago del flete no es válido.' })
+  @Min(0, { message: 'El pago del flete no puede ser negativo.' })
+  @Max(100000, { message: 'El pago del flete es demasiado alto.' })
+  pagoFlete?: number;
 }
 
 // ───────────────────────────── Motorizado ─────────────────────────────

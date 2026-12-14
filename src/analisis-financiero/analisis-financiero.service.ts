@@ -1,4 +1,11 @@
 import * as XLSX from 'xlsx';
+import {
+  CATEGORIA_ENVIOS_DESPACHO,
+  enviosComoGastosPnl,
+  enviosDelPeriodo,
+  gastosEnvioDelPeriodo,
+} from './gastos-envio';
+import { empresaTieneGastosEnvio } from '../common/guards/gastos-envio-plan.guard';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { EstadoSunat, GastoOperativo } from '@prisma/client';
 import { notasEnParte } from '../comprobante/notas-en-parte';
@@ -127,6 +134,15 @@ export interface PnlResponse {
    * consolidada siempre es 0, porque ahí ya van incluidos.
    */
   gastosEmpresa: number;
+  /**
+   * Gastos de envío (plan con `tieneGastosEnvio`): lo anotado como "Pago del
+   * flete" / "Pago al courier" en los envíos del período. Ya está sumado en
+   * `gastosTotales` (categoría ENVIOS_DESPACHO) y resta en `gananciaNeta`.
+   * Sin la característica es 0 y la utilidad queda como siempre.
+   */
+  gastosEnvioDespacho?: number;
+  /** Hay envíos pagados Y gastos "Envíos" anotados a mano: pueden ser los mismos. */
+  avisoEnviosManual?: boolean;
   /**
    * Compras de consumo propio (Compra.esGasto: gasolina, útiles, comida,
    * servicios…) del período, NETAS de IGV. Ya están sumadas en
@@ -1340,6 +1356,7 @@ export class AnalisisFinancieroService {
     periodo: PeriodoPnl,
     sedeId?: number | null,
     criterio: CriterioIgvVentas = 'ELECTRONICOS',
+    conEnvios = false,
   ) {
     // Filtro por sede. Al pedir una sede concreta se traen solo sus ventas, sus
     // gastos de caja, sus gastos operativos, sus ingresos manuales y sus
@@ -1459,6 +1476,18 @@ export class AnalisisFinancieroService {
     const finReal = hoy < finMes ? hoy : finMes;
 
     const gastosConCampanas: GastoPnl[] = [...gastos, ...comprasConsumo.gastos];
+    // Lo pagado por envíos (motorizados y fletes), como su propia línea.
+    const gastosEnvio = conEnvios
+      ? enviosComoGastosPnl(
+          await enviosDelPeriodo(
+            this.prisma,
+            empresaId,
+            { fechaInicio: periodo.startKey, fechaFin: periodo.endKey },
+            sedeId,
+          ),
+        )
+      : [];
+    gastosConCampanas.push(...gastosEnvio);
     // Cada gasto de caja aplica a un solo día (no hay recurrencia). La
     // categoría de caja es texto libre y se mapea al enum; el texto original
     // queda en `etiqueta` para que se vea de dónde salió.
@@ -1545,8 +1574,15 @@ export class AnalisisFinancieroService {
     );
     const cobrado = pnl.igvSunatCobrado;
     const credito = creditoFiscal.igv;
+    const sumaCategoria = (cat: string) =>
+      pnl.gastosPorCategoria
+        .filter((g) => g.categoria === cat)
+        .reduce((acc, g) => acc + g.monto, 0);
+    const gastosEnvioDespacho = sumaCategoria(CATEGORIA_ENVIOS_DESPACHO);
     return {
       ...pnl,
+      gastosEnvioDespacho: this.r2(gastosEnvioDespacho),
+      avisoEnviosManual: gastosEnvioDespacho > 0 && sumaCategoria('ENVIOS') > 0,
       otrosIngresosDetalle,
       gastosEmpresa: this.r2(gastosEmpresa),
       comprasConsumo: this.r2(comprasConsumo.neto),
@@ -1570,6 +1606,28 @@ export class AnalisisFinancieroService {
   }
 
   /** GET /pnl — P&L for a single mes/anio period. */
+  /**
+   * Gastos de envío del período (motorizados y fletes), de lo anotado como
+   * "Pago al courier" / "Pago del flete", con su detalle por motorizado y por
+   * courier. Mismo período y mismos envíos que la línea del P&L.
+   */
+  async getGastosEnvio(
+    empresaId: number,
+    opts: { mes?: number; anio?: number; fechaInicio?: string; fechaFin?: string; sedeId?: number | null },
+  ) {
+    const now = new Date();
+    const mes = opts.mes && opts.mes >= 1 && opts.mes <= 12 ? opts.mes : now.getMonth() + 1;
+    const anio = opts.anio && opts.anio >= 2020 ? opts.anio : now.getFullYear();
+    const periodo =
+      this.periodoRango(opts.fechaInicio, opts.fechaFin) ?? this.periodoMes(mes, anio);
+    return gastosEnvioDelPeriodo(
+      this.prisma,
+      empresaId,
+      { fechaInicio: periodo.startKey, fechaFin: periodo.endKey },
+      opts.sedeId,
+    );
+  }
+
   async getPnl(
     empresaId: number,
     opts: {
@@ -1594,9 +1652,11 @@ export class AnalisisFinancieroService {
     const sedeId = opts.sedeId;
 
     const criterio = await this.criterioIgvEmpresa(empresaId);
+    // Gastos de envío: solo con la característica del plan (si no, como siempre).
+    const conEnvios = await empresaTieneGastosEnvio(this.prisma, empresaId);
     const [pnl, pnlAnterior] = await Promise.all([
-      this.fetchPeriodData(empresaId, periodo, sedeId, criterio),
-      this.fetchPeriodData(empresaId, anterior, sedeId, criterio),
+      this.fetchPeriodData(empresaId, periodo, sedeId, criterio, conEnvios),
+      this.fetchPeriodData(empresaId, anterior, sedeId, criterio, conEnvios),
     ]);
 
     const tieneAnterior =
@@ -1888,6 +1948,20 @@ export class AnalisisFinancieroService {
     const comprasVentana = (
       await this.comprasConsumoComoGastos(empresaId, rangeGte, rangeLte, sedeId)
     ).gastos;
+    // Gastos de envío (plan con la característica), igual que en /pnl.
+    const enviosVentana = (await empresaTieneGastosEnvio(this.prisma, empresaId))
+      ? enviosComoGastosPnl(
+          await enviosDelPeriodo(
+            this.prisma,
+            empresaId,
+            {
+              fechaInicio: this.fechaLimaKey(rangeGte) ?? '',
+              fechaFin: this.fechaLimaKey(rangeLte) ?? '',
+            },
+            sedeId,
+          ),
+        )
+      : [];
 
     // Build result iterating backwards from current month
     const resultado: EvolucionPoint[] = [];
@@ -1907,7 +1981,7 @@ export class AnalisisFinancieroService {
             (g.mes === mes && g.anio === anio) ||
             this.gastoRecurrenteCubrePeriodo(g, range.gte, range.lte),
         ),
-        ...comprasVentana.filter((g) => {
+        ...[...comprasVentana, ...enviosVentana].filter((g) => {
           const t = g.fecha?.getTime() ?? 0;
           return t >= range.gte.getTime() && t <= range.lte.getTime();
         }),

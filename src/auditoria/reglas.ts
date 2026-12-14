@@ -710,7 +710,39 @@ const clienteEstado: OpcionesAuditar = {
     `${c.despues?.estado === 'ACTIVO' ? 'Activó' : 'Desactivó'} ${queEs(c)} "${registro(c).nombre}"`,
 };
 
+// ── Envíos ──────────────────────────────────────────────────────────────────
+
+// "Pago del flete": un gasto que alimenta Finanzas. El monto no vive en la
+// venta sino en su despacho, así que el antes y el después salen de la respuesta.
+const despachoPagoFlete: OpcionesAuditar = {
+  modulo: 'COMPROBANTES',
+  accion: 'EDITAR',
+  entidad: 'comprobante',
+  id: (req) => req.params.comprobanteId,
+  campos: CAMPOS_COMPROBANTE,
+  // Los campos de la venta no cambian: lo que cambia es el despacho. Si el
+  // monto es el mismo, `descripcion` devuelve null y no se anota.
+  siempre: true,
+  fotos: (c) => {
+    const r = dato(c);
+    if (r.costoCourier == null) return null;
+    return {
+      antes: { pagoFlete: r.anterior ?? null },
+      despues: { pagoFlete: Number(r.costoCourier) },
+    };
+  },
+  descripcion: (c) => {
+    const r = dato(c);
+    if (r.costoCourier == null) return null;
+    if (r.anterior != null && Number(r.anterior) === Number(r.costoCourier)) return null;
+    const venta = registro(c);
+    const antes = r.anterior != null ? ` (antes ${soles(r.anterior)})` : '';
+    return `Anotó el pago del flete de ${soles(r.costoCourier)}${antes} del envío de ${venta.serie ? nombreComprobante(venta) : 'una venta'}`;
+  },
+};
+
 export const AUD = {
+  despachoPagoFlete,
   comprobanteAnular,
   comprobanteDescartar,
   notaCredito,

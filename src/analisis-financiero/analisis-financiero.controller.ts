@@ -15,6 +15,7 @@ import {
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { ModuleAccessGuard } from '../common/guards/module-access.guard';
+import { GastosEnvioPlanGuard } from '../common/guards/gastos-envio-plan.guard';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
 import { RequiresModule } from '../common/decorators/module.decorator';
 import { RequiresPermission } from '../common/decorators/permission.decorator';
@@ -66,6 +67,29 @@ export class AnalisisFinancieroController {
    * Mes (mes/anio), un día (fechaInicio = fechaFin) o un rango. Si vienen
    * fechas, mandan sobre mes/anio.
    */
+  /**
+   * GET /analisis-financiero/gastos-envio — lo pagado a motorizados y en
+   * fletes en el período de /pnl. Solo con el plan que incluye Gastos de envío.
+   */
+  @Get('gastos-envio')
+  @UseGuards(GastosEnvioPlanGuard)
+  getGastosEnvio(
+    @User() user: any,
+    @Query('mes') mes?: string,
+    @Query('anio') anio?: string,
+    @Query('fechaInicio') fechaInicio?: string,
+    @Query('fechaFin') fechaFin?: string,
+    @Query('sedeId') sedeIdQuery?: string,
+  ) {
+    return this.service.getGastosEnvio(user.empresaId, {
+      mes: mes ? Number(mes) : undefined,
+      anio: anio ? Number(anio) : undefined,
+      fechaInicio,
+      fechaFin,
+      sedeId: this.resolverSedeId(user, sedeIdQuery),
+    });
+  }
+
   @Get('pnl')
   getPnl(
     @User() user: any,

@@ -1,5 +1,6 @@
 import { ModuleRef } from '@nestjs/core';
 import { asegurarPuedeCambiarEstado, tieneEstadoDespachoBloqueado } from './estado-despacho-bloqueado';
+import { guardarPagoFlete, leerPagoFlete } from './pago-flete';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import { agenciaParaAviso, nombreDeOtraAgencia, normalizarAgenciaTransporte, OTRA_AGENCIA } from './agencia-transporte';
 import {
@@ -214,6 +215,15 @@ export class EnvioDespachoService {
     private pagos: PagoService,
     private moduleRef: ModuleRef,
   ) {}
+
+  /** "Pago del flete" del envío de la venta (ver pago-flete.ts). */
+  leerPagoFlete(comprobanteId: number, empresaId: number) {
+    return leerPagoFlete(this.prisma, comprobanteId, empresaId);
+  }
+
+  guardarPagoFlete(comprobanteId: number, empresaId: number, costoCourier: unknown) {
+    return guardarPagoFlete(this.prisma, comprobanteId, empresaId, costoCourier);
+  }
 
   async getByComprobante(comprobanteId: number, empresaId: number) {
     await this.validateComprobante(comprobanteId, empresaId);

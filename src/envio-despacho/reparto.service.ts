@@ -12,6 +12,8 @@ import { NotificacionesService } from '../notificaciones/notificaciones.service'
 import { PagoService } from '../pago/pago.service';
 import { exigirOperacionLibre } from '../pago/nro-operacion-unico';
 import { nombreDeUsuario } from '../common/utils/nombre-usuario.util';
+import { exigirGastosEnvio } from '../common/guards/gastos-envio-plan.guard';
+import { montoDeFlete } from './pago-flete';
 import { EnvioDespachoService } from './envio-despacho.service';
 import { EstadoDespacho } from './dto/envio-despacho.dto';
 import { direccionDeDomicilio, referenciaDeEnvio } from './direccion-domicilio';
@@ -303,6 +305,8 @@ export class RepartoService {
           }
         : null,
       tipoVentaReparto: b.tipoVentaReparto,
+      // Lo que se le paga al motorizado por este envío ("Pago del flete").
+      costoCourier: (d.costoCourier ?? null) as number | null,
       total: b.total,
       saldoPendiente: b.saldoPendiente,
       aCobrar: b.aCobrar,
@@ -900,12 +904,26 @@ export class RepartoService {
    * "toma" la confirmación con una escritura condicionada a que nadie la haya
    * tomado (`cobroConfirmadoEn IS NULL`). Si el registro falla, se suelta.
    */
+  /** El pago del flete que viene con la confirmación, ya validado; `null` = no se toca. */
+  private async fleteDelCobro(empresaId: number, dto: ConfirmarCobroDto): Promise<number | null> {
+    if (dto.pagoFlete === undefined || dto.pagoFlete === null) return null;
+    await exigirGastosEnvio(this.prisma, empresaId);
+    return montoDeFlete(dto.pagoFlete);
+  }
+
+  private notaDeFlete(flete: number | null): string {
+    return flete !== null ? ` · Pago del flete: ${soles(flete)}` : '';
+  }
+
   async confirmarCobro(
     user: UsuarioSesion,
     comprobanteId: number,
     dto: ConfirmarCobroDto,
   ) {
     const empresaId = this.exigirJefe(user);
+    // "Pago del flete": solo con el plan que lo incluye, y se valida ANTES de
+    // tocar el cobro para no dejar un cobro confirmado a medias por esto.
+    const flete = await this.fleteDelCobro(empresaId, dto);
     const d = await this.cargar(comprobanteId, empresaId);
     if (d.cobroConfirmadoEn) {
       throw new BadRequestException(
@@ -1043,8 +1061,10 @@ export class RepartoService {
     await this.anotar(
       d.id,
       `Cobro confirmado: ${soles(monto)} (${medioFinal}${referencia ? `, op. ${referencia}` : ''})` +
-        (extra > 0 ? `. El motorizado declaró ${soles(pedido)}: ${soles(extra)} no son de la venta` : ''),
+        (extra > 0 ? `. El motorizado declaró ${soles(pedido)}: ${soles(extra)} no son de la venta` : '') +
+        this.notaDeFlete(flete),
       { usuarioId: user.id, nombre: jefe },
+      flete !== null ? { costoCourier: flete } : {},
     );
     return this.fila(comprobanteId, empresaId);
   }

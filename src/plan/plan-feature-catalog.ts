@@ -31,7 +31,12 @@ export type PlanFeatureKey =
   // Guías recibidas (Comprobantes → Guías de remisión → Recibidas): la foto de
   // la guía que entrega el cliente con su equipo. El backfill la enciende en
   // los planes Corporativo; el resto, desde Sistema → Planes.
-  | 'tieneGuiasRecibidas';
+  | 'tieneGuiasRecibidas'
+  // Gastos de envío: "Pago del flete" al registrar el pago final o confirmar el
+  // cobro del motorizado, y lo pagado a motorizados y agencias en Finanzas.
+  // El backfill la enciende en los planes Corporativo; el resto, desde
+  // Sistema → Planes.
+  | 'tieneGastosEnvio';
 
 export interface PlanFeatureCatalogItem {
   key: PlanFeatureKey;
@@ -230,6 +235,14 @@ export const PLAN_FEATURE_CATALOG: PlanFeatureCatalogItem[] = [
       'Pestaña "Recibidas" en Guías de remisión: guarda con foto la guía que entrega el cliente al dejar un equipo para reparar o darle servicio, con su número, fecha y equipo.',
     group: 'operaciones',
     icon: 'solar:document-text-bold-duotone',
+  },
+  {
+    key: 'tieneGastosEnvio',
+    label: 'Gastos de envío',
+    description:
+      'Al registrar el pago final de una venta con envío (o al confirmar el cobro del motorizado) se anota cuánto se pagó de flete. Finanzas → Rentabilidad muestra lo pagado a motorizados y a agencias (Shalom, Olva y otras) junto a los demás gastos del mes.',
+    group: 'operaciones',
+    icon: 'solar:delivery-bold-duotone',
   },
 ];
 

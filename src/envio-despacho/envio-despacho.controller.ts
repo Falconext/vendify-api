@@ -55,6 +55,10 @@ import { asegurarPuedeCambiarEstadoSiempre } from './estado-despacho-bloqueado';
 import { OcultarClaveRetiroInterceptor } from './ocultar-clave-retiro.interceptor';
 import { ComprobantePropioGuard } from '../common/guards/comprobante-propio.guard';
 import { tieneVentasAcotadas } from '../common/utils/restricciones-vendedor';
+import { GastosEnvioPlanGuard } from '../common/guards/gastos-envio-plan.guard';
+import { GuardarPagoFleteDto } from './pago-flete';
+import { Auditar } from '../auditoria/auditar.decorator';
+import { AUD } from '../auditoria/reglas';
 
 @UseGuards(JwtAuthGuard, ComprobantePropioGuard)
 // "Datos de Shalom protegidos": ese usuario nunca recibe la clave de retiro.
@@ -346,6 +350,31 @@ export class EnvioDespachoController {
   @Get('reparto/resumen')
   resumenReparto(@User() user: any, @Query() query: ExportarRepartoQueryDto) {
     return this.service.resumenReparto(user.empresaId, query);
+  }
+
+  /**
+   * "Pago del flete" (plan con Gastos de envío): lo que se le pagó al
+   * motorizado o a la agencia por el envío de esta venta. Lo usan Registrar
+   * pago (Por cobrar / Panel de ventas). Va antes de `comprobante/:id`.
+   */
+  @Get('comprobante/:comprobanteId/pago-flete')
+  @UseGuards(GastosEnvioPlanGuard)
+  leerPagoFlete(
+    @Param('comprobanteId', ParseIntPipe) comprobanteId: number,
+    @User() user: any,
+  ) {
+    return this.service.leerPagoFlete(comprobanteId, user.empresaId);
+  }
+
+  @Patch('comprobante/:comprobanteId/pago-flete')
+  @UseGuards(GastosEnvioPlanGuard)
+  @Auditar(AUD.despachoPagoFlete)
+  guardarPagoFlete(
+    @Param('comprobanteId', ParseIntPipe) comprobanteId: number,
+    @Body() dto: GuardarPagoFleteDto,
+    @User() user: any,
+  ) {
+    return this.service.guardarPagoFlete(comprobanteId, user.empresaId, dto.costoCourier);
   }
 
   @Get('comprobante/:comprobanteId')
