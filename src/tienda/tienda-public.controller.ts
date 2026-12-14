@@ -6,10 +6,13 @@ import {
   Param,
   Query,
   HttpCode,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { TiendaService } from './tienda.service';
 import { CrearPedidoDto } from './dto/crear-pedido.dto';
 import { DisponibilidadCarritoDto } from './dto/disponibilidad-carrito.dto';
+import { ValidarCuponTiendaDto } from './cupones/dto/cupon-tienda.dto';
 import { ModificadoresService } from '../modificadores/modificadores.service';
 
 /**
@@ -201,6 +204,23 @@ export class TiendaPublicController {
   }
 
   // ==================== PEDIDOS ====================
+
+  /**
+   * "Aplicar cupón" del checkout. Responde 200 aun si el código no sirve
+   * (`valido: false` + motivo); el intento fallido lo cuenta el límite por IP
+   * de rate-limit.middleware vía `res.locals.cuponRechazado`.
+   */
+  @Post(':slug/cupon/validar')
+  @HttpCode(200)
+  async validarCupon(
+    @Param('slug') slug: string,
+    @Body() dto: ValidarCuponTiendaDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const r = await this.tiendaService.validarCuponPublico(slug, dto);
+    if (!r.valido) res.locals.cuponRechazado = true;
+    return r;
+  }
 
   @Post(':slug/orders')
   async crearPedido(@Param('slug') slug: string, @Body() dto: CrearPedidoDto) {

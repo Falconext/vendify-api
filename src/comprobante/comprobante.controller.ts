@@ -64,6 +64,23 @@ export class ComprobanteController {
     private readonly bajaSunat: BajaSunatService,
   ) {}
 
+  /**
+   * `bloquearDescuentos`, pero el cupón que el comprador canjeó en la tienda
+   * no lo puso el cajero: al documentar ese pedido se permite ese descuento
+   * (y nada más). Solo consulta la base si el cajero tiene el candado.
+   */
+  /** Descuento que el cajero con candado sí puede dar: el del cupón del pedido de tienda. */
+  private async descuentoAutorizado(user: any, dto: any): Promise<number> {
+    const conCandado = user?.rol === 'USUARIO_EMPRESA' && user?.bloquearDescuentos;
+    return conCandado && dto?.pedidoTiendaId
+      ? await this.service.descuentoCuponDelPedido(user.empresaId, dto.pedidoTiendaId)
+      : 0;
+  }
+
+  private async verificarDescuentos(user: any, dto: any) {
+    verificarSinDescuentos(user, dto, await this.descuentoAutorizado(user, dto));
+  }
+
   /** La empresa de la URL tiene que ser la del token: sin esto, cambiar el número daba acceso a otra empresa. */
   private empresaDeLaRuta(user: any, empresaIdParam: string): number {
     const empresaId = Number(empresaIdParam);
@@ -792,7 +809,7 @@ export class ComprobanteController {
   async crearBoleta(@User() user: any, @Body() dto: CrearComprobanteDto) {
     exigirTipoDocPermitido(user, '03');
     verificarPuedeVenderEnSede(user, undefined, dto?.sedeId);
-    verificarSinDescuentos(user, dto);
+    await this.verificarDescuentos(user, dto);
     exigirRestriccionesDeEmision(user, dto);
     let comp;
     try {
@@ -873,7 +890,7 @@ export class ComprobanteController {
   async crearFactura(@User() user: any, @Body() dto: CrearComprobanteDto) {
     exigirTipoDocPermitido(user, '01');
     verificarPuedeVenderEnSede(user, undefined, dto?.sedeId);
-    verificarSinDescuentos(user, dto);
+    await this.verificarDescuentos(user, dto);
     exigirRestriccionesDeEmision(user, dto);
     let comp;
     try {
@@ -1012,7 +1029,9 @@ export class ComprobanteController {
     @Body() dto: CrearComprobanteDto,
   ) {
     verificarPuedeVenderEnSede(user, dto?.tipoDoc, dto?.sedeId);
-    verificarSinDescuentos(user, dto);
+    // El cupón del pedido de tienda es el único descuento que se le permite al
+    // cajero con candado.
+    await this.verificarDescuentos(user, dto);
     exigirRestriccionesDeEmision(user, dto);
     exigirTipoDocPermitido(user, dto?.tipoDoc);
     aplicarPermisoDescontarStock(user, dto);

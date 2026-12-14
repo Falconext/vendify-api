@@ -14,6 +14,8 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { ComprobanteModule } from '../comprobante/comprobante.module';
 import { EnvioDespachoModule } from '../envio-despacho/envio-despacho.module';
 import { PedidoNotaVentaService } from './pedido-nota-venta.service';
+import { CuponesTiendaController } from './cupones/cupones-tienda.controller';
+import { CuponesTiendaService } from './cupones/cupones-tienda.service';
 
 @Module({
   imports: [
@@ -30,8 +32,8 @@ import { PedidoNotaVentaService } from './pedido-nota-venta.service';
     ComprobanteModule,
     EnvioDespachoModule,
   ],
-  controllers: [TiendaController, TiendaPublicController],
-  providers: [TiendaService, PedidoNotaVentaService, RolesGuard],
+  controllers: [TiendaController, TiendaPublicController, CuponesTiendaController],
+  providers: [TiendaService, PedidoNotaVentaService, CuponesTiendaService, RolesGuard],
   exports: [TiendaService],
 })
 export class TiendaModule {}

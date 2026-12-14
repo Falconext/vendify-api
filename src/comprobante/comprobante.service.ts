@@ -3296,6 +3296,17 @@ export class ComprobanteService {
    *     sobreventa: el dueño ya lo decidió para la tienda.
    * Sin pedido no cambia nada.
    */
+  /** Descuento del cupón de tienda que trae el pedido (0 si no hay o no es de la empresa). */
+  async descuentoCuponDelPedido(empresaId: number, pedidoTiendaId: unknown): Promise<number> {
+    const id = Number(pedidoTiendaId);
+    if (!Number.isInteger(id) || id <= 0) return 0;
+    const pedido = await this.prisma.pedidoTienda.findFirst({
+      where: { id, empresaId },
+      select: { descuentoCupon: true },
+    });
+    return Number(pedido?.descuentoCupon ?? 0) || 0;
+  }
+
   private async reglasVentaDesdePedidoTienda(
     empresaId: number,
     pedidoTiendaId: unknown,

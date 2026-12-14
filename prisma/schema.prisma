@@ -421,6 +421,7 @@ model Empresa {
   /// Cuándo el dueño eligió el modo a mano. Null = lo puso la migración: el
   /// panel invita a las empresas con varias sedes a revisarlo.
   tiendaStockModoElegidoEn      DateTime?
+  cuponesTienda                 CuponTienda[]
   sireClientSecret        String?
   sireUsuarioSol          String?
   /// Clave SOL cifrada (AES-256-GCM). Nunca se devuelve al frontend.
@@ -1519,7 +1520,17 @@ model PedidoTienda {
   sedeId Int?
   sede   Sede? @relation(fields: [sedeId], references: [id])
 
+  /// Cupón canjeado en el checkout (tienda/cupones). `subtotal` sigue siendo
+  /// el bruto de los productos y `total` = subtotal − descuentoCupon + envío:
+  /// el comprobante lo reparte como descuento global (descuento-global.ts).
+  /// El código se copia para auditar aunque luego se edite o borre el cupón.
+  cuponId        Int?
+  cupon          CuponTienda? @relation(fields: [cuponId], references: [id], onDelete: SetNull)
+  cuponCodigo    String?
+  descuentoCupon Decimal      @default(0) @db.Decimal(10, 2)
+
   @@index([empresaId, estado])
+  @@index([cuponId])
   @@index([empresaId, estadoEntrega])
   @@index([empresaId, estadoEnvio])
   @@index([creadoEn])
@@ -2223,6 +2234,54 @@ enum MedioPagoTienda {
 enum TipoEntrega {
   RECOJO
   ENVIO
+}
+
+enum TipoCuponTienda {
+  PORCENTAJE
+  MONTO_FIJO
+  ENVIO_GRATIS
+}
+
+enum AlcanceCuponTienda {
+  TODO
+  CATEGORIAS
+  PRODUCTOS
+}
+
+/// Cupón de descuento de la tienda virtual (ver src/tienda/cupones).
+/// Los usos son los pedidos que lo llevan y no están cancelados: cancelar un
+/// pedido libera su uso.
+model CuponTienda {
+  id                Int                @id @default(autoincrement())
+  empresaId         Int
+  empresa           Empresa            @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  /// Normalizado: mayúsculas, sin espacios. Único por empresa.
+  codigo            String
+  descripcion       String?
+  tipo              TipoCuponTienda
+  /// Porcentaje (1–100) o monto en soles. En ENVIO_GRATIS no se usa (0).
+  valor             Decimal            @default(0) @db.Decimal(10, 2)
+  /// Subtotal de productos mínimo para canjearlo.
+  montoMinimo       Decimal?           @db.Decimal(10, 2)
+  /// Tope del descuento en soles (para PORCENTAJE).
+  descuentoMaximo   Decimal?           @db.Decimal(10, 2)
+  /// Vigencia en hora de Lima: inicio a las 00:00 y fin a las 23:59:59.999.
+  fechaInicio       DateTime?
+  fechaFin          DateTime?
+  usosMaximos       Int?
+  /// Usos por cliente (celular normalizado y/o documento).
+  usosPorCliente    Int?
+  soloPrimeraCompra Boolean            @default(false)
+  activo            Boolean            @default(true)
+  alcance           AlcanceCuponTienda @default(TODO)
+  categoriaIds      Int[]              @default([])
+  productoIds       Int[]              @default([])
+  creadoEn          DateTime           @default(now())
+  actualizadoEn     DateTime           @updatedAt
+  pedidos           PedidoTienda[]
+
+  @@unique([empresaId, codigo])
+  @@index([empresaId, activo])
 }
 
 enum EstadoType {

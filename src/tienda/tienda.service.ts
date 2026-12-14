@@ -64,7 +64,14 @@ import {
 } from './orden-catalogo';
 import { NOTA_CONVERTIDA } from '../comprobante/convertidos';
 import type { DisponibilidadCarritoDto } from './dto/disponibilidad-carrito.dto';
-import { envioPublico, soloCamposDeEnvio } from './envio-tienda.util';
+import type { ValidarCuponTiendaDto } from './cupones/dto/cupon-tienda.dto';
+import { costoEnvioDelPedido, envioPublico, soloCamposDeEnvio } from './envio-tienda.util';
+import { normalizarCodigoCupon, totalesConCupon } from './cupones/cupon-tienda';
+import {
+  CuponNoValidoException,
+  CuponesTiendaService,
+  type CuponAplicado,
+} from './cupones/cupones-tienda.service';
 import { filtroBusquedaTienda, sinTildes } from './busqueda-tienda.util';
 import { contarOrganosSistemas, filtroOrganosSistemas } from './organos-sistemas';
 
@@ -219,6 +226,16 @@ export class TiendaService {
     @Optional() private readonly shalom?: ShalomService,
     @Optional() private readonly olva?: OlvaService,
   ) {}
+
+  // Cupones (tienda/cupones). Perezoso por lo mismo que stockTienda: los
+  // tests arman el servicio a mano sin pasar por la inyección.
+  private cuponesInstancia?: CuponesTiendaService;
+  private get cupones(): CuponesTiendaService {
+    if (!this.cuponesInstancia) {
+      this.cuponesInstancia = new CuponesTiendaService(this.prisma);
+    }
+    return this.cuponesInstancia;
+  }
 
   // ==================== STOCK DE LA TIENDA POR SEDE ====================
   // Ver stock-tienda.ts. Perezoso: los tests que arman el servicio con
@@ -2625,6 +2642,7 @@ export class TiendaService {
       select: {
         id: true,
         costoEnvioFijo: true,
+        envioGratisDesdeSoles: true,
         envioACoordinar: true,
         minimoCompra: true,
         aceptaRecojo: true,
@@ -2677,124 +2695,8 @@ export class TiendaService {
       );
     }
 
-    // Si el negocio coordina el envío aparte, el pedido no lo cobra.
-    const costoEnvio =
-      tipoEntrega === 'ENVIO' && !empresa.envioACoordinar
-        ? Number(empresa.costoEnvioFijo || 0)
-        : 0;
-
-    let subtotal = 0;
-    const itemsData: {
-      productoId: number;
-      cantidad: number;
-      precioUnit: number;
-      subtotal: number;
-      observacion?: string;
-    }[] = [];
-    // Lo pedido por producto real (variante incluida), en unidades base: dos
-    // líneas del mismo producto se validan juntas contra el stock.
-    const pedidoPorProducto = new Map<
-      number,
-      { descripcion: string; cantidad: number }
-    >();
-
-    for (const item of dto.items) {
-      let producto = await this.prisma.producto.findFirst({
-        where: {
-          id: item.productoId,
-          empresaId: empresa.id,
-          publicarEnTienda: true,
-          estado: 'ACTIVO',
-        },
-      });
-
-      // Fallback: si no está publicado, intentar con ACTIVO y stock > 0
-      if (!producto) {
-        producto = await this.prisma.producto.findFirst({
-          where: {
-            id: item.productoId,
-            empresaId: empresa.id,
-            estado: 'ACTIVO',
-            AND: [filtroStock],
-          },
-        });
-      }
-
-      if (!producto) {
-        throw new BadRequestException(
-          `Producto con ID ${item.productoId} no disponible o sin stock`,
-        );
-      }
-
-      // Variante elegida (color/talla/medida): es un Producto hijo real, así que
-      // la línea pasa a ser suya y el stock y el comprobante salen solos.
-      if (item.varianteId && item.varianteId !== item.productoId) {
-        const variante = await this.prisma.producto.findFirst({
-          where: {
-            id: item.varianteId,
-            empresaId: empresa.id,
-            productoPadreId: producto.id,
-            estado: 'ACTIVO',
-          },
-        });
-        if (!variante) {
-          throw new BadRequestException(
-            `La presentación elegida de ${producto.descripcion} ya no está disponible`,
-          );
-        }
-        producto = variante;
-      }
-
-      // Presentación elegida (ej. "rollo de 12 m"): el producto es el mismo y
-      // lo que cambia es cuánto se lleva. La línea se guarda en UNIDADES BASE
-      // (cantidad × unidadesPorPaquete) para que el stock y el comprobante
-      // cuadren, y el precio del paquete se reparte entre esas unidades: así el
-      // subtotal es exactamente el precio que vio el comprador.
-      let cantidadBase = item.cantidad;
-      let precioUnit = Number(producto.precioUnitario);
-      let observacion = item.observacion;
-
-      if (item.presentacionCodigo) {
-        const pres = await this.prisma.productoCodigoBarras.findFirst({
-          where: {
-            codigo: item.presentacionCodigo,
-            empresaId: empresa.id,
-            productoId: producto.id,
-          },
-        });
-        if (!pres) {
-          throw new BadRequestException(
-            `La presentación elegida de ${producto.descripcion} ya no está disponible`,
-          );
-        }
-        const unidades = Math.max(1, Number(pres.unidadesPorPaquete ?? 1));
-        const precioPresentacion = this.precioDePresentacion(
-          producto.precioUnitario,
-          pres,
-        );
-        cantidadBase = item.cantidad * unidades;
-        precioUnit = precioPresentacion / unidades;
-        const etiqueta = `${item.cantidad} × ${pres.alias || pres.codigo}`;
-        observacion = observacion ? `${etiqueta} — ${observacion}` : etiqueta;
-      }
-
-      const acumulado = pedidoPorProducto.get(producto.id);
-      pedidoPorProducto.set(producto.id, {
-        descripcion: producto.descripcion,
-        cantidad: (acumulado?.cantidad ?? 0) + cantidadBase,
-      });
-
-      const itemSubtotal = precioUnit * cantidadBase;
-      subtotal += itemSubtotal;
-
-      itemsData.push({
-        productoId: producto.id,
-        cantidad: cantidadBase,
-        precioUnit,
-        subtotal: itemSubtotal,
-        observacion,
-      });
-    }
+    const { itemsData, pedidoPorProducto, subtotal } =
+      await this.resolverLineasPedido(empresa.id, dto.items, filtroStock);
 
     await this.validarStockDelPedido(
       ctxStock,
@@ -2802,8 +2704,23 @@ export class TiendaService {
       empresa.tiendaVentaSinStock === true,
     );
 
-    const igv = subtotal - subtotal / 1.18;
-    const total = subtotal + costoEnvio;
+    // Cupón (tienda/cupones): se revalida aquí con los precios del servidor,
+    // nunca con lo que calculó el navegador. Sin código todo sigue igual.
+    const cupon = normalizarCodigoCupon(dto.cuponCodigo)
+      ? await this.cupones.aplicable(empresa.id, dto.cuponCodigo, itemsData, {
+          celular: dto.clienteTelefono,
+          documento: dto.clienteDocumento,
+          tipoEntrega,
+          envioACoordinar: empresa.envioACoordinar,
+        })
+      : null;
+    const costoEnvioSinCupon = costoEnvioDelPedido(empresa, tipoEntrega, subtotal);
+    const { descuentoCupon, costoEnvio, baseProductos, total } = totalesConCupon(
+      subtotal,
+      costoEnvioSinCupon,
+      cupon,
+    );
+    const igv = baseProductos - baseProductos / 1.18;
     const adelanto =
       dto.medioPago === 'TARJETA'
         ? total
@@ -2817,8 +2734,10 @@ export class TiendaService {
         ? dto.agenciaEnvio?.trim() || null
         : 'RECOJO EN TIENDA';
 
+    // El mínimo de la tienda se mide antes del cupón: un descuento no puede
+    // dejar al comprador sin poder comprar lo que ya alcanzaba el mínimo.
     const minimoCompra = Number(empresa.minimoCompra || 0);
-    if (minimoCompra > 0 && total < minimoCompra) {
+    if (minimoCompra > 0 && subtotal + costoEnvioSinCupon < minimoCompra) {
       throw new BadRequestException(
         `El monto mínimo de pedido es S/ ${minimoCompra.toFixed(2)}`,
       );
@@ -2877,55 +2796,63 @@ export class TiendaService {
     }
 
     // Crear pedido
-    const pedido = await this.prisma.pedidoTienda.create({
-      data: {
-        empresaId: empresa.id,
-        codigoSeguimiento,
-        clienteNombre: dto.clienteNombre,
-        clienteTelefono: dto.clienteTelefono,
-        clienteEmail: dto.clienteEmail,
-        clienteDireccion: dto.clienteDireccion,
-        clienteReferencia: dto.clienteReferencia,
-        tipoEntrega,
-        costoEnvio,
-        subtotal,
-        igv,
-        total,
-        medioPago: dto.medioPago,
-        montoPagado,
-        saldoPendiente,
-        estadoEntrega: 'PENDIENTE',
-        estadoEnvio: estadoEnvioInicial,
-        agenciaEnvio: envioAgencia?.agenciaEnvio ?? agenciaEnvioInicial,
-        ...(envioAgencia
-          ? {
-              envioCourier: envioAgencia.envioCourier,
-              envioAgenciaId: envioAgencia.envioAgenciaId,
-              envioAgenciaNombre: envioAgencia.envioAgenciaNombre,
-              clienteDocumento: envioAgencia.clienteDocumento,
-            }
-          : {}),
-        vendedorNombre: 'Tienda online',
-        sedeId: ctxStock.modo === 'TODAS' ? null : (ctxStock.sede?.id ?? null),
-        observaciones: dto.observaciones,
-        referenciaTransf: referenciaTarjeta || dto.referenciaTransf,
-        items: {
-          create: itemsData,
-        },
+    const datosPedido: Prisma.PedidoTiendaUncheckedCreateInput = {
+      empresaId: empresa.id,
+      codigoSeguimiento,
+      clienteNombre: dto.clienteNombre,
+      clienteTelefono: dto.clienteTelefono,
+      clienteEmail: dto.clienteEmail,
+      clienteDireccion: dto.clienteDireccion,
+      clienteReferencia: dto.clienteReferencia,
+      tipoEntrega,
+      costoEnvio,
+      subtotal,
+      igv,
+      total,
+      medioPago: dto.medioPago,
+      montoPagado,
+      saldoPendiente,
+      estadoEntrega: 'PENDIENTE',
+      estadoEnvio: estadoEnvioInicial,
+      agenciaEnvio: envioAgencia?.agenciaEnvio ?? agenciaEnvioInicial,
+      ...(envioAgencia
+        ? {
+            envioCourier: envioAgencia.envioCourier,
+            envioAgenciaId: envioAgencia.envioAgenciaId,
+            envioAgenciaNombre: envioAgencia.envioAgenciaNombre,
+            clienteDocumento: envioAgencia.clienteDocumento,
+          }
+        : {}),
+      vendedorNombre: 'Tienda online',
+      sedeId: ctxStock.modo === 'TODAS' ? null : (ctxStock.sede?.id ?? null),
+      observaciones: dto.observaciones,
+      referenciaTransf: referenciaTarjeta || dto.referenciaTransf,
+      items: {
+        create: itemsData,
       },
-      include: {
-        items: {
-          include: {
-            producto: {
-              select: {
-                descripcion: true,
-                imagenUrl: true,
-              },
+      ...(cupon
+        ? { cuponId: cupon.cuponId, cuponCodigo: cupon.codigo, descuentoCupon }
+        : {}),
+    };
+    const incluirItems = {
+      items: {
+        include: {
+          producto: {
+            select: {
+              descripcion: true,
+              imagenUrl: true,
             },
           },
         },
       },
-    });
+    } satisfies Prisma.PedidoTiendaInclude;
+    const pedido = cupon
+      ? await this.crearPedidoConCupon(empresa.id, datosPedido, incluirItems, cupon, {
+          celular: dto.clienteTelefono,
+          documento: dto.clienteDocumento,
+          yaCobrado: referenciaTarjeta != null,
+        })
+      : await this.prisma.pedidoTienda.create({ data: datosPedido, include: incluirItems });
 
     // Crear registro inicial en historial de estados
     await this.prisma.historialEstadoPedido.create({
@@ -2946,6 +2873,204 @@ export class TiendaService {
     );
 
     return pedido;
+  }
+
+  /**
+   * Pedido con cupón: en una transacción que bloquea la fila del cupón se
+   * recuentan los usos y recién entonces se inserta. Si mientras tanto otro
+   * pedido se llevó el último uso, se rechaza con un mensaje claro... salvo
+   * que la tarjeta ya se haya cobrado con el descuento: ahí se respeta el
+   * cupón (y queda en el log) antes que dejar un cobro sin pedido.
+   */
+  private async crearPedidoConCupon<I extends Prisma.PedidoTiendaInclude>(
+    empresaId: number,
+    data: Prisma.PedidoTiendaUncheckedCreateInput,
+    include: I,
+    cupon: CuponAplicado,
+    cliente: { celular?: unknown; documento?: unknown; yaCobrado: boolean },
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const motivo = await this.cupones.reservarUso(tx, empresaId, cupon, cliente);
+      if (motivo) {
+        if (!cliente.yaCobrado) throw new CuponNoValidoException(motivo);
+        this.logger.warn(
+          `Cupón ${cupon.codigo} (empresa ${empresaId}) aplicado pese a "${motivo}": la tarjeta ya se había cobrado con el descuento.`,
+        );
+      }
+      return tx.pedidoTienda.create({ data, include });
+    });
+  }
+
+  /**
+   * "Aplicar cupón" en el checkout: mismas líneas y precios que crear el
+   * pedido, sin tocar stock ni crear nada.
+   */
+  async validarCuponPublico(slug: string, dto: ValidarCuponTiendaDto) {
+    const empresa = await this.prisma.empresa.findUnique({
+      where: { slugTienda: slug },
+      select: {
+        id: true,
+        envioACoordinar: true,
+        tiendaStockModo: true,
+        tiendaSedeId: true,
+        tiendaSedesIds: true,
+        plan: { select: { tieneTienda: true } },
+      },
+    });
+    if (!empresa || !empresa.plan?.tieneTienda) {
+      throw new NotFoundException('Tienda no encontrada');
+    }
+    const ctxStock = await this.stockTienda.contexto(empresa, dto.sedeId);
+    const filtroStock = await this.stockTienda.filtroCatalogo(ctxStock);
+    const { itemsData } = await this.resolverLineasPedido(empresa.id, dto.items, filtroStock);
+    const r = await this.cupones.evaluar(empresa.id, dto.codigo, itemsData, {
+      celular: dto.celular,
+      documento: dto.documento,
+      tipoEntrega: dto.tipoEntrega,
+      envioACoordinar: empresa.envioACoordinar,
+    });
+    // Solo lo que el checkout necesita: ni ids ni límites del cupón.
+    return {
+      valido: r.valido,
+      ...(r.valido ? {} : { motivo: r.motivo }),
+      codigo: r.valido ? r.codigo : normalizarCodigoCupon(dto.codigo),
+      tipo: r.valido ? r.tipo : undefined,
+      descuento: r.descuento,
+      subtotalElegible: r.subtotalElegible,
+      envioGratis: r.envioGratis,
+    };
+  }
+
+  /**
+   * Líneas del pedido con el precio que resuelve el servidor (variante,
+   * presentación). La usan crear el pedido y validar un cupón, para que el
+   * descuento que ve el checkout sea el mismo que después se cobra.
+   */
+  private async resolverLineasPedido(
+    empresaId: number,
+    items: Array<{
+      productoId: number;
+      cantidad: number;
+      observacion?: string;
+      varianteId?: number;
+      presentacionCodigo?: string;
+    }>,
+    filtroStock: Prisma.ProductoWhereInput,
+  ) {
+    let subtotal = 0;
+    const itemsData: {
+      productoId: number;
+      cantidad: number;
+      precioUnit: number;
+      subtotal: number;
+      observacion?: string;
+    }[] = [];
+    // Lo pedido por producto real (variante incluida), en unidades base: dos
+    // líneas del mismo producto se validan juntas contra el stock.
+    const pedidoPorProducto = new Map<
+      number,
+      { descripcion: string; cantidad: number }
+    >();
+
+    for (const item of items) {
+      let producto = await this.prisma.producto.findFirst({
+        where: {
+          id: item.productoId,
+          empresaId,
+          publicarEnTienda: true,
+          estado: 'ACTIVO',
+        },
+      });
+
+      // Fallback: si no está publicado, intentar con ACTIVO y stock > 0
+      if (!producto) {
+        producto = await this.prisma.producto.findFirst({
+          where: {
+            id: item.productoId,
+            empresaId,
+            estado: 'ACTIVO',
+            AND: [filtroStock],
+          },
+        });
+      }
+
+      if (!producto) {
+        throw new BadRequestException(
+          `Producto con ID ${item.productoId} no disponible o sin stock`,
+        );
+      }
+
+      // Variante elegida (color/talla/medida): es un Producto hijo real, así que
+      // la línea pasa a ser suya y el stock y el comprobante salen solos.
+      if (item.varianteId && item.varianteId !== item.productoId) {
+        const variante = await this.prisma.producto.findFirst({
+          where: {
+            id: item.varianteId,
+            empresaId,
+            productoPadreId: producto.id,
+            estado: 'ACTIVO',
+          },
+        });
+        if (!variante) {
+          throw new BadRequestException(
+            `La presentación elegida de ${producto.descripcion} ya no está disponible`,
+          );
+        }
+        producto = variante;
+      }
+
+      // Presentación elegida (ej. "rollo de 12 m"): el producto es el mismo y
+      // lo que cambia es cuánto se lleva. La línea se guarda en UNIDADES BASE
+      // (cantidad × unidadesPorPaquete) para que el stock y el comprobante
+      // cuadren, y el precio del paquete se reparte entre esas unidades: así el
+      // subtotal es exactamente el precio que vio el comprador.
+      let cantidadBase = item.cantidad;
+      let precioUnit = Number(producto.precioUnitario);
+      let observacion = item.observacion;
+
+      if (item.presentacionCodigo) {
+        const pres = await this.prisma.productoCodigoBarras.findFirst({
+          where: {
+            codigo: item.presentacionCodigo,
+            empresaId,
+            productoId: producto.id,
+          },
+        });
+        if (!pres) {
+          throw new BadRequestException(
+            `La presentación elegida de ${producto.descripcion} ya no está disponible`,
+          );
+        }
+        const unidades = Math.max(1, Number(pres.unidadesPorPaquete ?? 1));
+        const precioPresentacion = this.precioDePresentacion(
+          producto.precioUnitario,
+          pres,
+        );
+        cantidadBase = item.cantidad * unidades;
+        precioUnit = precioPresentacion / unidades;
+        const etiqueta = `${item.cantidad} × ${pres.alias || pres.codigo}`;
+        observacion = observacion ? `${etiqueta} — ${observacion}` : etiqueta;
+      }
+
+      const acumulado = pedidoPorProducto.get(producto.id);
+      pedidoPorProducto.set(producto.id, {
+        descripcion: producto.descripcion,
+        cantidad: (acumulado?.cantidad ?? 0) + cantidadBase,
+      });
+
+      const itemSubtotal = precioUnit * cantidadBase;
+      subtotal += itemSubtotal;
+
+      itemsData.push({
+        productoId: producto.id,
+        cantidad: cantidadBase,
+        precioUnit,
+        subtotal: itemSubtotal,
+        observacion,
+      });
+    }
+
+    return { itemsData, pedidoPorProducto, subtotal };
   }
 
   /**
@@ -3294,6 +3419,9 @@ export class TiendaService {
                   descripcion: true,
                   imagenUrl: true,
                   atributosTecnicos: true,
+                  // El punto de venta arma las líneas del pedido con esto: sin
+                  // la afectación, un exonerado/inafecto salía gravado.
+                  tipoAfectacionIGV: true,
                 },
               },
             },
@@ -3332,6 +3460,7 @@ export class TiendaService {
                 imagenUrl: true,
                 codigo: true,
                 atributosTecnicos: true,
+                tipoAfectacionIGV: true,
               },
             },
           },
@@ -3428,9 +3557,16 @@ export class TiendaService {
         .filter(Boolean)
         .join(' · ') || 'Pedido actualizado';
 
+    // Reactivar un pedido cancelado que llevaba cupón le vuelve a consumir un
+    // uso (cancelar lo había liberado): si ya no alcanza, no se reactiva.
+    const reactivaCupon =
+      estadoAnterior === 'CANCELADO' &&
+      estadoNuevo !== 'CANCELADO' &&
+      pedido.cuponId != null;
+
     // Actualizar pedido y registrar en historial en una transacción
-    const [pedidoActualizado] = await this.prisma.$transaction([
-      this.prisma.pedidoTienda.update({
+    const escribir = (db: Prisma.TransactionClient) => [
+      db.pedidoTienda.update({
         where: { id: pedidoId },
         data: dataToUpdate,
         include: {
@@ -3464,7 +3600,23 @@ export class TiendaService {
           notas,
         },
       }),
-    ]);
+    ] as const;
+    const [pedidoActualizado] = reactivaCupon
+      ? await this.prisma.$transaction(async (tx) => {
+          const motivo = await this.cupones.motivoParaReactivar(tx, empresaId, {
+            cuponId: pedido.cuponId as number,
+            celular: pedido.clienteTelefono,
+            documento: pedido.clienteDocumento,
+          });
+          if (motivo) {
+            throw new BadRequestException(
+              `No se puede reactivar el pedido: su cupón ${pedido.cuponCodigo ?? ''} ya no tiene usos disponibles (${motivo}).`,
+            );
+          }
+          const [actualizado, historial] = escribir(tx);
+          return [await actualizado, await historial] as const;
+        })
+      : await this.prisma.$transaction([...escribir(this.prisma)]);
 
     const estadoEnvioCambia =
       dto.estadoEnvio && dto.estadoEnvio !== pedido.estadoEnvio;

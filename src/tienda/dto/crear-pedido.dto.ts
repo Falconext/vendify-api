@@ -9,6 +9,7 @@ import {
   Min,
   Max,
   IsInt,
+  MaxLength,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 
@@ -147,4 +148,13 @@ export class CrearPedidoDto {
   @IsInt()
   @Min(1)
   sedeId?: number;
+
+  /**
+   * Cupón de la tienda (tienda/cupones). El descuento lo calcula y revalida
+   * el servidor; "" o ausente = pedido sin cupón, igual que siempre.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  cuponCodigo?: string;
 }

@@ -29,6 +29,22 @@ const LIBRO_RECLAMACIONES_RE =
   /^\/api\/public\/store\/[^/]+\/libro-reclamaciones\/?$/;
 const LIBRO_RECLAMACIONES_REGLA = { limit: 5, onlyFailed: false };
 
+// Cupones de la tienda: contra la fuerza bruta de códigos. Solo cuentan los
+// intentos con un código que no sirvió (validar responde 200 con
+// `valido: false` y lo marca en `res.locals.cuponRechazado`; un pedido con
+// cupón que falla responde >= 400). Por IP y para todas las tiendas juntas.
+const CUPON_VALIDAR_RE = /^\/api\/public\/store\/[^/]+\/cupon\/validar\/?$/;
+const PEDIDO_TIENDA_RE = /^\/api\/public\/store\/[^/]+\/orders\/?$/;
+const CUPON_REGLA = { limit: 20, onlyFailed: true };
+
+function esIntentoDeCupon(req: Request, path: string): boolean {
+  if (req.method !== 'POST') return false;
+  if (CUPON_VALIDAR_RE.test(path)) return true;
+  if (!PEDIDO_TIENDA_RE.test(path)) return false;
+  const codigo = (req.body as { cuponCodigo?: unknown } | undefined)?.cuponCodigo;
+  return typeof codigo === 'string' && codigo.trim().length > 0;
+}
+
 // Regla por ruta.
 //  - onlyFailed=true  → SOLO cuentan los intentos FALLIDOS (status >= 400).
 //    Un inicio de sesión correcto jamás incrementa el contador, así que un
@@ -108,8 +124,9 @@ export function authRateLimit() {
 
     const path = req.path || req.originalUrl || '';
     const esLibro = req.method === 'POST' && LIBRO_RECLAMACIONES_RE.test(path);
+    const esCupon = esIntentoDeCupon(req, path);
     const isSensitive =
-      esLibro || SENSITIVE_PATHS.some((item) => path.startsWith(item));
+      esLibro || esCupon || SENSITIVE_PATHS.some((item) => path.startsWith(item));
     if (!isSensitive) return next();
 
     const ip = clientIp(req);
@@ -121,10 +138,16 @@ export function authRateLimit() {
 
     // El libro se cuenta por IP para todas las tiendas juntas: cambiar de slug
     // no abre una cuota nueva.
-    const key = esLibro ? `${ip}:libro-reclamaciones` : `${ip}:${path}`;
+    const key = esLibro
+      ? `${ip}:libro-reclamaciones`
+      : esCupon
+        ? `${ip}:cupon-tienda`
+        : `${ip}:${path}`;
     const { limit, onlyFailed } = esLibro
       ? LIBRO_RECLAMACIONES_REGLA
-      : ruleFor(path);
+      : esCupon
+        ? CUPON_REGLA
+        : ruleFor(path);
 
     const current = buckets.get(key);
     const count = current && current.resetAt > now ? current.count : 0;
@@ -139,7 +162,9 @@ export function authRateLimit() {
         code: 0,
         message: esLibro
           ? 'Registraste varias hojas seguidas. Intenta nuevamente en unos minutos.'
-          : 'Demasiados intentos fallidos. Intenta nuevamente en unos minutos.',
+          : esCupon
+            ? 'Probaste varios cupones seguidos. Intenta nuevamente en unos minutos.'
+            : 'Demasiados intentos fallidos. Intenta nuevamente en unos minutos.',
         error: 'TooManyRequests',
       });
     }
@@ -166,7 +191,8 @@ export function authRateLimit() {
     //  - onlyFailed → solo si la respuesta fue un error (>= 400).
     //  - si no → siempre.
     res.on('finish', () => {
-      const failed = res.statusCode >= 400;
+      const failed =
+        res.statusCode >= 400 || (esCupon && res.locals?.cuponRechazado === true);
       if (!onlyFailed || failed) {
         const n = bump(key, Date.now());
         // Justo al quedar bloqueado, una vez: aviso al equipo (solo login).

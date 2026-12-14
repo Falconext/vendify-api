@@ -9,6 +9,7 @@ import {
   hoyLima,
   lineasDeNotaVenta,
   MEDIOS_PAGO_NV,
+  textoCuponDelPedido,
   transportistaDelPedido,
   type MedioPagoNv,
 } from './pedido-nota-venta';
@@ -105,6 +106,9 @@ export class PedidoNotaVentaService {
               : `Entrega: ${pedido.clienteDireccion || 'por coordinar'}`
             : 'Recojo en tienda',
           !clienteId ? `Cliente: ${pedido.clienteNombre}${doc ? ` · DNI ${doc}` : ''}` : '',
+          // El descuento ya va repartido en las líneas (lineasDeNotaVenta);
+          // esto deja dicho de dónde salió.
+          textoCuponDelPedido(pedido),
         ]
           .filter(Boolean)
           .join('\n'),

@@ -106,6 +106,15 @@ export function transportistaDelPedido(p: PedidoParaNv): string {
   return 'PROPIOS';
 }
 
+/** "Cupón BIENVENIDA: −S/ 10.00" para las observaciones; vacío sin cupón. */
+export function textoCuponDelPedido(p: { cuponCodigo?: string | null; descuentoCupon?: unknown }): string {
+  const descuento = r2(num(p.descuentoCupon));
+  if (!p.cuponCodigo) return '';
+  return descuento > 0
+    ? `Cupón ${p.cuponCodigo}: −S/ ${descuento.toFixed(2)}`
+    : `Cupón ${p.cuponCodigo}: envío gratis`;
+}
+
 /** Hoy en Lima (YYYY-MM-DD): la fecha estimada que el modal de envío exige. */
 export function hoyLima(d = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima' }).format(d);
