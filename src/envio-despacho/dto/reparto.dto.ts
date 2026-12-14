@@ -107,6 +107,12 @@ export class MarcarEstadoRepartoDto {
   @IsString({ message: 'Indica el estado: en camino o entregado.' })
   @MaxLength(20)
   estado!: string;
+
+  // Sin señal: la app guarda la acción y la manda después. `hechoEn` es la
+  // hora del celular al hacerla y `enviadoEn` al mandarla (ver
+  // `horaRealDeAccion`). Opcionales; sin ellos vale la hora de llegada.
+  @IsOptional() @IsString() @MaxLength(40) hechoEn?: string;
+  @IsOptional() @IsString() @MaxLength(40) enviadoEn?: string;
 }
 
 export class NoEntregadoDto {
@@ -115,6 +121,12 @@ export class NoEntregadoDto {
   motivo!: string;
 
   @IsOptional() @IsString() @MaxLength(300) nota?: string;
+
+  // Sin señal: la app guarda la acción y la manda después. `hechoEn` es la
+  // hora del celular al hacerla y `enviadoEn` al mandarla (ver
+  // `horaRealDeAccion`). Opcionales; sin ellos vale la hora de llegada.
+  @IsOptional() @IsString() @MaxLength(40) hechoEn?: string;
+  @IsOptional() @IsString() @MaxLength(40) enviadoEn?: string;
 }
 
 export class DeclararCobroDto {
@@ -132,4 +144,10 @@ export class DeclararCobroDto {
 
 export class NotaEvidenciaRepartoDto {
   @IsOptional() @IsString() @MaxLength(300) nota?: string;
+
+  // Sin señal: la app guarda la acción y la manda después. `hechoEn` es la
+  // hora del celular al hacerla y `enviadoEn` al mandarla (ver
+  // `horaRealDeAccion`). Opcionales; sin ellos vale la hora de llegada.
+  @IsOptional() @IsString() @MaxLength(40) hechoEn?: string;
+  @IsOptional() @IsString() @MaxLength(40) enviadoEn?: string;
 }

@@ -36,6 +36,7 @@ import { User } from '../common/decorators/user.decorator';
 import { evidenciaUploadOptions } from '../common/utils/multer.config';
 import { EvidenciaEntregaService } from './evidencia-entrega.service';
 import { RepartoService } from './reparto.service';
+import { horaRealDeAccion } from './reparto-propio';
 import {
   AsignarRepartoDto,
   ConfirmarCobroDto,
@@ -114,7 +115,7 @@ export class RepartoController {
     @Param('comprobanteId', ParseIntPipe) comprobanteId: number,
     @Body() dto: MarcarEstadoRepartoDto,
   ) {
-    return this.reparto.marcarEstado(user, comprobanteId, dto?.estado);
+    return this.reparto.marcarEstado(user, comprobanteId, dto?.estado, dto);
   }
 
   @Post('mis-entregas/:comprobanteId/no-entregado')
@@ -161,7 +162,15 @@ export class RepartoController {
       comprobanteId,
       empresaId,
       fotos,
-      { nota: dto?.nota, etapa: 'ENTREGA', repartidorId: repartidor.id } as never,
+      {
+        nota: dto?.nota,
+        etapa: 'ENTREGA',
+        repartidorId: repartidor.id,
+        // Sin señal la foto sale después desde la cola: vale la hora en que se tomó.
+        ...(dto?.hechoEn && {
+          tomadaEn: horaRealDeAccion(dto.hechoEn, dto.enviadoEn).toISOString(),
+        }),
+      } as never,
       { id: usuarioId, nombre: repartidor.nombre, rol: 'REPARTIDOR' },
     );
   }

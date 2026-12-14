@@ -462,3 +462,73 @@ export function itemsDelPaquete(
   }
   return items;
 }
+
+// ───────────────────────── Acciones hechas sin señal ─────────────────────────
+
+/** Lo más atrás que se acepta la hora de una acción que llegó tarde (sin señal). */
+export const ATRASO_MAXIMO_ACCION_MS = 48 * 60 * 60 * 1000;
+
+const instanteValido = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const t = new Date(v as any).getTime();
+  return Number.isNaN(t) ? null : t;
+};
+
+/**
+ * La hora en que el motorizado de verdad hizo algo (salió, entregó, firmó,
+ * sacó la foto), aunque haya llegado después desde la cola del celular.
+ *
+ * El celular manda `hechoEn` (su hora al hacerlo) y `enviadoEn` (su hora al
+ * mandarlo). Lo que pasó entre una y otra es exacto aunque su reloj esté
+ * corrido, así que la hora real es `ahora − (enviadoEn − hechoEn)`: el mismo
+ * criterio del arreglo de reloj del rastreo (`desfaseDelLote`).
+ *
+ *  - Sin `enviadoEn` se confía en `hechoEn` tal cual (reloj del celular).
+ *  - Nunca en el futuro y nunca más de 48 h atrás (se acota al borde).
+ *  - Sin `hechoEn`, o con algo que no es una fecha: ahora, como siempre.
+ */
+export function horaRealDeAccion(
+  hechoEn: unknown,
+  enviadoEn: unknown,
+  ahora: Date = new Date(),
+): Date {
+  const ya = ahora.getTime();
+  const hecho = instanteValido(hechoEn);
+  if (hecho === null) return new Date(ya);
+  const envio = instanteValido(enviadoEn);
+  const real = envio === null ? hecho : ya - Math.max(0, envio - hecho);
+  return new Date(Math.min(ya, Math.max(ya - ATRASO_MAXIMO_ACCION_MS, real)));
+}
+
+/**
+ * ¿Esta acción del motorizado ya quedó hecha? La cola del celular reenvía lo
+ * que no supo si llegó (se cortó la señal antes de la respuesta): repetirlo
+ * debe responder bien con el pedido, no con un error que lo deja trabado.
+ *
+ * Solo lo que es exactamente lo mismo: "en camino" sobre un pedido en camino,
+ * "entregado" sobre uno entregado y "no entregado" con el mismo motivo sobre
+ * uno que ya quedó marcado así (y no volvió a salir). Lo demás sigue las
+ * reglas de `errorDeTransicion` (p. ej. "entregado" sobre un devuelto).
+ */
+export function yaEstabaHecho(
+  d: { estado?: string | null; noEntregadoEn?: Date | string | null; noEntregadoMotivo?: string | null },
+  accion: string,
+  motivoNoEntrega?: string | null,
+): boolean {
+  const actual = String(d?.estado ?? '').toUpperCase();
+  switch (String(accion ?? '').toUpperCase()) {
+    case 'EN_CAMINO':
+      return actual === 'EN_CAMINO';
+    case 'ENTREGADO':
+      return actual === 'ENTREGADO';
+    case 'NO_ENTREGADO':
+      return (
+        (actual === 'CONFIRMADO' || actual === 'PREPARANDO') &&
+        !!d?.noEntregadoEn &&
+        !!motivoNoEntrega &&
+        String(d?.noEntregadoMotivo ?? '') === String(motivoNoEntrega)
+      );
+    default:
+      return false;
+  }
+}

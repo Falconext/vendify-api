@@ -30,6 +30,8 @@ import {
   aCobrarDe,
   cobroDe,
   esJefeDeReparto,
+  horaRealDeAccion,
+  yaEstabaHecho,
   esMedioDeCobro,
   esMotorizado,
   factorASoles,
@@ -58,6 +60,12 @@ import {
 /** El usuario como lo deja `JwtStrategy` en el request. */
 export interface UsuarioSesion extends UsuarioDeReparto {
   id?: number;
+}
+
+/** Cuándo hizo el motorizado la acción, si la mandó desde la cola sin señal. */
+interface MomentoDeAccion {
+  hechoEn?: unknown;
+  enviadoEn?: unknown;
 }
 
 /** Quién firma una acción del motorizado (su usuario o el enlace). */
@@ -1132,30 +1140,51 @@ export class RepartoService {
   }
 
   /** "Salí" / "entregué" desde el usuario del motorizado. */
-  async marcarEstado(user: UsuarioSesion, comprobanteId: number, estado: string) {
-    const { empresaId, repartidor, usuarioId } = await this.entregaPropia(
+  async marcarEstado(
+    user: UsuarioSesion,
+    comprobanteId: number,
+    estado: string,
+    momento?: MomentoDeAccion | null,
+  ) {
+    const { empresaId, repartidor, usuarioId, despacho } = await this.entregaPropia(
       user,
       comprobanteId,
     );
+    const marca = String(estado ?? '').toUpperCase();
+    // Reintento de la cola del celular (se cortó la señal antes de la
+    // respuesta): ya está como pidió, responde bien y no toca nada.
+    if (yaEstabaHecho(despacho, marca)) {
+      return this.entrega(comprobanteId, empresaId, repartidor.id);
+    }
+    const hecho = horaRealDeAccion(momento?.hechoEn, momento?.enviadoEn);
     await this.despachos.marcarComoRepartidor(
       comprobanteId,
       empresaId,
-      String(estado ?? '').toUpperCase(),
-      { usuarioId, origen: 'su usuario' },
+      marca,
+      { usuarioId, origen: 'su usuario', hechoEn: hecho },
     );
     return this.entrega(comprobanteId, empresaId, repartidor.id);
   }
 
   /** "No se pudo entregar" desde el usuario del motorizado. */
   async noEntregado(user: UsuarioSesion, comprobanteId: number, dto: NoEntregadoDto) {
-    const { empresaId, repartidor, usuarioId } = await this.entregaPropia(
+    const { empresaId, repartidor, usuarioId, despacho } = await this.entregaPropia(
       user,
       comprobanteId,
     );
-    await this.registrarNoEntregado(comprobanteId, empresaId, dto, {
-      usuarioId,
-      nombre: repartidor.nombre,
-    });
+    // Reintento de la cola: ya quedó marcado con este mismo motivo.
+    const motivo = leerMotivoNoEntrega(dto?.motivo, dto?.nota);
+    if (!('error' in motivo) && yaEstabaHecho(despacho, 'NO_ENTREGADO', motivo.guardado)) {
+      return this.entrega(comprobanteId, empresaId, repartidor.id);
+    }
+    const hecho = horaRealDeAccion(dto?.hechoEn, dto?.enviadoEn);
+    await this.registrarNoEntregado(
+      comprobanteId,
+      empresaId,
+      dto,
+      { usuarioId, nombre: repartidor.nombre },
+      hecho,
+    );
     return this.entrega(comprobanteId, empresaId, repartidor.id);
   }
 
@@ -1181,6 +1210,7 @@ export class RepartoService {
     empresaId: number,
     dto: NoEntregadoDto,
     firma: Firma,
+    hecho: Date = new Date(),
   ): Promise<void> {
     const motivo = leerMotivoNoEntrega(dto?.motivo, dto?.nota);
     if ('error' in motivo) throw new BadRequestException(motivo.error);
@@ -1189,6 +1219,7 @@ export class RepartoService {
       texto: motivo.texto,
       usuarioId: firma.usuarioId,
       quien: firma.nombre,
+      en: hecho,
     });
     await this.avisarAlJefe(comprobanteId, empresaId, (pedido, cliente) => ({
       tipo: 'WARNING',

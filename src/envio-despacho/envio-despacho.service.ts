@@ -648,6 +648,8 @@ export class EnvioDespachoService {
     usuarioId?: number,
     /** Nota para el historial cuando el cambio no trae observaciones propias. */
     notaHistorial?: string,
+    /** `hechoEn`: la hora real de la acción del motorizado (sin señal llega después). */
+    opciones: { hechoEn?: Date } = {},
   ) {
     const comprobante = await this.validateComprobante(
       comprobanteId,
@@ -677,7 +679,8 @@ export class EnvioDespachoService {
         ...historial,
         {
           estado: dto.estado,
-          fecha: new Date().toISOString(),
+          // El motorizado sin señal: la hora en que lo hizo, no la de llegada.
+          fecha: (opciones.hechoEn ?? new Date()).toISOString(),
           nota: dto.observaciones ?? notaHistorial ?? null,
           ...(usuarioId && { usuarioId, usuarioNombre }),
         },
@@ -709,7 +712,7 @@ export class EnvioDespachoService {
         // historial Json no se puede filtrar ni ordenar.
         ...(estadoCambia &&
           dto.estado === EstadoDespacho.ENTREGADO && {
-            entregadoEn: new Date(),
+            entregadoEn: opciones.hechoEn ?? new Date(),
           }),
         // Reparto propio: si el pedido vuelve a salir (o se entrega), el
         // intento fallido anterior deja de estar vigente. El historial queda.
@@ -1610,7 +1613,7 @@ export class EnvioDespachoService {
     comprobanteId: number,
     empresaId: number,
     estado: string,
-    opciones: { usuarioId?: number; origen: string },
+    opciones: { usuarioId?: number; origen: string; hechoEn?: Date },
   ): Promise<void> {
     if (estado !== EstadoDespacho.EN_CAMINO && estado !== EstadoDespacho.ENTREGADO) {
       throw new BadRequestException(
@@ -1635,6 +1638,8 @@ export class EnvioDespachoService {
       empresaId,
       { estado: estado as never },
       opciones.usuarioId,
+      undefined,
+      { hechoEn: opciones.hechoEn },
     );
     this.logger.log(
       `Despacho ${comprobanteId}: ${estado} marcado por el repartidor desde ${opciones.origen}.`,
@@ -1654,7 +1659,14 @@ export class EnvioDespachoService {
   async marcarNoEntregado(
     comprobanteId: number,
     empresaId: number,
-    d: { guardado: string; texto: string; usuarioId?: number; quien?: string | null },
+    d: {
+      guardado: string;
+      texto: string;
+      usuarioId?: number;
+      quien?: string | null;
+      /** La hora real (sin señal llega después); sin ella, ahora. */
+      en?: Date;
+    },
   ): Promise<void> {
     const envio = await this.prisma.envioDespacho.findFirst({
       where: { comprobanteId, comprobante: { empresaId } },
@@ -1673,14 +1685,14 @@ export class EnvioDespachoService {
       where: { id: envio.id, estado: EstadoDespacho.EN_CAMINO as never },
       data: {
         estado: EstadoDespacho.CONFIRMADO as never,
-        noEntregadoEn: new Date(),
+        noEntregadoEn: d.en ?? new Date(),
         noEntregadoMotivo: d.guardado,
         intentosEntrega: { increment: 1 },
         historial: [
           ...(Array.isArray(envio.historial) ? (envio.historial as any[]) : []),
           {
             estado: EstadoDespacho.CONFIRMADO,
-            fecha: new Date().toISOString(),
+            fecha: (d.en ?? new Date()).toISOString(),
             nota: `No entregado: ${d.texto}`,
             ...(d.usuarioId && { usuarioId: d.usuarioId }),
             ...(quien && { usuarioNombre: quien }),

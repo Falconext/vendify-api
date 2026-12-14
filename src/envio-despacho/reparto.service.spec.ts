@@ -233,6 +233,7 @@ describe('RepartoService', () => {
       expect(despachos.marcarComoRepartidor).toHaveBeenCalledWith(120, EMPRESA, 'ENTREGADO', {
         usuarioId: 9,
         origen: 'su usuario',
+        hechoEn: expect.any(Date),
       });
     });
 
@@ -253,6 +254,48 @@ describe('RepartoService', () => {
         texto: 'Cliente ausente — nadie abrió',
         usuarioId: 9,
         quien: 'Luis',
+        en: expect.any(Date),
+      });
+    });
+
+    describe('sin señal: la cola del celular reenvía', () => {
+      it('"entregado" repetido sobre un pedido ya entregado responde bien y no toca nada', async () => {
+        prisma.envioDespacho.findFirst.mockResolvedValue({ ...despachoBase(), estado: 'ENTREGADO' });
+        const res = await servicio.marcarEstado(motorizado, 120, 'ENTREGADO');
+        expect(res.comprobanteId).toBe(120);
+        expect(despachos.marcarComoRepartidor).not.toHaveBeenCalled();
+        expect(prisma.envioDespacho.updateMany).not.toHaveBeenCalled();
+      });
+
+      it('"en camino" repetido responde bien y no toca nada', async () => {
+        prisma.envioDespacho.findFirst.mockResolvedValue({ ...despachoBase(), estado: 'EN_CAMINO' });
+        await servicio.marcarEstado(motorizado, 120, 'EN_CAMINO');
+        expect(despachos.marcarComoRepartidor).not.toHaveBeenCalled();
+      });
+
+      it('"no entregado" repetido con el mismo motivo responde bien; otro motivo sigue la regla', async () => {
+        prisma.envioDespacho.findFirst.mockResolvedValue({
+          ...despachoBase(),
+          estado: 'CONFIRMADO',
+          noEntregadoEn: new Date(),
+          noEntregadoMotivo: 'CLIENTE_AUSENTE: nadie abrió',
+        });
+        await servicio.noEntregado(motorizado, 120, { motivo: 'CLIENTE_AUSENTE', nota: 'nadie abrió' });
+        expect(despachos.marcarNoEntregado).not.toHaveBeenCalled();
+        await servicio.noEntregado(motorizado, 120, { motivo: 'DIRECCION_INCORRECTA' });
+        expect(despachos.marcarNoEntregado).toHaveBeenCalledTimes(1);
+      });
+
+      it('la hora real llega al despacho: ahora − (enviadoEn − hechoEn)', async () => {
+        prisma.envioDespacho.findFirst.mockResolvedValue({ ...despachoBase(), estado: 'EN_CAMINO' });
+        const antes = Date.now();
+        // Reloj del celular adelantado 2 h; lo hizo 30 min antes de mandarlo.
+        await servicio.marcarEstado(motorizado, 120, 'ENTREGADO', {
+          hechoEn: new Date(antes + 2 * 3600_000 - 30 * 60_000).toISOString(),
+          enviadoEn: new Date(antes + 2 * 3600_000).toISOString(),
+        });
+        const hecho: Date = despachos.marcarComoRepartidor.mock.calls[0][3].hechoEn;
+        expect(Math.abs(hecho.getTime() - (antes - 30 * 60_000))).toBeLessThan(5_000);
       });
     });
   });

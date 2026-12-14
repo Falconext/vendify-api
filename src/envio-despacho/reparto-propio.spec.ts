@@ -1,7 +1,9 @@
 import {
   aCobrarDe,
   cobroDe,
+  ATRASO_MAXIMO_ACCION_MS,
   errorDeTransicion,
+  horaRealDeAccion,
   esJefeDeReparto,
   esMedioDeCobro,
   esMotorizado,
@@ -16,6 +18,7 @@ import {
   situacionDeReparto,
   SITUACIONES_REPARTO,
   totalesDelPaquete,
+  yaEstabaHecho,
 } from './reparto-propio';
 
 /** Reparto propio (fase 3): las reglas que comparten el jefe, el motorizado y el enlace. */
@@ -395,5 +398,73 @@ describe('itemsDelPaquete', () => {
         null,
       ]),
     ).toEqual([{ cantidad: 1, descripcion: 'Taladro' }]);
+  });
+});
+
+describe('acciones hechas sin señal', () => {
+  const ahora = new Date('2026-12-07T15:00:00.000Z');
+  const menos = (min: number) => new Date(ahora.getTime() - min * 60_000).toISOString();
+  const mas = (min: number) => new Date(ahora.getTime() + min * 60_000).toISOString();
+
+  describe('horaRealDeAccion', () => {
+    it('sin campos, o con basura, vale ahora (como siempre)', () => {
+      expect(horaRealDeAccion(undefined, undefined, ahora)).toEqual(ahora);
+      expect(horaRealDeAccion('', '', ahora)).toEqual(ahora);
+      expect(horaRealDeAccion('no-es-fecha', menos(0), ahora)).toEqual(ahora);
+    });
+
+    it('con reloj bien: lo que pasó entre hacerlo y mandarlo', () => {
+      expect(horaRealDeAccion(menos(40), menos(0), ahora).toISOString()).toBe(menos(40));
+    });
+
+    it('reloj del celular adelantado 3 h: se corrige con enviadoEn', () => {
+      expect(horaRealDeAccion(mas(180 - 25), mas(180), ahora).toISOString()).toBe(menos(25));
+    });
+
+    it('reloj atrasado 1 día: igual se corrige', () => {
+      expect(horaRealDeAccion(menos(1440 + 10), menos(1440), ahora).toISOString()).toBe(menos(10));
+    });
+
+    it('nunca en el futuro', () => {
+      // Sin enviadoEn se confía en el reloj del celular, pero no más allá de ahora.
+      expect(horaRealDeAccion(mas(60), undefined, ahora)).toEqual(ahora);
+      // hechoEn después de enviadoEn no tiene sentido: ahora.
+      expect(horaRealDeAccion(mas(5), mas(0), ahora)).toEqual(ahora);
+    });
+
+    it('nunca más de 48 h atrás', () => {
+      const tope = new Date(ahora.getTime() - ATRASO_MAXIMO_ACCION_MS);
+      expect(horaRealDeAccion(menos(60 * 72), menos(0), ahora)).toEqual(tope);
+      expect(horaRealDeAccion(menos(60 * 72), undefined, ahora)).toEqual(tope);
+      expect(horaRealDeAccion(menos(60 * 47), menos(0), ahora).toISOString()).toBe(menos(60 * 47));
+    });
+
+    it('sin enviadoEn usa hechoEn tal cual', () => {
+      expect(horaRealDeAccion(menos(12), undefined, ahora).toISOString()).toBe(menos(12));
+      expect(horaRealDeAccion(menos(12), 'basura', ahora).toISOString()).toBe(menos(12));
+    });
+  });
+
+  describe('yaEstabaHecho', () => {
+    it('la misma marca sobre el mismo estado es un reintento', () => {
+      expect(yaEstabaHecho({ estado: 'ENTREGADO' }, 'ENTREGADO')).toBe(true);
+      expect(yaEstabaHecho({ estado: 'EN_CAMINO' }, 'en_camino')).toBe(true);
+    });
+
+    it('lo demás no lo es (y sigue las reglas de siempre)', () => {
+      expect(yaEstabaHecho({ estado: 'DEVUELTO' }, 'ENTREGADO')).toBe(false);
+      expect(yaEstabaHecho({ estado: 'ENTREGADO' }, 'EN_CAMINO')).toBe(false);
+      expect(yaEstabaHecho({ estado: 'EN_CAMINO' }, 'ENTREGADO')).toBe(false);
+      expect(yaEstabaHecho({ estado: 'CONFIRMADO' }, 'EN_CAMINO')).toBe(false);
+    });
+
+    it('"no entregado": solo con la marca vigente y el mismo motivo', () => {
+      const marcado = { estado: 'CONFIRMADO', noEntregadoEn: new Date(), noEntregadoMotivo: 'CLIENTE_AUSENTE' };
+      expect(yaEstabaHecho(marcado, 'NO_ENTREGADO', 'CLIENTE_AUSENTE')).toBe(true);
+      expect(yaEstabaHecho(marcado, 'NO_ENTREGADO', 'OTRO: x')).toBe(false);
+      expect(yaEstabaHecho({ ...marcado, noEntregadoEn: null }, 'NO_ENTREGADO', 'CLIENTE_AUSENTE')).toBe(false);
+      // Volvió a salir: es un intento nuevo, no un reintento.
+      expect(yaEstabaHecho({ ...marcado, estado: 'EN_CAMINO' }, 'NO_ENTREGADO', 'CLIENTE_AUSENTE')).toBe(false);
+    });
   });
 });
