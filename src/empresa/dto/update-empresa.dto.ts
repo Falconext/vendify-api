@@ -248,6 +248,10 @@ export class UpdateEmpresaDto {
   filtrosFechaRapidos?: boolean;
 
   @IsOptional()
+  @IsBoolean()
+  fotosDespachoObligatorias?: boolean;
+
+  @IsOptional()
   @IsString()
   @MaxLength(300)
   urlResenaNegocio?: string | null;

@@ -1321,6 +1321,7 @@ export class EmpresaService {
       if (dto.productoDatosLogisticosPos !== undefined) updateData.productoDatosLogisticosPos = dto.productoDatosLogisticosPos;
       if (dto.whatsappBotonesNota !== undefined) updateData.whatsappBotonesNota = dto.whatsappBotonesNota;
       if (dto.filtrosFechaRapidos !== undefined) updateData.filtrosFechaRapidos = dto.filtrosFechaRapidos;
+      if (dto.fotosDespachoObligatorias !== undefined) updateData.fotosDespachoObligatorias = dto.fotosDespachoObligatorias;
       if (dto.urlResenaNegocio !== undefined) updateData.urlResenaNegocio = dto.urlResenaNegocio?.trim() || null;
       if (dto.mensajeResena !== undefined) updateData.mensajeResena = dto.mensajeResena?.trim() || null;
       if (dto.mensajePedidoRecibido !== undefined) updateData.mensajePedidoRecibido = dto.mensajePedidoRecibido?.trim() || null;

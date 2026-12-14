@@ -20,6 +20,9 @@ import {
   CompartirEvidenciasDto,
 } from './dto/evidencia-entrega.dto';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
+import { ModuleRef } from '@nestjs/core';
+import { NotificacionesService } from '../notificaciones/notificaciones.service';
+import { avisoFotosParaVendedora } from './fotos-despacho-obligatorias';
 import {
   ETAPA_DESPACHO,
   ETAPA_ENTREGA,
@@ -73,6 +76,8 @@ export class EvidenciaEntregaService {
     private despachos: EnvioDespachoService,
     // Solo para compartir las fotos con el cliente; subirlas no lo necesita.
     @Optional() private whatsapp?: WhatsAppService,
+    // Aviso a la vendedora al subir las fotos del paquete (fotos-despacho-obligatorias.ts).
+    @Optional() private moduleRef?: ModuleRef,
   ) {}
 
   /**
@@ -157,6 +162,10 @@ export class EvidenciaEntregaService {
         select: { id: true, url: true },
       });
       creadas.push(fila);
+    }
+
+    if (etapa === ETAPA_DESPACHO && creadas.length > 0) {
+      await this.avisarFotosALaVendedora(comprobanteId, empresaId, creadas.length, usuario.id, quien);
     }
 
     // Marcar entregado es opcional y explícito: subir la foto y dar por
@@ -466,6 +475,68 @@ export class EvidenciaEntregaService {
         contraentrega: Number(f.montoCOD ?? 0) > 0,
       })),
     };
+  }
+
+  /**
+   * Con "Fotos del despacho obligatorias" (opción de la empresa): la vendedora
+   * de la venta se entera de que el almacén ya subió las fotos del paquete. No
+   * se avisa a quien las subió. Un fallo del aviso no tumba la subida.
+   */
+  private async avisarFotosALaVendedora(
+    comprobanteId: number,
+    empresaId: number,
+    fotos: number,
+    subidaPor: number | undefined,
+    quien: string,
+  ): Promise<void> {
+    if (!(comprobanteId > 0)) return;
+    try {
+      const empresa = await this.prisma.empresa.findUnique({
+        where: { id: empresaId },
+        select: { fotosDespachoObligatorias: true },
+      });
+      if (!empresa?.fotosDespachoObligatorias) return;
+      const comp = await this.prisma.comprobante.findFirst({
+        where: { id: comprobanteId, empresaId },
+        select: {
+          serie: true,
+          correlativo: true,
+          usuarioId: true,
+          vendedorCampoId: true,
+          cliente: { select: { nombre: true } },
+          // La nota de venta que salió de un pedido: la vendedora es la del pedido.
+          comprobanteOrigen: { select: { usuarioId: true, vendedorCampoId: true } },
+        },
+      });
+      if (!comp) return;
+      const destinatarios = [
+        ...new Set(
+          [comp.vendedorCampoId ?? comp.usuarioId, comp.comprobanteOrigen?.vendedorCampoId ?? comp.comprobanteOrigen?.usuarioId]
+            .filter((id): id is number => typeof id === 'number' && id > 0 && id !== subidaPor),
+        ),
+      ];
+      if (!destinatarios.length) return;
+      const documento = `${comp.serie}-${String(comp.correlativo).padStart(8, '0')}`;
+      const { titulo, mensaje } = avisoFotosParaVendedora({
+        documento,
+        cliente: comp.cliente?.nombre,
+        fotos,
+        quien: /^usuario #/.test(quien) ? null : quien,
+      });
+      const notificaciones = this.moduleRef?.get(NotificacionesService, { strict: false });
+      for (const usuarioId of destinatarios) {
+        await notificaciones?.crearNotificacion({
+          usuarioId,
+          empresaId,
+          tipo: 'INFO',
+          titulo,
+          mensaje,
+          metaData: { tipo: 'FOTOS_DESPACHO', comprobanteId, fotos } as never,
+        });
+      }
+    } catch (e) {
+      this.logger.warn(`No se pudo avisar las fotos del despacho de ${comprobanteId}: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   private async despachoDeEmpresa(comprobanteId: number, empresaId: number) {

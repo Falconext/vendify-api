@@ -531,6 +531,7 @@ const NOMBRES_CONFIG: Record<string, string> = {
   productoDatosLogisticosPos: 'peso y medidas al elegir producto',
   whatsappBotonesNota: 'botones de WhatsApp en la nota',
   filtrosFechaRapidos: 'filtros rápidos de fecha',
+  fotosDespachoObligatorias: 'fotos del despacho obligatorias',
   urlResenaNegocio: 'enlace de reseñas',
   mensajeResena: 'mensaje de reseña',
   mensajePedidoRecibido: 'mensaje de pedido recibido',

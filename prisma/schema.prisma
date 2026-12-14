@@ -290,6 +290,8 @@ model Empresa {
   whatsappBotonesNota           Boolean                       @default(false)
   // Filtros rápidos de fecha en las listas de ventas: hoy, semana, rango.
   filtrosFechaRapidos           Boolean                       @default(false)
+  /// El almacén sube fotos del paquete antes de marcar enviado un envío por agencia; la vendedora las ve y recibe aviso (PUNTO FERRETERO 10-12).
+  fotosDespachoObligatorias     Boolean                       @default(false)
   // Plantillas de esos botones. Variables: {cliente} {documento} {total}
   // {resena} {negocio}. Null = texto por defecto.
   urlResenaNegocio              String?

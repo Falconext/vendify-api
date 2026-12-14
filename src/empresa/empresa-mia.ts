@@ -92,6 +92,7 @@ const CAMPOS_SOLO_ADMIN = [
   'productoDatosLogisticosPos',
   'whatsappBotonesNota',
   'filtrosFechaRapidos',
+  'fotosDespachoObligatorias',
   'urlResenaNegocio',
   'mensajeResena',
   'mensajePedidoRecibido',

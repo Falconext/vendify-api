@@ -43,6 +43,7 @@ import {
   type PaqueteSugerido,
 } from './paquete-sugerido';
 import { empresaConPesoMedidas, paqueteSinSugerencia } from './envio-peso-medidas';
+import { AVISO_FALTAN_FOTOS, faltanFotosParaDespachar } from './fotos-despacho-obligatorias';
 import {
   direccionDeDomicilio,
   direccionDestinoDomicilio,
@@ -253,13 +254,43 @@ export class EnvioDespachoService {
   }
 
   /** La vendedora con "No cambia el estado del despacho" no lo mueve (estado-despacho-bloqueado.ts). */
-  async asegurarEstadoPermitido(user: any, comprobanteId: number, nuevo?: string | null): Promise<void> {
-    if (!tieneEstadoDespachoBloqueado(user) || !nuevo) return;
+  async asegurarEstadoPermitido(
+    user: any,
+    comprobanteId: number,
+    nuevo?: string | null,
+    /** El courier que trae el cambio (un despacho nuevo todavía no lo tiene guardado). */
+    transportista?: string | null,
+  ): Promise<void> {
+    if (!nuevo) return;
+    const bloqueado = tieneEstadoDespachoBloqueado(user);
+    const empresa = await this.prisma.empresa.findUnique({
+      where: { id: user?.empresaId ?? -1 },
+      select: { fotosDespachoObligatorias: true },
+    });
+    const fotosObligatorias = Boolean(empresa?.fotosDespachoObligatorias);
+    if (!bloqueado && !fotosObligatorias) return;
     const existente = await this.prisma.envioDespacho.findUnique({
       where: { comprobanteId },
-      select: { estado: true },
+      select: {
+        id: true,
+        estado: true,
+        transportista: true,
+        _count: { select: { evidencias: { where: { anuladaEn: null, etapa: 'DESPACHO' } } } },
+      },
     });
-    asegurarPuedeCambiarEstado(user, existente?.estado ?? null, nuevo);
+    if (bloqueado) asegurarPuedeCambiarEstado(user, existente?.estado ?? null, nuevo);
+    // Fotos del despacho obligatorias (fotos-despacho-obligatorias.ts).
+    if (
+      faltanFotosParaDespachar({
+        activa: fotosObligatorias,
+        estadoActual: existente?.estado ?? null,
+        nuevo,
+        transportista: transportista ?? existente?.transportista ?? null,
+        fotos: existente?._count?.evidencias ?? 0,
+      })
+    ) {
+      throw new BadRequestException(AVISO_FALTAN_FOTOS);
+    }
   }
 
   /**

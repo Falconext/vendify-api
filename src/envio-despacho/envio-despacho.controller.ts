@@ -362,7 +362,7 @@ export class EnvioDespachoController {
     @Body() dto: CreateEnvioDespachoDto,
     @User() user: any,
   ) {
-    await this.service.asegurarEstadoPermitido(user, comprobanteId, dto?.estado);
+    await this.service.asegurarEstadoPermitido(user, comprobanteId, dto?.estado, (dto as any)?.transportista);
     return this.service.create(
       comprobanteId,
       user.empresaId,
@@ -387,7 +387,7 @@ export class EnvioDespachoController {
     @Body() dto: CreateEnvioDespachoDto,
     @User() user: any,
   ) {
-    await this.service.asegurarEstadoPermitido(user, comprobanteId, dto?.estado);
+    await this.service.asegurarEstadoPermitido(user, comprobanteId, dto?.estado, (dto as any)?.transportista);
     return this.service.upsert(
       comprobanteId,
       user.empresaId,
@@ -444,7 +444,7 @@ export class EnvioDespachoController {
     @Body() dto: UpdateEnvioDespachoDto,
     @User() user: any,
   ) {
-    await this.service.asegurarEstadoPermitido(user, comprobanteId, dto?.estado);
+    await this.service.asegurarEstadoPermitido(user, comprobanteId, dto?.estado, (dto as any)?.transportista);
     return this.service.update(
       comprobanteId,
       user.empresaId,
