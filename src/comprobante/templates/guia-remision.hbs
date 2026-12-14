@@ -4,16 +4,18 @@
   <meta charset="UTF-8">
   <title>Guía de Remisión</title>
   <style>
-    {{!-- Mismo lenguaje visual que comprobante.hbs (A4 de Factura/Boleta):
-         cabecera logo | empresa | caja de documento, cajas redondeadas de
-         1.5px, tabla gris de ítems, pie legal + QR de SUNAT y franja inferior. --}}
+    {{!-- Formato compacto (GONBAQUI 17-11): con letra de 12 px, una caja por
+         dato y un bloque de "Autorizaciones" vacío, 4 ítems ya ocupaban la hoja
+         y 10 salían en dos. Ahora: letra chica, cajas juntas, el transporte
+         (transportista, vehículo y conductor) en una sola caja y solo con lo
+         que tiene datos. --}}
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
     body {
       font-family: Arial, sans-serif;
-      font-size: 11px;
-      padding: 20px 24px 40px 24px;
-      line-height: 1.4;
+      font-size: 9.5px;
+      padding: 14px 18px 20px 18px;
+      line-height: 1.3;
       color: #111;
       background: #fff;
     }
@@ -23,94 +25,94 @@
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
-      margin-bottom: 18px;
+      margin-bottom: 8px;
     }
-    .logo-empresa { display: flex; align-items: flex-start; flex: 1; }
-    .logo-empresa img { margin-right: 14px; object-fit: contain; object-position: left top; flex-shrink: 0; }
-    .empresa-info h1 { font-weight: bold; font-size: 20px; margin-bottom: 4px; }
-    .empresa-info .linea { line-height: 1.6; font-size: 12px; }
+    .logo-empresa { display: flex; align-items: flex-start; flex: 1; min-width: 0; }
+    .logo-empresa img { margin-right: 10px; object-fit: contain; object-position: left top; flex-shrink: 0; }
+    .empresa-info h1 { font-weight: bold; font-size: 14px; margin-bottom: 2px; }
+    .empresa-info .linea { font-size: 9.5px; line-height: 1.35; }
     .documento {
-      border: 2px solid #000;
-      padding: 12px 18px;
-      text-align: center;
-      min-width: 190px;
-      margin-left: 16px;
-      flex-shrink: 0;
-    }
-    .documento .ruc { font-size: 11px; margin-bottom: 4px; }
-    .documento .tipo { font-size: 15px; font-weight: bold; margin: 2px 0 0 0; line-height: 1.2; }
-    .documento .numero { font-size: 12px; margin-top: 6px; }
-
-    /* ── DATA BOXES ──────────────────────────────────────────── */
-    .data-box {
-      display: flex;
-      gap: 24px;
       border: 1.5px solid #000;
       border-radius: 6px;
-      padding: 12px;
-      margin-bottom: 12px;
+      padding: 6px 12px;
+      text-align: center;
+      min-width: 170px;
+      margin-left: 12px;
+      flex-shrink: 0;
+    }
+    .documento .ruc { font-size: 11px; font-weight: bold; margin-bottom: 2px; }
+    .documento .tipo { font-size: 11px; font-weight: bold; line-height: 1.2; }
+    .documento .numero { font-size: 12px; font-weight: bold; margin-top: 3px; }
+
+    /* ── CAJAS DE DATOS ──────────────────────────────────────── */
+    .data-box {
+      display: flex;
+      gap: 12px;
+      border: 1px solid #555;
+      border-radius: 5px;
+      padding: 5px 8px;
+      margin-bottom: 5px;
     }
     .data-col { flex: 1; min-width: 0; }
-    .data-col.with-divider { border-left: 1px solid #ccc; padding-left: 24px; }
-    .data-title { font-weight: bold; font-size: 11px; margin-bottom: 4px; letter-spacing: .3px; }
-    .data-col table { width: 100%; border-collapse: collapse; font-size: 12px; }
-    .data-col table td { padding: 1.5px 0; vertical-align: top; font-size: inherit; }
-    .data-col table td:first-child { font-weight: bold; white-space: nowrap; width: 125px; }
-    .data-col .texto { font-size: 12px; line-height: 1.5; }
-    .data-col .sub { font-size: 10px; color: #444; }
+    .data-col.with-divider { border-left: 1px solid #ccc; padding-left: 12px; }
+    .data-title { font-weight: bold; font-size: 8.5px; color: #444; margin-bottom: 2px; letter-spacing: .3px; }
+    .data-col table { width: 100%; border-collapse: collapse; }
+    .data-col table td { padding: 0.5px 0; vertical-align: top; }
+    .data-col table td:first-child { font-weight: bold; white-space: nowrap; width: 1%; padding-right: 8px; }
+    .data-col .sub { font-size: 8.5px; color: #444; }
 
-    /* ── PRODUCTS TABLE ──────────────────────────────────────── */
-    .productos-table { width: 100%; border: 1.5px solid #999; border-collapse: collapse; margin-bottom: 16px; font-size: 11px; }
-    .productos-table thead { background-color: #d1d5db; border-bottom: 1px solid #999; }
-    .productos-table th { padding: 6px 5px; font-weight: bold; text-align: center; border-right: 1px solid #9ca3af; font-size: inherit; }
+    /* ── ÍTEMS ──────────────────────────────────────────────── */
+    .productos-table { width: 100%; border: 1px solid #999; border-collapse: collapse; margin-bottom: 6px; }
+    .productos-table thead { background-color: #e5e7eb; }
+    .productos-table th { padding: 3px 4px; font-weight: bold; text-align: center; border-right: 1px solid #bbb; font-size: 9px; }
     .productos-table th:last-child { border-right: none; }
-    .productos-table td { padding: 5px 5px; border-bottom: 1px solid #d1d5db; border-right: 1px solid #d1d5db; font-size: inherit; }
+    .productos-table td { padding: 2px 4px; border-bottom: 1px solid #e5e7eb; border-right: 1px solid #e5e7eb; }
     .productos-table td:last-child { border-right: none; }
-    .col-n    { width: 8%;  text-align: center; }
-    .col-cod  { width: 14%; text-align: center; }
+    .col-n    { width: 5%;  text-align: center; }
+    .col-cod  { width: 11%; text-align: center; }
     .col-desc { text-align: left; }
-    .col-um   { width: 12%; text-align: center; }
-    .col-cant { width: 12%; text-align: center; }
-    .desc-text { white-space: pre-line; line-height: 1.7; }
+    .col-um   { width: 10%; text-align: center; }
+    .col-cant { width: 10%; text-align: center; }
+    .desc-text { white-space: pre-line; }
     .peso-row td { font-weight: bold; text-align: right; background: #f9fafb; }
 
-    /* ── FOOTER SECTION (observaciones + QR) ────────────────── */
+    /* ── PIE: observaciones + QR ─────────────────────────────── */
     .footer-section {
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
-      border: 1px solid #000;
-      border-radius: 6px;
-      padding: 12px;
-      margin-bottom: 16px;
+      gap: 10px;
+      border: 1px solid #555;
+      border-radius: 5px;
+      padding: 6px 8px;
+      margin-bottom: 6px;
     }
-    .observaciones-box { flex: 1; padding-right: 16px; }
-    .obs-title { font-weight: bold; margin-bottom: 4px; font-size: 12px; }
-    .obs-text { font-size: 12px; white-space: pre-line; }
-    .legal-text { font-size: 10px; margin-top: 8px; color: #444; line-height: 1.6; }
+    .observaciones-box { flex: 1; }
+    .obs-title { font-weight: bold; margin-bottom: 1px; }
+    .obs-text { white-space: pre-line; margin-bottom: 4px; }
+    .legal-text { font-size: 8px; color: #444; line-height: 1.4; }
 
     /* QR de SUNAT: URL oficial de consulta que entrega SUNAT en el CDR. */
-    .qr-sunat { width: 150px; flex-shrink: 0; text-align: center; }
-    .qr-sunat img { width: 120px; height: 120px; }
-    .qr-sunat p { font-size: 9px; color: #6b7280; margin-top: 4px; line-height: 1.4; }
+    .qr-sunat { width: 100px; flex-shrink: 0; text-align: center; }
+    .qr-sunat img { width: 84px; height: 84px; }
+    .qr-sunat p { font-size: 7.5px; color: #6b7280; margin-top: 2px; line-height: 1.3; }
     .qr-pendiente {
-      width: 120px; height: 120px; margin: 0 auto;
-      border: 1px dashed #9ca3af; border-radius: 6px;
+      width: 84px; height: 84px; margin: 0 auto;
+      border: 1px dashed #9ca3af; border-radius: 5px;
       display: flex; align-items: center; justify-content: center;
-      font-size: 9px; color: #6b7280; padding: 8px; text-align: center; line-height: 1.4;
+      font-size: 7.5px; color: #6b7280; padding: 4px; text-align: center; line-height: 1.3;
     }
 
-    /* ── BOTTOM STRIP ────────────────────────────────────────── */
     .footer-bottom {
-      border-top: 1px solid #bbb;
-      padding-top: 6px;
       display: flex;
       justify-content: space-between;
       align-items: flex-end;
+      font-size: 7.5px;
+      color: #6b7280;
     }
-    .footer-bottom .usuario-label { font-size: 9px; color: #6b7280; font-family: monospace; }
-    .footer-bottom .marca-label { font-size: 9px; color: #6b7280; text-align: right; }
-    .footer-bottom .marca-label .marca-name { font-weight: bold; font-style: italic; }
+    .footer-bottom .usuario-label { font-family: monospace; }
+    .footer-bottom .marca-label { text-align: right; }
+    .footer-bottom .marca-name { font-weight: bold; font-style: italic; }
   </style>
 </head>
 <body>
@@ -118,20 +120,19 @@
   <!-- ── HEADER: Logo | Empresa | Documento ─────────────────── -->
   <div class="header">
     <div class="logo-empresa">
-      {{#if logo}}<img src="{{logo}}" alt="logo" style="width: 150px; height: 150px;">{{/if}}
+      {{#if logo}}<img src="{{logo}}" alt="logo" style="width: 80px; height: 80px;">{{/if}}
       <div class="empresa-info">
         <h1>{{razonSocial}}</h1>
         <div class="linea">{{direccion}}</div>
         {{#if rubro}}<div class="linea">{{rubro}}</div>{{/if}}
-        {{#if nombreComercial}}{{#unless (eq nombreComercial razonSocial)}}<div class="linea">{{nombreComercial}}</div>{{/unless}}{{/if}}
-        {{#if celular}}<div class="linea">CELULAR: {{celular}}</div>{{/if}}
-        {{#if email}}<div class="linea">EMAIL: {{email}}</div>{{/if}}
+        {{#if nombreComercial}}{{#unless (eq nombreComercial razonSocial)}}<div class="linea">NOMBRE COMERCIAL: {{nombreComercial}}</div>{{/unless}}{{/if}}
+        <div class="linea">{{#if celular}}CELULAR: {{celular}}{{/if}}{{#if email}}{{#if celular}} &nbsp;·&nbsp; {{/if}}EMAIL: {{email}}{{/if}}</div>
         {{#if paginaWeb}}<div class="linea">WEB: {{paginaWeb}}</div>{{/if}}
       </div>
     </div>
     <div class="documento">
-      <div class="ruc">RUC: {{ruc}}</div>
-      <div class="tipo">GUÍA DE REMISIÓN<br>ELECTRÓNICA<br>{{tituloGuia}}</div>
+      <div class="ruc">R.U.C. {{ruc}}</div>
+      <div class="tipo">GUÍA DE REMISIÓN ELECTRÓNICA<br>{{tituloGuia}}</div>
       <div class="numero">{{serie}}-{{correlativo}}</div>
     </div>
   </div>
@@ -153,13 +154,13 @@
     <div class="data-col with-divider">
       <div class="data-title">DATOS DEL TRASLADO</div>
       <table>
-        <tr><td>FECHA EMISIÓN:</td><td>{{fechaEmision}}</td></tr>
-        <tr><td>INICIO TRASLADO:</td><td>{{fechaTraslado}}</td></tr>
-        {{#if fechaEntregaBienes}}<tr><td>ENTREGA AL TRANSPORTISTA:</td><td>{{fechaEntregaBienes}}</td></tr>{{/if}}
+        <tr><td>EMISIÓN:</td><td>{{fechaEmision}} &nbsp;·&nbsp; <b>INICIO TRASLADO:</b> {{fechaTraslado}}</td></tr>
+        {{#if fechaEntregaBienes}}<tr><td>ENTREGA AL TRANSP.:</td><td>{{fechaEntregaBienes}}</td></tr>{{/if}}
         <tr><td>MOTIVO:</td><td>{{motivoTraslado}}</td></tr>
-        <tr><td>MODALIDAD:</td><td>{{modalidadTraslado}}</td></tr>
-        <tr><td>PESO BRUTO:</td><td>{{pesoTotal}} {{unidadPeso}}</td></tr>
-        {{#if numeroBultos}}<tr><td>N° BULTOS:</td><td>{{numeroBultos}}</td></tr>{{/if}}
+        <tr><td>PESO BRUTO:</td><td>{{pesoTotal}} {{unidadPeso}}{{#if numeroBultos}} &nbsp;·&nbsp; <b>BULTOS:</b> {{numeroBultos}}{{/if}}</td></tr>
+        {{#each documentosRelacionados}}
+        <tr><td>{{this.etiqueta}}:</td><td>N° {{this.numero}}{{#if this.emisor}} &nbsp;·&nbsp; RUC {{this.emisor}}{{/if}}</td></tr>
+        {{/each}}
       </table>
     </div>
   </div>
@@ -168,106 +169,48 @@
   <div class="data-box">
     <div class="data-col">
       <div class="data-title">PUNTO DE PARTIDA</div>
-      <div class="texto">{{partidaDireccion}}</div>
-      {{#if partidaUbigeo}}<div class="sub">UBIGEO: {{partidaUbigeo}}</div>{{/if}}
+      <div>{{partidaDireccion}}{{#if partidaUbigeo}} <span class="sub">(UBIGEO {{partidaUbigeo}})</span>{{/if}}</div>
     </div>
     <div class="data-col with-divider">
       <div class="data-title">PUNTO DE LLEGADA</div>
-      <div class="texto">{{llegadaDireccion}}</div>
-      {{#if llegadaUbigeo}}<div class="sub">UBIGEO: {{llegadaUbigeo}}</div>{{/if}}
+      <div>{{llegadaDireccion}}{{#if llegadaUbigeo}} <span class="sub">(UBIGEO {{llegadaUbigeo}})</span>{{/if}}</div>
     </div>
   </div>
 
-  <!-- ── TRANSPORTE ──────────────────────────────────────────── -->
-  {{#if esTransportePublico}}
+  <!-- ── TRANSPORTE: una sola caja con lo que tenga datos ────── -->
   <div class="data-box">
     <div class="data-col">
-      <div class="data-title">TRANSPORTISTA</div>
+      <div class="data-title">TRANSPORTE</div>
       <table>
-        <tr><td>RAZÓN SOCIAL:</td><td>{{transportistaRazonSocial}}</td></tr>
+        <tr><td>MODALIDAD:</td><td>{{modalidadTraslado}}{{#if esVehiculoM1oL}} · VEHÍCULO CATEGORÍA M1 O L{{/if}}</td></tr>
+        {{#if esTransportePublico}}
+        <tr><td>TRANSPORTISTA:</td><td>{{transportistaRazonSocial}}</td></tr>
         <tr><td>RUC:</td><td>{{transportistaRuc}}</td></tr>
-      </table>
-    </div>
-    <div class="data-col with-divider">
-      <div class="data-title">AUTORIZACIONES</div>
-      <table>
-        {{#if transportistaMTC}}<tr><td>N° REGISTRO MTC:</td><td>{{transportistaMTC}}</td></tr>{{/if}}
+        {{#if transportistaMTC}}<tr><td>REGISTRO MTC:</td><td>{{transportistaMTC}}</td></tr>{{/if}}
+        {{/if}}
         {{#if vehiculoNroAutorizacion}}<tr><td>AUT. ESPECIAL:</td><td>{{vehiculoNroAutorizacion}}{{#if vehiculoEntidadEmisora}} &nbsp;·&nbsp; {{vehiculoEntidadEmisora}}{{/if}}</td></tr>{{/if}}
+        {{#if transbordoProgramado}}<tr><td>TRANSBORDO PROGRAMADO:</td><td>SÍ</td></tr>{{/if}}
+        {{#if retornoVehiculoVacio}}<tr><td>RETORNO VEHÍCULO VACÍO:</td><td>SÍ</td></tr>{{/if}}
+        {{#if retornoEnvasesVacios}}<tr><td>RETORNO ENVASES VACÍOS:</td><td>SÍ</td></tr>{{/if}}
       </table>
     </div>
-  </div>
-  {{/if}}
-
-  {{#if esVehiculoM1oL}}
-  <div class="data-box">
-    <div class="data-col">
-      <div class="data-title">MODALIDAD</div>
-      <table>
-        <tr><td>TRASLADO:</td><td>EN VEHÍCULO DE CATEGORÍA M1 O L</td></tr>
-      </table>
-    </div>
-  </div>
-  {{/if}}
-
-  {{!-- Vehículo y conductor en dos columnas, como partida/llegada: antes iban
-        apilados en una sola y la guía se estiraba de más. --}}
-  {{#if mostrarVehiculoConductor}}
-  <div class="data-box">
-    <div class="data-col">
-      <div class="data-title">VEHÍCULO</div>
-      <table>
-        <tr><td>PLACA:</td><td>{{vehiculoPlaca}}</td></tr>
-        {{#if vehiculoAutorizacion}}<tr><td>TUCE / HAB. VEH.:</td><td>{{vehiculoAutorizacion}}</td></tr>{{/if}}
-        {{#unless esTransportePublico}}{{#if vehiculoNroAutorizacion}}<tr><td>AUT. ESPECIAL:</td><td>{{vehiculoNroAutorizacion}}{{#if vehiculoEntidadEmisora}} &nbsp;·&nbsp; {{vehiculoEntidadEmisora}}{{/if}}</td></tr>{{/if}}{{/unless}}
-        {{#each vehiculosSecundarios}}
-        <tr><td>SECUNDARIO {{this.orden}}:</td><td>{{this.placa}}{{#if this.tuce}} &nbsp;·&nbsp; TUCE {{this.tuce}}{{/if}}</td></tr>
-        {{/each}}
-      </table>
-    </div>
+    {{#if mostrarVehiculoConductor}}
     <div class="data-col with-divider">
-      <div class="data-title">CONDUCTOR</div>
+      <div class="data-title">VEHÍCULO Y CONDUCTOR</div>
       <table>
-        <tr><td>NOMBRE:</td><td>{{conductorNombre}}</td></tr>
-        {{#if conductorNumDoc}}<tr><td>DOCUMENTO:</td><td>{{conductorNumDoc}}</td></tr>{{/if}}
-        <tr><td>LICENCIA:</td><td>{{conductorLicencia}}</td></tr>
+        <tr><td>PLACA:</td><td>{{vehiculoPlaca}}{{#if vehiculoAutorizacion}} &nbsp;·&nbsp; <b>TUCE:</b> {{vehiculoAutorizacion}}{{/if}}</td></tr>
+        {{#each vehiculosSecundarios}}
+        <tr><td>PLACA {{this.orden}}:</td><td>{{this.placa}}{{#if this.tuce}} &nbsp;·&nbsp; TUCE {{this.tuce}}{{/if}}</td></tr>
+        {{/each}}
+        <tr><td>CONDUCTOR:</td><td>{{conductorNombre}}{{#if conductorNumDoc}} &nbsp;·&nbsp; DOC. {{conductorNumDoc}}{{/if}}</td></tr>
+        {{#if conductorLicencia}}<tr><td>LICENCIA:</td><td>{{conductorLicencia}}</td></tr>{{/if}}
         {{#each conductoresSecundarios}}
-        <tr><td>SECUNDARIO {{this.orden}}:</td><td>{{this.nombre}}{{#if this.numDoc}} &nbsp;·&nbsp; {{this.numDoc}}{{/if}}{{#if this.licencia}} &nbsp;·&nbsp; LIC. {{this.licencia}}{{/if}}</td></tr>
+        <tr><td>CONDUCTOR {{this.orden}}:</td><td>{{this.nombre}}{{#if this.numDoc}} &nbsp;·&nbsp; {{this.numDoc}}{{/if}}{{#if this.licencia}} &nbsp;·&nbsp; LIC. {{this.licencia}}{{/if}}</td></tr>
         {{/each}}
       </table>
     </div>
+    {{/if}}
   </div>
-  {{/if}}
-
-  <!-- ── Docs. del traslado e indicadores ───────────────────── -->
-  {{#if documentosRelacionados.length}}
-  <div class="data-box">
-    <div class="data-col">
-      <div class="data-title">DOCUMENTOS RELACIONADOS</div>
-      <table>
-        {{#each documentosRelacionados}}
-        <tr>
-          <td>{{this.etiqueta}}:</td>
-          <td>N° {{this.numero}}{{#if this.emisor}} &nbsp;·&nbsp; RUC {{this.emisor}}{{/if}}</td>
-        </tr>
-        {{/each}}
-      </table>
-    </div>
-  </div>
-  {{/if}}
-
-  {{#if hayIndicadores}}
-  <div class="data-box">
-    <div class="data-col">
-      <div class="data-title">INDICADORES DEL TRASLADO</div>
-      <table>
-        {{#if transbordoProgramado}}<tr><td>TRANSBORDO PROGRAMADO:&nbsp;</td><td>SÍ</td></tr>{{/if}}
-        {{#if retornoVehiculoVacio}}<tr><td>RETORNO DE VEHÍCULO VACÍO:&nbsp;</td><td>SÍ</td></tr>{{/if}}
-        {{#if retornoEnvasesVacios}}<tr><td>RETORNO CON ENVASES VACÍOS:&nbsp;</td><td>SÍ</td></tr>{{/if}}
-        {{#if vehiculoM1oL}}<tr><td>VEHÍCULO CATEGORÍA M1 O L:&nbsp;</td><td>SÍ</td></tr>{{/if}}
-      </table>
-    </div>
-  </div>
-  {{/if}}
 
   <!-- ── ITEMS ───────────────────────────────────────────────── -->
   <table class="productos-table">
@@ -303,33 +246,27 @@
       <div class="obs-title">OBSERVACIONES:</div>
       <div class="obs-text">{{observaciones}}</div>
       {{/if}}
-      {{!-- Los indicadores del traslado salen arriba, en su propio bloque con
-            etiqueta; antes se repetían aquí sueltos dentro de observaciones. --}}
       <div class="legal-text">
-        Representación impresa de la Guía de Remisión Electrónica {{tituloGuia}}.<br>
-        Emitida a través de un Proveedor de Servicios Electrónicos autorizado por SUNAT.<br>
+        Representación impresa de la Guía de Remisión Electrónica {{tituloGuia}}.
+        Emitida a través de un Proveedor de Servicios Electrónicos autorizado por SUNAT.
         Para sustentar el traslado basta exhibir el código QR o indicar el RUC, serie y número de la guía.
       </div>
     </div>
     <div class="qr-sunat">
       {{#if qrCode}}
       <img src="{{qrCode}}" alt="QR SUNAT">
-      <p>Escanea para verificar la guía en SUNAT</p>
+      <p>Escanea para verificar en SUNAT</p>
       {{else}}
-      <div class="qr-pendiente">El código QR de SUNAT se genera cuando la guía es aceptada</div>
+      <div class="qr-pendiente">El QR de SUNAT sale cuando la guía es aceptada</div>
       <p>Estado: {{estadoSunat}}</p>
       {{/if}}
     </div>
   </div>
 
-  <!-- ── BOTTOM STRIP ───────────────────────────────────────── -->
   <div class="footer-bottom">
     <div class="usuario-label">USUARIO: {{usuario}} {{fechaImpresion}}</div>
     {{#unless ocultarMarcaSistema}}
-    <div class="marca-label">
-      <span class="marca-name">{{sistemaNombre}} ™</span>
-      {{#if mostrarWebSistema}}<br>Guía emitida a través de {{sistemaWeb}}{{/if}}
-    </div>
+    <div class="marca-label"><span class="marca-name">{{sistemaNombre}} ™</span>{{#if mostrarWebSistema}} · Guía emitida a través de {{sistemaWeb}}{{/if}}</div>
     {{/unless}}
   </div>
 

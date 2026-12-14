@@ -50,7 +50,7 @@ const datos = (extra: Record<string, any> = {}) => ({
 describe('PDF de la guía · vehículo y conductor en transporte público', () => {
   it('con transporte público imprime el transportista Y el vehículo con su conductor', () => {
     const html = plantilla(datos({ mostrarVehiculoConductor: true }));
-    expect(html).toContain('>TRANSPORTISTA<');
+    expect(html).toContain('TRANSPORTISTA:');
     expect(html).toContain('MOROCCO MAMANI TRANSPORTES S.A.C.');
     expect(html).toContain('1598621CNG');
     // Lo que antes se perdía:
@@ -77,21 +77,21 @@ describe('PDF de la guía · vehículo y conductor en transporte público', () =
         modalidadTraslado: 'TRANSPORTE PRIVADO',
       }),
     );
-    expect(html).toContain('>VEHÍCULO<');
-    expect(html).toContain('>CONDUCTOR<');
+    expect(html).toContain('>VEHÍCULO Y CONDUCTOR<');
     // La placa aparece una sola vez.
     expect(html.match(/V8C859/g)).toHaveLength(1);
     // Sin transporte público no hay recuadro de transportista.
-    expect(html).not.toContain('>TRANSPORTISTA<');
+    expect(html).not.toContain('TRANSPORTISTA:');
   });
 
-  it('vehículo y conductor van en columnas separadas, no apilados', () => {
+  it('el transporte va en una sola caja y sin bloque de Autorizaciones (GONBAQUI 17-11)', () => {
     const html = plantilla(datos({ mostrarVehiculoConductor: true }));
-    const posVehiculo = html.indexOf('>VEHÍCULO<');
-    const posConductor = html.indexOf('>CONDUCTOR<');
-    expect(posVehiculo).toBeGreaterThan(-1);
-    expect(posConductor).toBeGreaterThan(posVehiculo);
-    // La columna del conductor lleva el divisor que la separa de la del vehículo.
-    expect(html.slice(posVehiculo, posConductor)).toContain('with-divider');
+    expect(html).not.toContain('AUTORIZACIONES');
+    const caja = html.slice(html.indexOf('>TRANSPORTE<'), html.indexOf('productos-table">'));
+    expect(caja).toContain('MOROCCO MAMANI TRANSPORTES S.A.C.');
+    expect(caja).toContain('V8C859');
+    expect(caja).toContain('TAMAYO CUSSI ALEJANDRO');
+    // El MTC sigue saliendo, ahora como fila del transporte.
+    expect(caja).toContain('1598621CNG');
   });
 });

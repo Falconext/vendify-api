@@ -56,15 +56,15 @@ describe('PDF de la guía · documentos relacionados, TUCE e indicadores', () =>
         ],
       }),
     );
-    expect(html).toContain('DOCUMENTOS RELACIONADOS');
-    expect(html).toContain('Factura');
+    // Va como una fila más de DATOS DEL TRASLADO (formato compacto, GONBAQUI 17-11).
+    expect(html).toContain('<td>Factura:</td>');
     expect(html).toContain('F001-00008055');
     expect(html).toContain('20609850443');
   });
 
-  it('sin documentos relacionados no aparece el bloque', () => {
+  it('sin documentos relacionados no aparece ninguna fila', () => {
     const html = plantilla(datosBase());
-    expect(html).not.toContain('DOCUMENTOS RELACIONADOS');
+    expect(html).not.toMatch(/<td>N° /);
   });
 
   it('un documento sin emisor no imprime "RUC"', () => {
@@ -83,13 +83,12 @@ describe('PDF de la guía · documentos relacionados, TUCE e indicadores', () =>
     const html = plantilla(
       datosBase({ vehiculoAutorizacion: '15M23028581E', mostrarVehiculoConductor: true }),
     );
-    expect(html).toContain('TUCE / HAB. VEH.');
-    expect(html).toContain('15M23028581E');
+    expect(html).toContain('<b>TUCE:</b> 15M23028581E');
   });
 
   it('sin TUCE no se imprime esa fila', () => {
     const html = plantilla(datosBase({ mostrarVehiculoConductor: true }));
-    expect(html).not.toContain('TUCE / HAB. VEH.');
+    expect(html).not.toContain('TUCE:');
   });
 
   it('imprime solo los indicadores encendidos', () => {
@@ -102,15 +101,14 @@ describe('PDF de la guía · documentos relacionados, TUCE e indicadores', () =>
         vehiculoM1oL: false,
       }),
     );
-    expect(html).toContain('INDICADORES DEL TRASLADO');
     expect(html).toContain('TRANSBORDO PROGRAMADO');
-    expect(html).toContain('RETORNO CON ENVASES VACÍOS');
-    expect(html).not.toContain('RETORNO DE VEHÍCULO VACÍO');
+    expect(html).toContain('RETORNO ENVASES VACÍOS');
+    expect(html).not.toContain('RETORNO VEHÍCULO VACÍO');
     expect(html).not.toContain('VEHÍCULO CATEGORÍA M1 O L');
   });
 
-  it('sin ningún indicador el bloque no sale', () => {
+  it('sin ningún indicador no sale ninguna fila', () => {
     const html = plantilla(datosBase({ hayIndicadores: false }));
-    expect(html).not.toContain('INDICADORES DEL TRASLADO');
+    expect(html).not.toMatch(/TRANSBORDO|RETORNO/);
   });
 });
