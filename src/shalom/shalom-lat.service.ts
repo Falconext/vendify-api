@@ -430,6 +430,10 @@ export class ShalomLatService {
       try {
         return await this.mathyu.trackShalom(orderNumber, orderCode);
       } catch (e: any) {
+        // Un 4xx de Mathyu es una respuesta (guía no encontrada, código mal), no una caída.
+        if (e?.mathyuStatus != null && !e?.courierCaido) {
+          throw new BadRequestException(e?.message || 'Shalom no encontró la guía. Verifica el N° de orden y el código.');
+        }
         this.logger.warn(`Mathyu no respondió /track ${orderNumber} (${e?.message}); se intenta con .lat`);
       }
     }

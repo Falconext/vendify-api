@@ -151,6 +151,42 @@ export function trackingShalomDesdeMathyu(raw: MathyuTracking) {
   return { success: true, search, statuses, order: search.data, ose_id: null, respaldo: 'mathyu' as const };
 }
 
+/** Sede de Olva desde la que sale el envío (`GET /olva/shipments/origins`, 23 el 20-11). */
+export interface MathyuSedeOlva {
+  id: string;
+  name: string;
+  address?: string;
+  ubigeo: string;
+  department: string;
+  province: string;
+  district: string;
+  payments: string[];
+}
+
+/** Cuerpo de `POST /olva/shipments` (registro público de preventa, sin cuenta Olva). */
+export interface GuiaOlvaInput {
+  origin: string;
+  payment: 'store' | 'destination' | 'pagoefectivo';
+  sender: { documentType: 'ruc' | 'dni'; document: string; firstNames: string; lastName?: string; phone?: string; email?: string };
+  recipient: { documentType: 'ruc' | 'dni'; document: string; firstNames: string; lastName?: string; phone: string; email?: string };
+  destination: { type: 'store'; officeId: string };
+  package: { weightKg: number; lengthCm: number; widthCm: number; heightCm: number; categoryId: number; declaredValue: number };
+}
+
+/** Respuesta real (preventa 202600808103, 20-11). El rastreo arranca cuando Olva recibe el paquete en la sede. */
+export interface GuiaOlvaCreada {
+  orderNumber: string;
+  tracking?: { orderNumber: string; orderCode: string } | null;
+  cartId: string;
+  payment?: string;
+  total?: number;
+  currency?: string;
+  pin?: string | null;
+  origin?: { id: string; name: string };
+  destination?: { type: string; name: string; ubigeo?: string };
+  label?: string;
+}
+
 export class MathyuClient {
   private readonly logger = new Logger(MathyuClient.name);
   /** Correo de la cuenta Shalom Pro que Mathyu tiene conectada ahora (null = no se sabe). */
@@ -287,5 +323,29 @@ export class MathyuClient {
   /** Rastreo Olva en crudo: misma forma que .lat ({ status, events[], deliveredAt… }). */
   trackOlvaCrudo(orderNumber: string, orderCode?: string): Promise<any> {
     return this.json<any>('olva', 'POST', '/olva/track', { orderNumber, ...(orderCode ? { orderCode } : {}) });
+  }
+
+  // ─── Olva: envíos (preventa pública) ───────────────────────────────────────
+
+  private sedesOlvaCache: { lista: MathyuSedeOlva[]; en: number } | null = null;
+
+  /** Sedes de origen de Olva, cacheadas 12 h. */
+  async sedesOlva(): Promise<MathyuSedeOlva[]> {
+    if (this.sedesOlvaCache && Date.now() - this.sedesOlvaCache.en < 12 * 3_600_000) return this.sedesOlvaCache.lista;
+    const raw = await this.json<any>('olva', 'GET', '/olva/shipments/origins');
+    const lista: MathyuSedeOlva[] = Array.isArray(raw) ? raw : (raw?.data ?? []);
+    this.sedesOlvaCache = { lista, en: Date.now() };
+    return lista;
+  }
+
+  /** Registra la preventa en Olva (tomó 14 s en la prueba). */
+  crearGuiaOlva(input: GuiaOlvaInput): Promise<GuiaOlvaCreada> {
+    return this.json<GuiaOlvaCreada>('olva', 'POST', '/olva/shipments', input, TIMEOUT_GUIA_MATHYU_MS);
+  }
+
+  /** Rótulo oficial de Olva (PDF) de una preventa. */
+  async labelOlva(cartId: string): Promise<{ buffer: Buffer; contentType: string }> {
+    const res = await this.request('olva', 'GET', `/olva/shipments/${encodeURIComponent(cartId)}/label`, undefined, TIMEOUT_GUIA_MATHYU_MS);
+    return { buffer: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get('content-type') || 'application/pdf' };
   }
 }

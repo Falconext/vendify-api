@@ -4,12 +4,14 @@ import {
   Get,
   HttpCode,
   Param,
+  Res,
   ParseIntPipe,
   Patch,
   Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { Response } from 'express';
 import { OlvaService } from './olva.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { User } from '../common/decorators/user.decorator';
@@ -129,5 +131,18 @@ export class OlvaController {
       user.empresaId,
       dto,
     );
+  }
+
+  /** Rótulo oficial de Olva (PDF) de una guía registrada por Mathyu. */
+  @Get('label/:comprobanteId')
+  async label(
+    @Param('comprobanteId', ParseIntPipe) comprobanteId: number,
+    @User() user: any,
+    @Res() res: Response,
+  ) {
+    const { buffer, contentType } = await this.service.rotuloOficial(comprobanteId, user.empresaId);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `inline; filename="rotulo-olva-${comprobanteId}.pdf"`);
+    res.send(buffer);
   }
 }

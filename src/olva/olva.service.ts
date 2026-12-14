@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ForbiddenException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -9,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { createHash } from 'crypto';
 import { OlvaAgencia, OlvaApiService } from './olva-api.service';
 import { armarEnvioOlva, celularOlva, tallaOlvaParaPeso } from './armar-envio';
+import { armarEnvioOlvaMathyu, nroOrdenDesdeMathyu, sedeOrigenMathyu } from './armar-envio-mathyu';
 import {
   derivarEstadoOlva,
   extraerGuiaOlva,
@@ -185,6 +187,23 @@ export class OlvaService {
 
   // ─── Rastreo con caché ─────────────────────────────────────────────────────
 
+  /** Rótulo oficial de Olva (PDF) de una guía registrada por Mathyu. */
+  async rotuloOficial(comprobanteId: number, empresaId: number): Promise<{ buffer: Buffer; contentType: string }> {
+    const envio = await this.prisma.envioDespacho.findFirst({
+      where: { comprobanteId, comprobante: { empresaId } },
+      select: { olvaRespuestaJson: true, nroOrden: true },
+    });
+    const cartId = (envio?.olvaRespuestaJson as any)?.cartId;
+    if (!cartId || !this.api.mathyuActivo) {
+      throw new BadRequestException('Este despacho no tiene un rótulo oficial de Olva. Usa el rótulo del sistema.');
+    }
+    try {
+      return await this.api.mathyuCliente.labelOlva(String(cartId));
+    } catch (e: any) {
+      throw new BadRequestException(`No se pudo obtener el rótulo de Olva: ${e?.message ?? 'sin respuesta'}`);
+    }
+  }
+
   /** Busca el EnvioDespacho asociado a una guía Olva. */
   private async buscarEnvio(
     trackingNumber: string,
@@ -345,7 +364,8 @@ export class OlvaService {
         'Tu plan no incluye la creación de guías en Olva. Consulta con tu asesor para habilitarla.',
       );
     }
-    if (!this.api.configurado) {
+    // Con Mathyu activo no hace falta la key de .lat para registrar envíos.
+    if (!this.api.configurado && !this.api.mathyuActivo) {
       throw new BadRequestException(
         'La API de Olva no está configurada. Contacta al administrador.',
       );
@@ -529,6 +549,82 @@ export class OlvaService {
       select: { email: true },
     });
 
+    const valorDeclarado = Number(dto.valorDeclarado ?? envio.comprobante?.mtoImpVenta ?? 0);
+
+    // ── Mathyu primero (intermediario principal desde el 20-11) ─────────────
+    // Registra la preventa pública de Olva: devuelve N° de guía (número-año),
+    // clave (pin), precio y el rótulo oficial. Olva recién la rastrea cuando
+    // el negocio deja el paquete en la sede de origen. Si Mathyu rechaza los
+    // datos (400, p. ej. RUC no activo en SUNAT) se avisa tal cual y NO se
+    // reintenta por .lat; si no responde, la guía queda pendiente.
+    if (this.api.mathyuActivo) {
+      const mathyu = this.api.mathyuCliente;
+      let sedeOrigen: Awaited<ReturnType<typeof mathyu.sedesOlva>>[number] | null = null;
+      try {
+        sedeOrigen = sedeOrigenMathyu(
+          await mathyu.sedesOlva(),
+          origen.ubigeo || empresa.olvaAgenciaOrigenUbigeo,
+        );
+      } catch (e: any) {
+        this.logger.warn(`Mathyu no respondió las sedes de Olva (${e?.message}); se intenta con .lat`);
+      }
+      if (sedeOrigen) {
+        try {
+          const creada = await mathyu.crearGuiaOlva(
+            armarEnvioOlvaMathyu({
+              sedeOrigenId: sedeOrigen.id,
+              ruc: empresa.ruc,
+              razonSocial: empresa.razonSocial,
+              celularRemitente: empresa.whatsappTienda,
+              correoRemitente: dueno?.email,
+              documentoDestinatario: documento,
+              nombreDestinatario: nombre,
+              celularDestinatario: celular,
+              correoDestinatario: cliente?.email,
+              agenciaDestino: agenciaDestino.codigo,
+              talla,
+              contenido,
+              valorDeclarado,
+            }),
+          );
+          const nroOrden = nroOrdenDesdeMathyu(creada);
+          if (!nroOrden) {
+            this.logger.warn(`Mathyu registró la preventa Olva del comprobante ${comprobanteId} sin N° de guía: ${JSON.stringify(creada).slice(0, 400)}`);
+          }
+          const actualizado = await this.prisma.envioDespacho.update({
+            where: { id: envio.id },
+            data: {
+              ...(nroOrden ? { nroOrden, codigoGuia: nroOrden } : {}),
+              olvaAgenciaDestinoCodigo: agenciaDestino.codigo,
+              ...(/^\d{4}$/.test(String(creada.pin ?? '')) ? { claveEnvio: String(creada.pin) } : {}),
+              olvaRespuestaJson: { proveedor: 'mathyu', ...creada } as any,
+              olvaGuiaCreadaEn: new Date(),
+              pesoKg,
+            },
+            select: { id: true, nroOrden: true, codigoGuia: true, claveEnvio: true, olvaAgenciaDestinoCodigo: true, olvaGuiaCreadaEn: true },
+          });
+          this.logger.log(`Guía Olva ${nroOrden ?? creada.orderNumber} registrada por Mathyu para el comprobante ${comprobanteId} (sede ${sedeOrigen.name})`);
+          return {
+            ...actualizado,
+            respuesta: creada,
+            proveedor: 'mathyu',
+            sedeOrigen: { id: sedeOrigen.id, nombre: sedeOrigen.name, direccion: sedeOrigen.address ?? null },
+            aviso: `Lleva el paquete a la sede Olva ${sedeOrigen.name}${sedeOrigen.address ? ` (${sedeOrigen.address})` : ''}. El rastreo se activa cuando Olva lo reciba.`,
+          };
+        } catch (error: any) {
+          if (error instanceof HttpException) throw error;
+          if (error?.courierCaido || error?.mathyuStatus == null) {
+            this.logger.warn(`Mathyu no respondió al registrar la guía Olva del comprobante ${comprobanteId}: ${error?.message}`);
+            throw excepcionCaida('OLVA', 'La guía quedó pendiente y se reintenta sola.');
+          }
+          this.logger.error(`Mathyu rechazó la guía Olva del comprobante ${comprobanteId}: ${error?.message}`);
+          throw new BadRequestException(`Olva rechazó el envío: ${error?.message}`);
+        }
+      } else {
+        this.logger.warn(`Sin sede Olva de Mathyu para el ubigeo ${origen.ubigeo || empresa.olvaAgenciaOrigenUbigeo} (empresa ${empresa.id}); se intenta con .lat`);
+      }
+    }
+
     const cuerpo = armarEnvioOlva({
       ruc: empresa.ruc,
       razonSocial: empresa.razonSocial,
@@ -543,9 +639,7 @@ export class OlvaService {
       agenciaDestino: agenciaDestino.codigo,
       talla,
       contenido,
-      valorDeclarado: Number(
-        dto.valorDeclarado ?? envio.comprobante?.mtoImpVenta ?? 0,
-      ),
+      valorDeclarado,
       clave: envio.claveEnvio,
     });
 

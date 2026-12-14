@@ -111,8 +111,12 @@ export class OlvaApiService {
 
   /** Mathyu primero para agencias y rastreo (mathyu.client.ts); .lat de respaldo y para crear envíos. */
   private readonly mathyu = new MathyuClient();
-  private get mathyuActivo(): boolean {
+  get mathyuActivo(): boolean {
     return this.mathyu.activoPara('olva');
+  }
+  /** El intermediario principal (Mathyu), para registrar envíos y bajar el rótulo desde OlvaService. */
+  get mathyuCliente(): MathyuClient {
+    return this.mathyu;
   }
 
   /** Sondeo para el aviso del panel (sondeo-courier.ts). */
@@ -435,6 +439,14 @@ export class OlvaApiService {
         const data = await this.mathyu.trackOlvaCrudo(trackingNumber, opts.year);
         return { success: true, data, respaldo: 'mathyu' };
       } catch (e: any) {
+        // Un 4xx de Mathyu es una respuesta ("no se encontró la guía"), no una
+        // caída: se avisa tal cual. Una preventa recién registrada no existe en
+        // el rastreo de Olva hasta que el negocio deja el paquete en la sede.
+        if (e?.mathyuStatus != null && !e?.courierCaido) {
+          throw new BadRequestException(
+            `${e?.message || 'Olva no encontró la guía.'} Si la guía es nueva, el rastreo se activa cuando Olva reciba el paquete.`,
+          );
+        }
         this.logger.warn(`Mathyu no respondió Olva /track ${trackingNumber} (${e?.message}); se intenta con .lat`);
       }
     }
