@@ -54,6 +54,7 @@ export interface ConfigStockTienda {
   tiendaStockModo?: ModoStockTienda | null;
   tiendaSedeId?: number | null;
   tiendaSedesIds?: number[] | null;
+  tiendaOcultarAgotados?: boolean | null;
 }
 
 export interface ContextoStockTienda {
@@ -77,6 +78,11 @@ export interface ContextoStockTienda {
    * Surco"). El cliente no puede cambiar de sede, pero sí ir o preguntar.
    */
   sedesOtras?: SedeTienda[];
+  /**
+   * El catálogo no lista lo agotado (Empresa.tiendaOcultarAgotados). Solo el
+   * catálogo: la ficha por enlace y el pedido siguen sus reglas de siempre.
+   */
+  ocultarAgotados?: boolean;
 }
 
 /** Lo que la tienda muestra de un producto. */
@@ -148,6 +154,7 @@ export function resolverContextoStock(
     modo,
     sedesActivas: activas,
     sinFilaUsaStockGlobal: activas.length <= 1,
+    ocultarAgotados: config.tiendaOcultarAgotados === true,
   };
   if (!activas.length) {
     return {
@@ -407,6 +414,57 @@ export class StockTienda {
       if (ids.length) condiciones.push({ id: { notIn: ids } });
     }
     return { AND: condiciones };
+  }
+
+  /**
+   * Con "ocultar agotados": solo lo que tiene stock en las sedes de la tienda
+   * (en TODAS, la suma). Un producto con variantes queda si alguna tiene. Los
+   * servicios (y los digitales, que pasan a servicio) y la preventa no llevan
+   * stock: se listan siempre.
+   */
+  async filtroConStock(
+    ctx: ContextoStockTienda,
+  ): Promise<Prisma.ProductoWhereInput> {
+    const siempre: Prisma.ProductoWhereInput[] = [
+      ...['SERVICIO', 'Servicio', 'servicio'].map((v) => ({
+        atributosTecnicos: { path: ['tipoProducto'], equals: v },
+      })),
+      { preventaActiva: true },
+    ];
+    if (ctx.sinSedes) {
+      return {
+        OR: [
+          { stock: { gt: 0 } },
+          { variantes: { some: { estado: 'ACTIVO', stock: { gt: 0 } } } },
+          ...siempre,
+        ],
+      };
+    }
+    const positivos = await this.prisma.productoStock.groupBy({
+      by: ['productoId'],
+      where: {
+        sedeId: { in: ctx.sedeIds },
+        producto: { empresaId: ctx.empresaId },
+      },
+      _sum: { stock: true },
+      having: { stock: { _sum: { gt: 0 } } },
+    });
+    const ids = (positivos ?? []).map((n) => n.productoId);
+    const conStock: Prisma.ProductoWhereInput[] = [
+      { id: { in: ids } },
+      { variantes: { some: { estado: 'ACTIVO', id: { in: ids } } } },
+    ];
+    if (ctx.sinFilaUsaStockGlobal) {
+      // Una sola sede: sin fila en ella vale Producto.stock (datos viejos).
+      const sinFila: Prisma.ProductoWhereInput = {
+        stock: { gt: 0 },
+        stocks: { none: { sedeId: { in: ctx.sedeIds } } },
+      };
+      conStock.push(sinFila, {
+        variantes: { some: { estado: 'ACTIVO', ...sinFila } },
+      });
+    }
+    return { OR: [...conStock, ...siempre] };
   }
 
   /** Stock por sede de los productos. `todasHabilitadas` para "Disponible en …". */

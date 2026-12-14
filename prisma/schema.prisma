@@ -409,6 +409,10 @@ model Empresa {
   // sin habilitar la sobreventa en el mostrador. Default false = la tienda
   // sigue rechazando lo que no hay en stock.
   tiendaVentaSinStock     Boolean                        @default(false)
+  // El catálogo de la tienda online no lista lo agotado (como las tiendas
+  // Bsale/Shopify que solo muestran lo que hay). Default false = se listan con
+  // "Agotado". La ficha por enlace y los pedidos no cambian.
+  tiendaOcultarAgotados         Boolean                       @default(false)
   /// De qué stock vende la tienda virtual (ver tienda/stock-tienda.ts):
   /// SEDE = una sola sede (`tiendaSedeId`, null = la principal); CLIENTE = el
   /// comprador elige entre `tiendaSedesIds`; TODAS = suma de esas sedes y la

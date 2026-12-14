@@ -440,6 +440,7 @@ export class TiendaService {
         tiendaStockModo: true,
         tiendaSedeId: true,
         tiendaSedesIds: true,
+        tiendaOcultarAgotados: true,
         plan: { select: { tieneTienda: true } },
       },
     });
@@ -465,7 +466,10 @@ export class TiendaService {
       empresaId: ctx.empresaId,
       estado: 'ACTIVO' as const,
       productoPadreId: null,
-      AND: [filtroStock],
+      AND: [
+        filtroStock,
+        ...(ctx.ocultarAgotados ? [await this.stockTienda.filtroConStock(ctx)] : []),
+      ],
     };
     const publicados = await this.prisma.producto.count({
       where: { ...base, publicarEnTienda: true },
@@ -744,6 +748,7 @@ export class TiendaService {
         minimoCompra: true,
         aceptaRecojo: true,
         aceptaEnvio: true,
+        tiendaOcultarAgotados: true,
         direccionRecojo: true,
         tiempoPreparacionMin: true,
         couriersTienda: true,
@@ -827,6 +832,7 @@ export class TiendaService {
         minimoCompra: true,
         aceptaRecojo: true,
         aceptaEnvio: true,
+        tiendaOcultarAgotados: true,
         direccionRecojo: true,
         tiempoPreparacionMin: true,
         couriersTienda: true,
@@ -2801,6 +2807,7 @@ export class TiendaService {
         minimoCompra: true,
         aceptaRecojo: true,
         aceptaEnvio: true,
+        tiendaOcultarAgotados: true,
         direccionRecojo: true,
         tiempoPreparacionMin: true,
         couriersTienda: true,
@@ -4615,6 +4622,7 @@ export class TiendaService {
         minimoCompra: true,
         aceptaRecojo: true,
         aceptaEnvio: true,
+        tiendaOcultarAgotados: true,
         direccionRecojo: true,
         tiempoPreparacionMin: true,
         couriersTienda: true,
@@ -4650,6 +4658,7 @@ export class TiendaService {
         minimoCompra: true,
         aceptaRecojo: true,
         aceptaEnvio: true,
+        tiendaOcultarAgotados: true,
         direccionRecojo: true,
         tiempoPreparacionMin: true,
         couriersTienda: true,
@@ -4820,6 +4829,7 @@ export class TiendaService {
         tiendaStockModo: true,
         tiendaSedeId: true,
         tiendaSedesIds: true,
+        tiendaOcultarAgotados: true,
         plan: { select: { tieneTienda: true } },
       },
     });
