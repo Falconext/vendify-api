@@ -6,6 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
+import { esRechazo0154, ESPERA_REINTENTO_0154_MS } from './rechazo-0154';
 import type { ComprobanteService } from './comprobante.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ComisionesService } from '../comisiones/comisiones.service';
@@ -489,6 +490,37 @@ export class EnviarSunatService {
   }
 
   async execute(comprobanteId: number) {
+    try {
+      return await this.enviarUnaVez(comprobanteId);
+    } catch (err) {
+      if (!esRechazo0154(err) || !(await this.yaEmitioAntes(comprobanteId))) throw err;
+      console.warn(
+        `🔁 Comprobante ${comprobanteId} → 0154 de un negocio que ya emite: se reintenta una vez.`,
+      );
+      await new Promise((r) => setTimeout(r, ESPERA_REINTENTO_0154_MS));
+      return this.enviarUnaVez(comprobanteId);
+    }
+  }
+
+  /** El negocio de este comprobante ya tiene otros aceptados por SUNAT. */
+  private async yaEmitioAntes(comprobanteId: number): Promise<boolean> {
+    const comp = await this.prisma.comprobante.findUnique({
+      where: { id: comprobanteId },
+      select: { empresaId: true },
+    });
+    if (!comp) return false;
+    const aceptado = await this.prisma.comprobante.findFirst({
+      where: {
+        empresaId: comp.empresaId,
+        id: { not: comprobanteId },
+        estadoEnvioSunat: 'EMITIDO',
+      },
+      select: { id: true },
+    });
+    return !!aceptado;
+  }
+
+  private async enviarUnaVez(comprobanteId: number) {
     const comp = await this.prisma.comprobante.findUnique({
       where: { id: comprobanteId },
       include: {
