@@ -36,6 +36,7 @@ import {
   SunatValidezClient,
   SunatValidezResult,
 } from '../common/utils/sunat-validez.client';
+import { consultarCpeApiperu } from '../common/utils/apiperu-cpe.client';
 import { resolverCuentaVinculada } from '../common/utils/cuenta-vinculada.util';
 import { DEMO_MAX_COMPROBANTES } from '../common/demo-limits';
 import {
@@ -4667,7 +4668,8 @@ export class ComprobanteService {
     }
     const clientId = comp.empresa?.sunatClientId?.trim();
     const clientSecret = comp.empresa?.sunatClientSecret?.trim();
-    if (!clientId || !clientSecret) {
+    const tokenApiperu = process.env.RENIEC_TOKEN?.trim();
+    if ((!clientId || !clientSecret) && !tokenApiperu) {
       return {
         comp,
         result: null,
@@ -4677,31 +4679,56 @@ export class ComprobanteService {
       };
     }
 
-    // Fecha de emisión en dd/mm/aaaa (formato que exige SUNAT).
+    // Fecha de emisión: SUNAT la pide en dd/mm/aaaa y apiperu en aaaa-mm-dd.
     const f = new Date(comp.fechaEmision as any);
     const dd = String(f.getUTCDate()).padStart(2, '0');
     const mm = String(f.getUTCMonth() + 1).padStart(2, '0');
     const yyyy = f.getUTCFullYear();
     const fechaEmision = `${dd}/${mm}/${yyyy}`;
+    const monto = Number(comp.mtoImpVenta ?? 0);
 
-    const client = new SunatValidezClient();
+    // Con credenciales propias, la API de SUNAT (gratis). Si no las tiene, o si
+    // SUNAT está caída (204 en mantenimiento), la misma consulta por apiperu
+    // (23-11): antes la empresa sin credenciales no podía verificar nada.
+    let errorSunat: string | null = null;
+    if (clientId && clientSecret) {
+      try {
+        const result = await new SunatValidezClient().verificar({
+          clientId,
+          clientSecret,
+          rucEmisor: comp.empresa!.ruc,
+          codComprobante: comp.tipoDoc,
+          serie: comp.serie,
+          numero: comp.correlativo,
+          fechaEmision,
+          monto: monto.toFixed(2),
+        });
+        return { comp, result, motivo: null };
+      } catch (e: any) {
+        errorSunat = e?.message || 'error desconocido';
+        if (!tokenApiperu) {
+          return { comp, result: null, motivo: `No se pudo consultar SUNAT: ${errorSunat}` };
+        }
+      }
+    }
     try {
-      const result = await client.verificar({
-        clientId,
-        clientSecret,
+      const result = await consultarCpeApiperu({
+        token: tokenApiperu!,
         rucEmisor: comp.empresa!.ruc,
         codComprobante: comp.tipoDoc,
         serie: comp.serie,
         numero: comp.correlativo,
-        fechaEmision,
-        monto: Number(comp.mtoImpVenta ?? 0).toFixed(2),
+        fechaEmision: `${yyyy}-${mm}-${dd}`,
+        total: monto,
       });
       return { comp, result, motivo: null };
     } catch (e: any) {
       return {
         comp,
         result: null,
-        motivo: `No se pudo consultar SUNAT: ${e?.message || 'error desconocido'}`,
+        motivo:
+          `No se pudo consultar SUNAT: ${e?.message || 'error desconocido'}` +
+          (errorSunat ? ` (con tus credenciales: ${errorSunat})` : ''),
       };
     }
   }

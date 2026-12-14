@@ -62,6 +62,8 @@ const PENDIENTE_STUCK_HORAS = 2;
  * se haya perdido, no que siga procesándose.
  */
 const PENDIENTE_AUTOVERIFICAR_HORAS = 1;
+/** Una Consulta de Validez por comprobante cada media hora (apiperu cobra por consulta). */
+const CONSULTA_VALIDEZ_CADA_MS = 30 * 60 * 1000;
 
 @Injectable()
 export class VerificarPendientesSunatService {
@@ -551,12 +553,20 @@ export class VerificarPendientesSunatService {
    * incluido el caso de que falten las credenciales de API SUNAT de la empresa,
    * para que esta mejora nunca empeore el comportamiento actual.
    */
+  /** Cuándo se consultó por última vez cada comprobante (en memoria). */
+  private readonly ultimaConsultaValidez = new Map<number, number>();
+
   private async resolverPorConsultaValidez(comprobante: any): Promise<boolean> {
     try {
       const horas =
         (Date.now() - new Date(comprobante.creadoEn).getTime()) /
         (60 * 60 * 1000);
       if (horas < PENDIENTE_AUTOVERIFICAR_HORAS) return false;
+      // Sin credenciales SUNAT la consulta va por apiperu y gasta del plan: a lo
+      // más una por comprobante cada media hora, aunque el reintento corra antes.
+      const ultima = this.ultimaConsultaValidez.get(comprobante.id) ?? 0;
+      if (Date.now() - ultima < CONSULTA_VALIDEZ_CADA_MS) return false;
+      this.ultimaConsultaValidez.set(comprobante.id, Date.now());
 
       const { result } = await this.comprobanteService.consultarValidezSunat(
         comprobante.id,
