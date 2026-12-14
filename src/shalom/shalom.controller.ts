@@ -142,6 +142,7 @@ export class ShalomController {
       comprobanteId,
       user.empresaId,
       dto,
+      { user },
     );
   }
 

@@ -28,6 +28,8 @@ import { esCaidaDelCourier, excepcionCaida } from '../common/couriers/disponibil
 import { paqueteMathyu } from '../common/couriers/mathyu.client';
 import { limpiarPendiente, marcarPendiente } from '../common/couriers/guia-pendiente';
 import { puedeSalirPorLat } from './respaldo-lat';
+import { esBloqueoDeIngresoShalom, esAvisoDeBloqueo, mensajeIngresoRechazado, mensajeRechazoMathyu } from './ingreso-shalom';
+import { notaGuiaGenerada } from './nota-guia';
 
 export type { ShalomAgencia, ShalomOrderInput } from './shalom-lat.service';
 
@@ -917,6 +919,8 @@ export class ShalomService {
       });
       return this.getInstancia(empresaId);
     } catch (error: any) {
+      // Bloqueo pasajero o caída de Shalom: la cuenta sigue bien, no se marca en error.
+      if (esAvisoDeBloqueo(error?.message) || esCaidaDelCourier(error, 'shalomStatus') || /no está respondiendo/.test(String(error?.message ?? ''))) throw error;
       await this.prisma.empresa
         .update({
           where: { id: empresaId },
@@ -942,6 +946,10 @@ export class ShalomService {
       await mathyu.conectarCuentaShalom({ email, password });
       return true;
     } catch (e: any) {
+      // Shalom bloqueó el ingreso (ingreso-shalom.ts): no es la contraseña.
+      if (esBloqueoDeIngresoShalom(e?.message)) {
+        throw new BadRequestException(mensajeIngresoRechazado(''));
+      }
       if (e?.mathyuStatus != null && !e?.courierCaido) {
         throw new BadRequestException(
           'Shalom no aceptó ese correo y contraseña. Revisa que entren en pro.shalom.pe e intenta de nuevo.',
@@ -975,6 +983,8 @@ export class ShalomService {
         },
       });
     } catch (error: any) {
+      // Bloqueo pasajero o caída de Shalom: la cuenta sigue bien, no se marca en error.
+      if (esAvisoDeBloqueo(error?.message) || esCaidaDelCourier(error, 'shalomStatus') || /no está respondiendo/.test(String(error?.message ?? ''))) throw error;
       await this.prisma.empresa
         .update({
           where: { id: empresaId },
@@ -1172,10 +1182,22 @@ export class ShalomService {
     comprobanteId: number,
     empresaId: number,
     dto: CrearGuiaDto = {},
-    opts: { desdeReintento?: boolean } = {},
+    // `user`: quién la generó, para anotarlo en el historial del despacho.
+    opts: { desdeReintento?: boolean; user?: any } = {},
   ) {
+    // Lo que había antes de regenerar: la guía nueva pisa el N° de orden, el
+    // código y la clave, y sin esto no queda rastro de la que sí lleva el
+    // paquete (Hierba Sana, 01-12: regeneraron una guía ya despachada y el
+    // cliente recibió los datos de la nueva, que no tenía paquete).
+    const previo = await this.prisma.envioDespacho
+      .findFirst({
+        where: { comprobanteId, comprobante: { empresaId } },
+        select: { nroOrden: true, claveOrden: true, claveEnvio: true },
+      })
+      .catch(() => null);
     try {
       const r = await this.crearGuiaAhora(comprobanteId, empresaId, dto);
+      await this.anotarGuiaEnHistorial(comprobanteId, empresaId, previo, r, opts.user);
       // La guía ya salió: limpiar el pendiente no puede tumbarla.
       try {
         await this.prisma.envioDespacho.updateMany({
@@ -1202,6 +1224,44 @@ export class ShalomService {
         'SHALOM',
         'La guía quedó pendiente: la reintentamos sola cada 10 minutos (hasta 2 horas) y te avisamos cuando salga. Si es urgente, genérala en la web de Shalom y pega aquí el N° de orden.',
       );
+    }
+  }
+
+  /** Deja en el historial del despacho quién generó la guía y cuál reemplazó. Nunca tumba la guía. */
+  private async anotarGuiaEnHistorial(
+    comprobanteId: number,
+    empresaId: number,
+    previo: { nroOrden: string | null; claveOrden: string | null; claveEnvio: string | null } | null,
+    creada: any,
+    user?: any,
+  ) {
+    try {
+      const envio = await this.prisma.envioDespacho.findFirst({
+        where: { comprobanteId, comprobante: { empresaId } },
+        select: { id: true, estado: true, historial: true },
+      });
+      if (!envio || !creada?.nroOrden) return;
+      const usuarioId = Number(user?.sub ?? user?.id) || null;
+      const usuario = usuarioId
+        ? await this.prisma.usuario.findUnique({ where: { id: usuarioId }, select: { nombre: true } }).catch(() => null)
+        : null;
+      const historial = Array.isArray(envio.historial) ? (envio.historial as any[]) : [];
+      await this.prisma.envioDespacho.update({
+        where: { id: envio.id },
+        data: {
+          historial: [
+            ...historial,
+            {
+              nota: notaGuiaGenerada(previo, String(creada.nroOrden)),
+              fecha: new Date().toISOString(),
+              estado: envio.estado,
+              ...(usuarioId ? { usuarioId, usuarioNombre: usuario?.nombre ?? null } : {}),
+            },
+          ],
+        },
+      });
+    } catch (e: any) {
+      this.logger.warn(`No se pudo anotar la guía en el historial del comprobante ${comprobanteId}: ${e?.message}`);
     }
   }
 
@@ -1452,10 +1512,15 @@ export class ShalomService {
             this.logger.warn(`Mathyu no respondió al crear la guía del comprobante ${comprobanteId}: ${error?.message}`);
             throw excepcionCaida('SHALOM', 'La guía quedó pendiente y se reintenta sola.');
           }
+        } else if (esBloqueoDeIngresoShalom(error?.message)) {
+          // Shalom bloqueó el ingreso a la cuenta Pro (ingreso-shalom.ts): no
+          // se llegó a entrar, así que la guía no existe. Queda pendiente.
+          this.logger.warn(`Shalom bloqueó el ingreso al crear la guía del comprobante ${comprobanteId}: ${error?.message}`);
+          throw excepcionCaida('SHALOM', 'La guía quedó pendiente y se reintenta sola.');
         } else {
           // 4xx: Shalom (vía Mathyu) rechazó los datos.
           this.logger.error(`Mathyu rechazó la guía del comprobante ${comprobanteId}: ${error?.message}`);
-          throw new BadRequestException(`Shalom rechazó el envío: ${error?.message}`);
+          throw new BadRequestException(`Shalom rechazó el envío: ${mensajeRechazoMathyu(error?.message)}`);
         }
       }
     }

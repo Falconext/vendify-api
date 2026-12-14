@@ -561,7 +561,11 @@ describe('ShalomService (proveedor único api.shalom-api.lat)', () => {
       prisma.envioDespacho.update.mockImplementation(async ({ data }: any) => ({ id: 55, ...data }));
       return { svc, prisma, lat };
     }
-    const datosGuardados = (prisma: any) => prisma.envioDespacho.update.mock.calls.at(-1)[0].data;
+    // La última escritura es la nota del historial; la guía es la anterior.
+    const datosGuardados = (prisma: any) =>
+      prisma.envioDespacho.update.mock.calls.map((c: any) => c[0].data).filter((d: any) => !d.historial).at(-1);
+    const notaHistorial = (prisma: any) =>
+      prisma.envioDespacho.update.mock.calls.map((c: any) => c[0].data).find((d: any) => d.historial)?.historial.at(-1)?.nota;
 
     it('guía nueva sin código nuevo: se borra el de la guía anterior (no queda mezclado)', async () => {
       const { svc, prisma, lat } = armar('66479331', 'OLD1');
@@ -580,6 +584,8 @@ describe('ShalomService (proveedor único api.shalom-api.lat)', () => {
       const d = datosGuardados(prisma);
       expect(d.nroOrden).toBe('78560415');
       expect(d.claveOrden).toBe('NEW9');
+      // Queda escrito cuál reemplazó: la anterior puede ser la que lleva el paquete.
+      expect(notaHistorial(prisma)).toMatch(/regenerada: orden 78560415\. Reemplazó a la orden 66479331 \(código OLD1/);
     });
 
     it('primera guía sin código: no inventa nada ni borra (no había uno anterior)', async () => {
@@ -807,6 +813,22 @@ describe('ShalomService · conectar la cuenta Shalom Pro con Mathyu', () => {
     expect(prisma.empresa.update.mock.calls[0][0].data.shalomEmail).toBeUndefined();
   });
 
+  it('si Shalom bloquea el ingreso (verificación de seguridad) no culpa a la contraseña ni marca la cuenta en error', async () => {
+    const err: any = new Error('Shalom Pro no aceptó el ingreso: Verificación de seguridad fallida. Intenta de nuevo..');
+    err.mathyuStatus = 400;
+    err.courierCaido = false;
+    const { svc, prisma } = build({ activo: true, conectarCuentaShalom: jest.fn().mockRejectedValue(err) });
+    await expect(svc.conectarInstancia(100, { username: 'x@y.com', password: 'bien' } as any)).rejects.toThrow(/control de seguridad de Shalom, no tu contraseña/);
+    expect(prisma.empresa.update).not.toHaveBeenCalled();
+  });
+
+  it('reconectar con Shalom caído no marca la cuenta en error', async () => {
+    const { svc, prisma, lat } = build({ activo: true });
+    lat.loginInstancia.mockRejectedValue(new BadRequestException('Shalom no está respondiendo desde las 9:36 a. m. (es un problema de su sistema). Tu venta y tu despacho están guardados. Intenta de nuevo en unos minutos.'));
+    await expect(svc.reconectarInstancia(100)).rejects.toThrow(/no está respondiendo/);
+    expect(prisma.empresa.update).not.toHaveBeenCalled();
+  });
+
   it('con Mathyu caído sigue dependiendo de .lat como antes', async () => {
     const err: any = new Error('Mathyu respondió 503');
     err.mathyuStatus = 503;
@@ -925,6 +947,20 @@ describe('ShalomService · Mathyu caído al crear la guía (30-11)', () => {
     const { svc, lat } = preparar({ sondeoFalla: true, error: new Error('The operation was aborted due to timeout') });
     await expect(svc.crearGuiaDesdeDespacho(9, 100)).rejects.toThrow(/pendiente/);
     expect(lat.createOrder).not.toHaveBeenCalled();
+  });
+
+  it('si Shalom bloquea el ingreso (verificación de seguridad) la guía queda pendiente, no como rechazo (01-12)', async () => {
+    const bloqueo = Object.assign(new Error('Shalom Pro no aceptó el ingreso: Verificación de seguridad fallida. Intenta de nuevo.. Si cambiaste la contraseña, vuelve a conectar la cuenta con PUT /v1/shalom/pro/account.'), { mathyuStatus: 400, courierCaido: false });
+    const { svc, lat, prisma } = preparar({ sondeoFalla: false, error: bloqueo });
+    const fallo: any = await svc.crearGuiaDesdeDespacho(9, 100).catch((e) => e);
+    expect(fallo.getStatus()).toBe(503);
+    expect(fallo.getResponse()).toMatchObject({ codigo: 'COURIER_CAIDO' });
+    expect(fallo.getResponse().message).toMatch(/pendiente/);
+    expect(fallo.getResponse().message).not.toMatch(/PUT|\/v1\//);
+    expect(lat.createOrder).not.toHaveBeenCalled();
+    expect(prisma.envioDespacho.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ guiaPendiente: true }) }),
+    );
   });
 
   it('un rechazo 400 de Shalom vía Mathyu se avisa tal cual, sin .lat', async () => {

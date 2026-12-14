@@ -1,5 +1,6 @@
 import { BadRequestException, HttpException, Injectable, Logger, Optional } from '@nestjs/common';
 import { esCaidaDelCourier, esEstadoDeCaida, excepcionCaida, mensajeCaida, SaludCourier, TIMEOUT_COURIER_MS } from '../common/couriers/disponibilidad-courier';
+import { mensajeIngresoRechazado } from './ingreso-shalom';
 import { SondeoCourier } from '../common/couriers/sondeo-courier';
 import { MathyuClient } from '../common/couriers/mathyu.client';
 import { guardarAgencias, leerAgencias, agenciaDesdeEtiqueta } from '../common/couriers/respaldo-agencias';
@@ -293,7 +294,7 @@ export class ShalomLatService {
       return 'La sesión de tu cuenta Shalom Pro venció. Vuelve a conectarla en Configuración para descargar el documento.';
     }
     if (s === 401) {
-      return 'La API key de Shalom no es válida o no está configurada. Contacta al administrador.';
+      return mensajeIngresoRechazado(err?.message);
     }
     return err?.message || `No se pudo obtener ${doc} de Shalom.`;
   }
