@@ -1134,22 +1134,29 @@ export class ProductoService {
   }
 
   /**
-   * Filtro "tiene la talla M" del inventario: los modelos con esa variante
-   * activa (y, si el listado incluye variantes, esas variantes). El nombre y
-   * el valor se comparan sin mayúsculas ni espacios de más.
+   * Filtro "¿qué modelos tengo en talla M?" del inventario: los modelos con
+   * esa variante activa Y con stock (y, si el listado incluye variantes, esas
+   * variantes). Con sede, el stock de esa sede; sin sede, el general. Antes
+   * bastaba con que la talla existiera y salían modelos en 0 (Pierre, 26-11).
+   * El nombre y el valor se comparan sin mayúsculas ni espacios de más.
    */
   private async condicionPorVariante(
     empresaId: number,
     variante: string | undefined,
     conVariantes: boolean,
+    sedeId?: number,
   ): Promise<any | null> {
     const par = parsearFiltroVariante(variante);
     if (!par) return null;
+    const conStock = sedeId
+      ? Prisma.sql`EXISTS (SELECT 1 FROM "ProductoStock" ps WHERE ps."productoId" = p.id AND ps."sedeId" = ${sedeId} AND ps.stock > 0)`
+      : Prisma.sql`p.stock > 0`;
     const filas = await this.prisma.$queryRaw<{ id: number; padre: number }[]>`
       SELECT p.id, p."productoPadreId" AS padre FROM "Producto" p
       WHERE p."empresaId" = ${empresaId}
         AND p."productoPadreId" IS NOT NULL
         AND p.estado = 'ACTIVO'
+        AND ${conStock}
         AND p."valoresAtributos" IS NOT NULL
         AND EXISTS (
           SELECT 1 FROM jsonb_each_text(CASE WHEN jsonb_typeof(p."valoresAtributos"::jsonb) = 'object' THEN p."valoresAtributos"::jsonb ELSE '{}'::jsonb END) a
@@ -1262,7 +1269,7 @@ export class ProductoService {
     // La categoría vale como principal o adicional; va al AND junto a la
     // búsqueda, que ya usa OR por palabra.
     if (categoriaId) where.AND = agregarFiltroCategoria(where, categoriaId).AND;
-    const filtroVariante = await this.condicionPorVariante(empresaId, params.variante, conVariantes);
+    const filtroVariante = await this.condicionPorVariante(empresaId, params.variante, conVariantes, params.sedeId);
     if (filtroVariante) {
       const previo = where.AND;
       where.AND = [...(Array.isArray(previo) ? previo : previo ? [previo] : []), filtroVariante];
