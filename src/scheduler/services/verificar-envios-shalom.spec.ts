@@ -307,6 +307,35 @@ describe('Rastreo de Shalom con el webhook de Mathyu', () => {
       expect(ultimo).toEqual({ where: { id: 1 }, data: { mathyuIntentoEn: null } });
     });
 
+    it('revisa por su cuenta las suscritas: en tránsito cada 30 min, registradas cada 2 h, en destino cada 3 h', async () => {
+      const { svc, prisma } = armarConEnvios([]);
+      await correr(svc);
+      const q = prisma.envioDespacho.findMany.mock.calls[1][0];
+      expect(q.where.mathyuSuscritoEn).toEqual({ not: null });
+      expect(q.take).toBe(8);
+      const ramas = q.where.AND.find((c: any) => c.OR).OR;
+      const minutosDe = (rama: any) => {
+        const lt: Date = rama.AND[1].OR.find((c: any) => c.shalomSyncAt?.lt).shalomSyncAt.lt;
+        return Math.round((Date.now() - lt.getTime()) / 60_000);
+      };
+      expect(ramas[0].AND[0]).toEqual({ shalomEstado: { in: ['origen', 'transito'] } });
+      expect(minutosDe(ramas[0])).toBe(30);
+      expect(ramas[1].AND[0]).toEqual({ shalomEstado: 'destino' });
+      expect(minutosDe(ramas[1])).toBe(180);
+      expect(minutosDe(ramas[2])).toBe(120);
+    });
+
+    it('la revisión propia que ve "destino" avanza el pedido aunque Mathyu no avise', async () => {
+      const { svc, prisma, shalom, envioDespacho } = armarConEnvios([]);
+      prisma.envioDespacho.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([envio({ estado: 'EN_CAMINO' })]);
+      shalom.sincronizarEnvio.mockImplementation(async (id: number) => ({
+        derivado: await shalom.guardarTracking(id, { search: { data: { entregado: false } }, statuses: { data: { destino: { fecha: '2026-11-26 12:31:30' } } } }),
+      }));
+      await correr(svc);
+      expect(shalom.sincronizarEnvio).toHaveBeenCalledWith(7, '105098265', 'TDHJ', 9);
+      expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' });
+    });
+
     it('al tercer intento fallido avisa al negocio que revise N° y clave (una sola vez)', async () => {
       const { svc, prisma, shalom } = armarConEnvios([]);
       const notificarAdminsEmpresa = jest.fn().mockResolvedValue(undefined);

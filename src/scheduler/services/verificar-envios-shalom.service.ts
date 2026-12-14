@@ -20,13 +20,18 @@ const MAX_POR_CORRIDA = 40;
 // Shalom admite ~20 búsquedas por minuto (Mathyu, 25-11): a 1,1 s las de
 // pasada la 30.ª volvían con "Too many requests".
 const PAUSA_ENTRE_MS = 3500;
-// Con webhook, una guía suscrita igual se revisa una vez al día de respaldo.
-const HORAS_RESPALDO_SUSCRITOS = 24;
 // Con webhook la suscripción corre cada 5 min con pocas guías: Shalom admite
 // ~20 búsquedas por minuto y la cuota la comparten el modal y Mathyu, así que
 // 40 de golpe cada 30 min se cortaba a las ~5 (producción, 27-11).
 const MAX_SUSCRIBIR = 8;
-const MAX_RESPALDO = 2;
+// Las suscritas se revisan igual por nuestra cuenta: Mathyu puede pasar un
+// día sin mirar una guía (105382013 de i-Touch: revisada el 26 a las 2:30,
+// próxima el 27 a las 2:40; llegó a destino a las 12:31 y nadie avisó).
+// Cada cuánto, según dónde va el paquete. En tránsito cada 30 min: es la que
+// pasa a "en destino" y dispara el aviso al cliente. (≈60 consultas/hora con
+// las 96 guías del 27-11; Shalom admite ~20 por minuto.)
+const HORAS_RESPALDO_POR_ETAPA = { transito: 0.5, registrado: 2, destino: 3 };
+const MAX_RESPALDO = 8;
 // Una guía que Shalom no encuentra vuelve a intentarse recién después de esto.
 const HORAS_REINTENTO_SUSCRIPCION = 3;
 // Al tercer intento fallido (6-9 h) se avisa al negocio: sin eso la guía mal
@@ -259,6 +264,10 @@ export class VerificarEnviosShalomService implements OnModuleInit {
       orderBy: { creadoEn: 'desc' },
       select: SELECT_ENVIO,
     });
+    const hace = (horas: number) => new Date(ahora - horas * 3600_000);
+    const sinRevisar = (horas: number) => ({
+      OR: [{ shalomSyncAt: null }, { shalomSyncAt: { lt: hace(horas) } }],
+    });
     const respaldo = await this.prisma.envioDespacho.findMany({
       where: {
         ...base,
@@ -267,8 +276,14 @@ export class VerificarEnviosShalomService implements OnModuleInit {
           ...conDatos,
           {
             OR: [
-              { shalomSyncAt: null },
-              { shalomSyncAt: { lt: new Date(ahora - HORAS_RESPALDO_SUSCRITOS * 3600_000) } },
+              { AND: [{ shalomEstado: { in: ['origen', 'transito'] } }, sinRevisar(HORAS_RESPALDO_POR_ETAPA.transito)] },
+              { AND: [{ shalomEstado: 'destino' }, sinRevisar(HORAS_RESPALDO_POR_ETAPA.destino)] },
+              {
+                AND: [
+                  { OR: [{ shalomEstado: null }, { shalomEstado: { notIn: ['origen', 'transito', 'destino'] } }] },
+                  sinRevisar(HORAS_RESPALDO_POR_ETAPA.registrado),
+                ],
+              },
             ],
           },
         ],
