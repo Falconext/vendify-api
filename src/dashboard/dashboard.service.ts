@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { NOTA_CONVERTIDA, NOTA_SIN_CONVERTIR } from '../comprobante/convertidos';
+import { notasEnParte } from '../comprobante/notas-en-parte';
 import { EstadoSunat, EstadoPago } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProductoService } from '../producto/producto.service';
@@ -60,6 +61,24 @@ export class DashboardService {
         },
       ],
     };
+  }
+
+  /**
+   * Las notas del rango convertidas solo en parte, recortadas a lo que no se
+   * facturó (ver notas-en-parte.ts). El filtro de convertidas las saca de la
+   * consulta principal; cada reporte les suma esto para que el saldo no
+   * desaparezca de las ventas. `where` es el mismo de la consulta principal.
+   */
+  private enParte(where: any): Promise<any[]> {
+    return notasEnParte(this.prisma, where);
+  }
+
+  /** Lo que suman en soles filas ya traídas (p.ej. las de `enParte`). */
+  private sumaPen(rows: any[]): number {
+    return rows.reduce(
+      (acc, r) => acc + montoEnPen(r.mtoImpVenta, r.tipoMoneda, r.tipoCambio),
+      0,
+    );
   }
 
   /**
@@ -160,8 +179,9 @@ export class DashboardService {
   private async utilidadBrutaPen(
     comprobanteWhere: any,
     criterio: CriterioIgvVentas,
+    parciales: any[] = [],
   ): Promise<{ venta: number; costo: number; utilidad: number }> {
-    const detalles = await this.prisma.detalleComprobante.findMany({
+    const delRango = await this.prisma.detalleComprobante.findMany({
       where: { comprobante: comprobanteWhere },
       select: {
         cantidad: true,
@@ -183,6 +203,11 @@ export class DashboardService {
         },
       },
     });
+    // Lo que falta facturar de las notas convertidas en parte, con la misma forma.
+    const detalles = [
+      ...delRango,
+      ...parciales.flatMap((n) => n.detalles.map((d: any) => ({ ...d, comprobante: n }))),
+    ];
 
     // Cada venta se cuesta con lo que pagó LA SEDE que la hizo. Antes se usaba
     // el costo global del producto, así que una compra cara en un local
@@ -411,6 +436,7 @@ export class DashboardService {
         totalClientes,
         totalProductos,
         ingresosManuales,
+        parciales,
       ] = await Promise.all([
         // Suma facturas/boletas/informales (positivos) — USD convertido a PEN
         this.sumaComprobantesPen({ ...whereBase, tipoDoc: { notIn: ['07'] } }),
@@ -438,6 +464,7 @@ export class DashboardService {
             ...(sedeId ? { OR: [{ sedeId }, { sedeId: null }] } : {}),
           },
         }),
+        this.enParte({ ...whereBase, tipoDoc: { notIn: ['07'] } }),
       ]);
 
       const elapsed = Date.now() - startTime;
@@ -454,10 +481,11 @@ export class DashboardService {
 
       return {
         totalIngresos:
-          Number(totalIngresosPositivo ?? 0) -
+          Number(totalIngresosPositivo ?? 0) +
+          this.sumaPen(parciales) -
           Number(totalIngresosNC ?? 0) +
           otrosIngresos,
-        totalComprobantes: totalComprobantes + totalGuias,
+        totalComprobantes: totalComprobantes + parciales.length + totalGuias,
         totalClientes,
         totalProductos,
       };
@@ -478,17 +506,25 @@ export class DashboardService {
     sedeId?: number,
   ) {
     const fechaEmision = this.parseRange(fechaInicio, fechaFin);
-    const rows = await this.prisma.comprobante.groupBy({
-      by: ['fechaEmision', 'tipoDoc', 'tipoMoneda', 'tipoCambio'],
-      where: {
-        empresaId,
-        ...(sedeId ? { sedeId } : {}),
-        ...(fechaEmision ? { fechaEmision } : {}),
-        estadoEnvioSunat: { not: 'ANULADO' as any },
-        ...this.filtroExcluirConvertidos,
-      },
-      _sum: { mtoImpVenta: true },
-    });
+    const where = {
+      empresaId,
+      ...(sedeId ? { sedeId } : {}),
+      ...(fechaEmision ? { fechaEmision } : {}),
+      estadoEnvioSunat: { not: 'ANULADO' as any },
+      ...this.filtroExcluirConvertidos,
+    };
+    const [agrupadas, parciales] = await Promise.all([
+      this.prisma.comprobante.groupBy({
+        by: ['fechaEmision', 'tipoDoc', 'tipoMoneda', 'tipoCambio'],
+        where,
+        _sum: { mtoImpVenta: true },
+      }),
+      this.enParte(where),
+    ]);
+    const rows = [
+      ...agrupadas,
+      ...parciales.map((n) => ({ ...n, _sum: { mtoImpVenta: n.mtoImpVenta } })),
+    ];
     const TIPOS_INFORMALES = new Set(this.TIPOS_INFORMALES);
 
     const map = new Map<
@@ -532,17 +568,25 @@ export class DashboardService {
     sedeId?: number,
   ) {
     const fechaEmision = this.parseRange(fechaInicio, fechaFin);
-    const rows = await this.prisma.comprobante.groupBy({
-      by: ['fechaEmision', 'medioPago', 'tipoMoneda', 'tipoCambio'],
-      where: {
-        empresaId,
-        ...(sedeId ? { sedeId } : {}),
-        ...(fechaEmision ? { fechaEmision } : {}),
-        estadoEnvioSunat: { not: 'ANULADO' as any },
-        ...this.filtroExcluirConvertidos,
-      },
-      _sum: { mtoImpVenta: true },
-    });
+    const where = {
+      empresaId,
+      ...(sedeId ? { sedeId } : {}),
+      ...(fechaEmision ? { fechaEmision } : {}),
+      estadoEnvioSunat: { not: 'ANULADO' as any },
+      ...this.filtroExcluirConvertidos,
+    };
+    const [agrupadas, parciales] = await Promise.all([
+      this.prisma.comprobante.groupBy({
+        by: ['fechaEmision', 'medioPago', 'tipoMoneda', 'tipoCambio'],
+        where,
+        _sum: { mtoImpVenta: true },
+      }),
+      this.enParte(where),
+    ]);
+    const rows = [
+      ...agrupadas,
+      ...parciales.map((n) => ({ ...n, _sum: { mtoImpVenta: n.mtoImpVenta } })),
+    ];
     const map = new Map<
       string,
       { fecha: string; YAPE: number; PLIN: number; EFECTIVO: number }
@@ -571,20 +615,28 @@ export class DashboardService {
   ) {
     const fechaEmision = this.parseRange(fechaInicio, fechaFin);
     // Prefiltrar comprobantes (IDs) filtrar tambien por sede
-    const comprobantes = await this.prisma.comprobante.findMany({
-      where: {
-        empresaId,
-        ...(sedeId ? { sedeId } : {}),
-        ...(fechaEmision ? { fechaEmision } : {}),
-        estadoEnvioSunat: { not: 'ANULADO' as any },
-        ...this.filtroExcluirConvertidos,
-      },
-      select: { id: true, tipoDoc: true },
-    });
+    const whereTop = {
+      empresaId,
+      ...(sedeId ? { sedeId } : {}),
+      ...(fechaEmision ? { fechaEmision } : {}),
+      estadoEnvioSunat: { not: 'ANULADO' as any },
+      ...this.filtroExcluirConvertidos,
+    };
+    const [comprobantes, parciales] = await Promise.all([
+      this.prisma.comprobante.findMany({
+        where: whereTop,
+        select: { id: true, tipoDoc: true },
+      }),
+      this.enParte(whereTop),
+    ]);
     const compIds = comprobantes.map((c) => c.id);
-    if (compIds.length === 0) return [];
+    if (compIds.length === 0 && parciales.length === 0) return [];
     const tipoDocPorComprobante = new Map(
-      comprobantes.map((c) => [c.id, String(c.tipoDoc ?? '')]),
+      [...comprobantes, ...parciales].map((c) => [c.id, String(c.tipoDoc ?? '')]),
+    );
+    // Lo que falta facturar de las notas convertidas en parte.
+    const lineasSaldo = parciales.flatMap((n) =>
+      n.detalles.map((d: any) => ({ ...d, comprobanteId: n.id })),
     );
     const criterio = normalizarCriterio(
       (
@@ -603,17 +655,20 @@ export class DashboardService {
     // Se agrupa en memoria y no con groupBy porque descontar el IGV depende del
     // TIPO DE DOCUMENTO de cada línea, y el groupBy por producto lo pierde. El
     // conjunto ya viene acotado por los comprobantes del rango.
-    const lineas = await this.prisma.detalleComprobante.findMany({
-      where: { comprobanteId: { in: compIds } },
-      select: {
-        productoId: true,
-        comprobanteId: true,
-        cantidad: true,
-        mtoValorVenta: true,
-        mtoPrecioUnitario: true,
-        tipAfeIgv: true,
-      },
-    });
+    const lineas = [
+      ...(await this.prisma.detalleComprobante.findMany({
+        where: { comprobanteId: { in: compIds } },
+        select: {
+          productoId: true,
+          comprobanteId: true,
+          cantidad: true,
+          mtoValorVenta: true,
+          mtoPrecioUnitario: true,
+          tipAfeIgv: true,
+        },
+      })),
+      ...lineasSaldo,
+    ];
     const acumulado = new Map<
       number | null,
       { cantidad: number; total: number }
@@ -644,7 +699,7 @@ export class DashboardService {
     const productoIds = detalles
       .map((d) => d.productoId)
       .filter((id): id is number => id !== null);
-    const [productos, lineasPaquete] = await Promise.all([
+    const [productos, lineasPaqueteDelRango] = await Promise.all([
       this.prisma.producto.findMany({
         where: { id: { in: productoIds } },
         select: {
@@ -665,6 +720,7 @@ export class DashboardService {
         select: { productoId: true, cantidad: true, unidadesPorPaquete: true },
       }),
     ]);
+    const lineasPaquete = [...lineasPaqueteDelRango, ...lineasSaldo];
     const unidadesRealesPorProducto = new Map<number, number>();
     for (const d of lineasPaquete) {
       if (d.productoId == null) continue;
@@ -733,27 +789,46 @@ export class DashboardService {
     });
 
     // Comprobantes del rango filtrados por moneda (segmento)
-    const comprobantes = await this.prisma.comprobante.findMany({
-      where: {
-        empresaId,
-        ...(sedeId ? { sedeId } : {}),
-        ...(fechaEmision ? { fechaEmision } : {}),
-        tipoMoneda: monedaNorm,
-        estadoEnvioSunat: { not: 'ANULADO' as any },
-        ...this.filtroExcluirConvertidos,
-      },
-      select: { id: true },
-    });
+    const whereCat = {
+      empresaId,
+      ...(sedeId ? { sedeId } : {}),
+      ...(fechaEmision ? { fechaEmision } : {}),
+      tipoMoneda: monedaNorm,
+      estadoEnvioSunat: { not: 'ANULADO' as any },
+      ...this.filtroExcluirConvertidos,
+    };
+    const [comprobantes, parciales] = await Promise.all([
+      this.prisma.comprobante.findMany({ where: whereCat, select: { id: true } }),
+      this.enParte(whereCat),
+    ]);
     const compIds = comprobantes.map((c) => c.id);
-    if (compIds.length === 0) {
+    if (compIds.length === 0 && parciales.length === 0) {
       return { moneda: monedaNorm, categorias, grupos: [] };
     }
+    // Lo que falta facturar de las notas convertidas en parte.
+    const lineasSaldo = parciales
+      .flatMap((n) => n.detalles)
+      .filter((d: any) => d.productoId != null);
 
-    const detalles = await this.prisma.detalleComprobante.groupBy({
+    const agrupados = await this.prisma.detalleComprobante.groupBy({
       by: ['productoId'],
       where: { comprobanteId: { in: compIds }, productoId: { not: null } },
       _sum: { cantidad: true, mtoValorVenta: true },
     });
+    const porProducto = new Map<number, { cantidad: number; mtoValorVenta: number }>();
+    for (const d of [
+      ...agrupados.map((a) => ({ productoId: a.productoId, ...a._sum })),
+      ...lineasSaldo,
+    ]) {
+      const previo = porProducto.get(d.productoId as number) ?? { cantidad: 0, mtoValorVenta: 0 };
+      previo.cantidad += Number(d.cantidad ?? 0);
+      previo.mtoValorVenta += Number(d.mtoValorVenta ?? 0);
+      porProducto.set(d.productoId as number, previo);
+    }
+    const detalles = [...porProducto.entries()].map(([productoId, sum]) => ({
+      productoId,
+      _sum: sum,
+    }));
     if (detalles.length === 0) {
       return { moneda: monedaNorm, categorias, grupos: [] };
     }
@@ -787,7 +862,7 @@ export class DashboardService {
     ]);
     const mapProd = new Map(productos.map((p) => [p.id, p] as const));
     const unidadesRealesPorProducto = new Map<number, number>();
-    for (const d of lineasPaquete) {
+    for (const d of [...lineasPaquete, ...lineasSaldo]) {
       if (d.productoId == null) continue;
       const u = Number(d.unidadesPorPaquete) || 1;
       unidadesRealesPorProducto.set(
@@ -908,6 +983,13 @@ export class DashboardService {
 
     const TIPOS_FINANCIAMIENTO = ['PRESTAMO', 'INVERSION', 'CAPITAL'];
 
+    // Lo que falta facturar de las notas convertidas en parte: suma a las
+    // ventas, los pedidos, la utilidad y los gráficos del periodo.
+    const [parcialesCurr, parcialesPrev] = await Promise.all([
+      this.enParte({ ...baseComprobanteWhere, fechaEmision: currentRange, tipoDoc: { notIn: ['07'] } }),
+      this.enParte({ ...baseComprobanteWhere, fechaEmision: prevRange, tipoDoc: { notIn: ['07'] } }),
+    ]);
+
     const [
       ventasCurr,
       ventasPrev,
@@ -966,11 +1048,13 @@ export class DashboardService {
     );
 
     const ingresosCurr =
-      Number(ventasCurr ?? 0) -
+      Number(ventasCurr ?? 0) +
+      this.sumaPen(parcialesCurr) -
       Number(ventasNCCurr ?? 0) +
       otrosIngresosCurr;
     const ingresosPrev =
-      Number(ventasPrev ?? 0) -
+      Number(ventasPrev ?? 0) +
+      this.sumaPen(parcialesPrev) -
       Number(ventasNCPrev ?? 0) +
       otrosIngresosPrev;
     const ventasTrend =
@@ -978,7 +1062,7 @@ export class DashboardService {
         ? 100
         : ((ingresosCurr - ingresosPrev) / ingresosPrev) * 100;
 
-    const [pedidosCurr, pedidosPrev] = await Promise.all([
+    const [pedidosEnterosCurr, pedidosEnterosPrev] = await Promise.all([
       this.prisma.comprobante.count({
         where: {
           ...baseComprobanteWhere,
@@ -994,6 +1078,8 @@ export class DashboardService {
         },
       }),
     ]);
+    const pedidosCurr = pedidosEnterosCurr + parcialesCurr.length;
+    const pedidosPrev = pedidosEnterosPrev + parcialesPrev.length;
     const pedidosTrend =
       pedidosPrev === 0
         ? 100
@@ -1018,6 +1104,7 @@ export class DashboardService {
           tipoDoc: { notIn: ['07'] },
         },
         criterioIgv,
+        parcialesCurr,
       ),
       this.utilidadBrutaPen(
         {
@@ -1026,6 +1113,7 @@ export class DashboardService {
           tipoDoc: { notIn: ['07'] },
         },
         criterioIgv,
+        parcialesPrev,
       ),
     ]);
     const utilidadTrend =
@@ -1092,7 +1180,10 @@ export class DashboardService {
     });
 
     const mapDaily = new Map<string, number>();
-    for (const r of dailyVentasRows) {
+    for (const r of [
+      ...dailyVentasRows,
+      ...parcialesCurr.map((n) => ({ ...n, _sum: { mtoImpVenta: n.mtoImpVenta } })),
+    ]) {
       const f = this.toFechaLima(r.fechaEmision);
       mapDaily.set(
         f,
@@ -1104,7 +1195,7 @@ export class DashboardService {
       .map(([date, total]) => ({ date, total: Math.max(0, total) }))
       .sort((a, b) => a.date.localeCompare(b.date));
 
-    const ventasCanalRows = await this.prisma.comprobante.groupBy({
+    const ventasCanalAgrupadas = await this.prisma.comprobante.groupBy({
       by: ['medioPago', 'formaPagoTipo', 'tipoMoneda', 'tipoCambio'],
       // Excluir notas de crédito (07): su mtoImpVenta está guardado en positivo y
       // antes inflaba los importes por canal en vez de representar ventas reales.
@@ -1115,6 +1206,14 @@ export class DashboardService {
       },
       _sum: { mtoImpVenta: true },
     });
+
+    // El saldo de una nota en parte va por su propio medio de pago. Si es
+    // MIXTO o a crédito, ventasPorCanalPen no le encuentra pagos (la nota no
+    // está en su consulta) y lo deja en "Otros": no se pierde ni se inventa.
+    const ventasCanalRows = [
+      ...ventasCanalAgrupadas,
+      ...parcialesCurr.map((n) => ({ ...n, _sum: { mtoImpVenta: n.mtoImpVenta } })),
+    ];
 
     // Canal por el que llegó la venta (WhatsApp, TikTok, web…), en soles.
     const ventasOrigenRows = await this.prisma.comprobante.groupBy({
@@ -1127,13 +1226,18 @@ export class DashboardService {
       _sum: { mtoImpVenta: true },
       _count: { _all: true },
     });
-    const chartOrigenes = resumenPorCanal(
-      ventasOrigenRows.map((r) => ({
+    const chartOrigenes = resumenPorCanal([
+      ...ventasOrigenRows.map((r) => ({
         canalVenta: r.canalVenta,
         monto: montoEnPen(r._sum?.mtoImpVenta, r.tipoMoneda, r.tipoCambio),
         ventas: r._count?._all ?? 0,
       })),
-    );
+      ...parcialesCurr.map((n) => ({
+        canalVenta: n.canalVenta,
+        monto: montoEnPen(n.mtoImpVenta, n.tipoMoneda, n.tipoCambio),
+        ventas: 1,
+      })),
+    ]);
 
     const { sumTarjeta, sumTransferencia, sumRedes, sumEfectivo, sumOtros, sumCredito } =
       await this.ventasPorCanalPen(ventasCanalRows, {

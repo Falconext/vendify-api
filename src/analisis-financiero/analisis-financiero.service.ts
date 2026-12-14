@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { EstadoSunat, GastoOperativo } from '@prisma/client';
+import { notasEnParte } from '../comprobante/notas-en-parte';
 import { PrismaService } from '../prisma/prisma.service';
 import { montoEnPen } from '../common/utils/moneda.util';
 import { excluirNotasCreditoDeAnulacion } from '../common/utils/notas-credito.util';
@@ -521,6 +522,20 @@ export class AnalisisFinancieroService {
         },
       ],
     };
+  }
+
+  /**
+   * Las notas del rango convertidas solo en parte, recortadas a lo que no se
+   * facturó (ver notas-en-parte.ts). `filtroExcluirConvertidos` las saca
+   * enteras; cada reporte les suma esto para que el saldo no desaparezca.
+   */
+  private enParte(where: any): Promise<any[]> {
+    return notasEnParte(this.prisma, where, {
+      cliente: {
+        select: { id: true, nombre: true, nroDoc: true, departamento: true, provincia: true, distrito: true },
+      },
+      envioDespacho: { include: { repartidor: { select: { nombre: true, tipo: true } } } },
+    });
   }
 
   // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -1334,15 +1349,16 @@ export class AnalisisFinancieroService {
     const porSede = sedeId ? { sedeId } : {};
     const range = { gte: periodo.gte, lte: periodo.lte };
     const gastoWhere = this.buildGastoRangoWhere(empresaId, periodo, sedeId);
+    const whereVentas = {
+      empresaId,
+      ...porSede,
+      fechaEmision: { gte: range.gte, lte: range.lte },
+      ...this.filtroExcluirConvertidos,
+    };
     const [comprobantesRaw, gastos, campanas, ingresosManuales, egresosCaja] =
       await Promise.all([
         this.prisma.comprobante.findMany({
-          where: {
-            empresaId,
-            ...porSede,
-            fechaEmision: { gte: range.gte, lte: range.lte },
-            ...this.filtroExcluirConvertidos,
-          },
+          where: whereVentas,
           select: {
             tipoDoc: true,
             estadoEnvioSunat: true,
@@ -1417,7 +1433,8 @@ export class AnalisisFinancieroService {
       ]);
     const comprobantes = await this.excluirNotasCreditoDeAnulacion(
       empresaId,
-      comprobantesRaw,
+      // Más lo que falta facturar de las notas convertidas en parte.
+      [...comprobantesRaw, ...(await this.enParte(whereVentas))] as typeof comprobantesRaw,
     );
     const [comprasConsumo, creditoFiscal, comprasSinProducto] = await Promise.all([
       this.comprasConsumoComoGastos(empresaId, range.gte, range.lte, sedeId),
@@ -1799,14 +1816,15 @@ export class AnalisisFinancieroService {
 
     // Single query per entity covering the full window
     const criterio = await this.criterioIgvEmpresa(empresaId);
+    const whereVentas = {
+      empresaId,
+      ...porSede,
+      fechaEmision: { gte: rangeGte, lte: rangeLte },
+      ...this.filtroExcluirConvertidos,
+    };
     const [comprobantesRaw, gastos, todosIngresosManuales] = await Promise.all([
       this.prisma.comprobante.findMany({
-        where: {
-          empresaId,
-          ...porSede,
-          fechaEmision: { gte: rangeGte, lte: rangeLte },
-          ...this.filtroExcluirConvertidos,
-        },
+        where: whereVentas,
         select: {
           tipoDoc: true,
           estadoEnvioSunat: true,
@@ -1864,7 +1882,8 @@ export class AnalisisFinancieroService {
     ]);
     const comprobantes = await this.excluirNotasCreditoDeAnulacion(
       empresaId,
-      comprobantesRaw,
+      // Más lo que falta facturar de las notas convertidas en parte.
+      [...comprobantesRaw, ...(await this.enParte(whereVentas))] as typeof comprobantesRaw,
     );
     const comprasVentana = (
       await this.comprasConsumoComoGastos(empresaId, rangeGte, rangeLte, sedeId)
@@ -2115,13 +2134,14 @@ export class AnalisisFinancieroService {
           : `${fechaInicio} al ${fechaFin}`
         : `${this.mesLabel(mesFinal)} ${anioFinal}`;
 
+    const whereVentas = {
+      empresaId,
+      ...(sedeId ? { sedeId } : {}),
+      fechaEmision: { gte: range.gte, lte: range.lte },
+      ...this.filtroExcluirConvertidos,
+    };
     const comprobantesRaw = await this.prisma.comprobante.findMany({
-      where: {
-        empresaId,
-        ...(sedeId ? { sedeId } : {}),
-        fechaEmision: { gte: range.gte, lte: range.lte },
-        ...this.filtroExcluirConvertidos,
-      },
+      where: whereVentas,
       select: {
         tipoDoc: true,
         estadoEnvioSunat: true,
@@ -2151,7 +2171,8 @@ export class AnalisisFinancieroService {
     const criterio = await this.criterioIgvEmpresa(empresaId);
     const comprobantes = await this.excluirNotasCreditoDeAnulacion(
       empresaId,
-      comprobantesRaw,
+      // Más lo que falta facturar de las notas convertidas en parte.
+      [...comprobantesRaw, ...(await this.enParte(whereVentas))] as typeof comprobantesRaw,
     );
 
     // catKey → { prodKey → accumulator }
@@ -2348,13 +2369,14 @@ export class AnalisisFinancieroService {
         : `${fechaInicio} al ${fechaFin}`
       : `${this.mesLabel(mesFinal)} ${anioFinal}`;
 
+    const whereVentas = {
+      empresaId,
+      ...(sedeId ? { sedeId } : {}),
+      fechaEmision: { gte: range.gte, lte: range.lte },
+      ...this.filtroExcluirConvertidos,
+    };
     const comprobantesRaw = await this.prisma.comprobante.findMany({
-      where: {
-        empresaId,
-        ...(sedeId ? { sedeId } : {}),
-        fechaEmision: { gte: range.gte, lte: range.lte },
-        ...this.filtroExcluirConvertidos,
-      },
+      where: whereVentas,
       select: {
         id: true,
         tipoDoc: true,
@@ -2395,7 +2417,8 @@ export class AnalisisFinancieroService {
     });
     const comprobantes = await this.excluirNotasCreditoDeAnulacion(
       empresaId,
-      comprobantesRaw,
+      // Más lo que falta facturar de las notas convertidas en parte.
+      [...comprobantesRaw, ...(await this.enParte(whereVentas))] as typeof comprobantesRaw,
     );
 
     const limpiar = (v?: string | null) =>
@@ -3170,13 +3193,14 @@ export class AnalisisFinancieroService {
         : `${fechaInicio} al ${fechaFin}`
       : `${this.mesLabel(mesFinal)} ${anioFinal}`;
 
+    const whereVentas = {
+      empresaId,
+      ...(sedeId ? { sedeId } : {}),
+      fechaEmision: { gte: range.gte, lte: range.lte },
+      ...this.filtroExcluirConvertidos,
+    };
     const comprobantesRaw = await this.prisma.comprobante.findMany({
-      where: {
-        empresaId,
-        ...(sedeId ? { sedeId } : {}),
-        fechaEmision: { gte: range.gte, lte: range.lte },
-        ...this.filtroExcluirConvertidos,
-      },
+      where: whereVentas,
       select: {
         tipoDoc: true,
         estadoEnvioSunat: true,
@@ -3210,7 +3234,8 @@ export class AnalisisFinancieroService {
     const criterio = await this.criterioIgvEmpresa(empresaId);
     const comprobantes = await this.excluirNotasCreditoDeAnulacion(
       empresaId,
-      comprobantesRaw,
+      // Más lo que falta facturar de las notas convertidas en parte.
+      [...comprobantesRaw, ...(await this.enParte(whereVentas))] as typeof comprobantesRaw,
     );
 
     interface AccProducto {
