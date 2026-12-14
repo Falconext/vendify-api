@@ -3037,6 +3037,11 @@ export class TiendaService {
       enPreventa,
     );
     if (enPreventa.size) {
+      await this.preventa.validarCupo(
+        empresa.id,
+        new Map([...pedidoPorProducto].map(([id, l]) => [id, l.cantidad])),
+        enPreventa,
+      );
       itemsData.forEach((item) => {
         if (enPreventa.has(item.productoId)) item.esPreventa = true;
       });

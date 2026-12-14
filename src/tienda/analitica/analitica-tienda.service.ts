@@ -146,8 +146,12 @@ export class AnaliticaTiendaService {
       .sort((a, b) => b.ventas - a.ventas || b.vistas - a.vistas)
       .slice(0, TOP_PRODUCTOS);
 
+    // El periodo anterior del mismo largo, para comparar (↑/↓ en los KPIs).
+    const anterior = await this.kpisDe(empresaId, new Date(desde.getTime() - (hasta.getTime() - desde.getTime())), desde);
+
     return {
       rango: { desde: porDia[0]?.dia, hasta: porDia[porDia.length - 1]?.dia, dias },
+      anterior,
       kpis: {
         visitantes,
         pedidos,
@@ -161,6 +165,29 @@ export class AnaliticaTiendaService {
       canales,
       dispositivos: dispositivos.map((d) => ({ dispositivo: d.dispositivo, visitantes: num(d.n) })),
       productos,
+    };
+  }
+
+  /** KPIs de un rango (para el periodo anterior). */
+  private async kpisDe(empresaId: number, desde: Date, hasta: Date) {
+    const [eventos, compras] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ visitantes: bigint; agregaron: bigint }>>`
+        SELECT COUNT(DISTINCT "visitanteId") FILTER (WHERE tipo = 'VISITA') AS visitantes,
+               COUNT(DISTINCT "visitanteId") FILTER (WHERE tipo = 'AGREGAR_CARRITO') AS agregaron
+        FROM "EventoTienda" WHERE "empresaId" = ${empresaId} AND "creadoEn" >= ${desde} AND "creadoEn" < ${hasta}`,
+      this.prisma.$queryRaw<Array<{ pedidos: bigint; ventas: unknown; compradores: bigint }>>`
+        SELECT COUNT(*) AS pedidos, COALESCE(SUM(total), 0) AS ventas, COUNT(DISTINCT "visitanteId") AS compradores
+        FROM "PedidoTienda" WHERE "empresaId" = ${empresaId} AND "creadoEn" >= ${desde} AND "creadoEn" < ${hasta} AND estado <> 'CANCELADO'`,
+    ]);
+    const visitantes = num(eventos[0]?.visitantes);
+    const pedidos = num(compras[0]?.pedidos);
+    const ventas = Math.round(num(compras[0]?.ventas) * 100) / 100;
+    return {
+      visitantes,
+      pedidos,
+      ventas,
+      ticketPromedio: pedidos ? Math.round((ventas / pedidos) * 100) / 100 : 0,
+      conversion: tasa(num(compras[0]?.compradores), visitantes),
     };
   }
 }

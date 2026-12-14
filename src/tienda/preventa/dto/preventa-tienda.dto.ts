@@ -29,6 +29,14 @@ export class ActualizarPreventaDto {
   @IsString()
   @MaxLength(120)
   nota?: string | null;
+
+  /** Unidades a vender en preventa (null = sin tope). */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  cupo?: number | null;
 }
 
 export class AvisameDto {

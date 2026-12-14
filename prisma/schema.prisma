@@ -433,6 +433,7 @@ model Empresa {
   programaPuntosTienda          ProgramaPuntosTienda?
   configDevolucionesTienda      ConfigDevolucionesTienda?
   avisosStockTienda             AvisoStockTienda[]
+  configVentaGiftCards          ConfigVentaGiftCardTienda?
   eventosTienda                 EventoTienda[]
   devolucionesTienda            DevolucionTienda[]
   movimientosPuntosTienda       MovimientoPuntosTienda[]
@@ -682,6 +683,9 @@ model Producto {
   preventaFechaLlegada DateTime?
   /// "Llega en 15 días", "Entrega desde el 10 de diciembre"…
   preventaNota        String?
+  /// Cuántas unidades se venden en preventa (null = sin tope). Al llenarse,
+  /// el producto vuelve a verse agotado (con "avísame").
+  preventaCupo        Int?
   avisosStock         AvisoStockTienda[]
   marcaId             Int?
   ratingAvg           Decimal?             @default(0)
@@ -4328,6 +4332,14 @@ model GiftCardTienda {
   mensaje             String?
   notaInterna         String?
   creadoPorId         Int?
+  /// Comprada en la tienda online (origen TIENDA): no se puede usar hasta que
+  /// el negocio confirme su pago; ahí se envía al destinatario.
+  pendientePago       Boolean              @default(false)
+  /// PANEL (la emitió el negocio) o TIENDA (la compró un cliente).
+  origen              String               @default("PANEL")
+  compradorNombre     String?
+  compradorCelular    String?
+  medioPagoCompra     String?
   creadoEn            DateTime             @default(now())
   actualizadoEn       DateTime             @updatedAt
   movimientos         MovimientoGiftCard[]
@@ -4506,6 +4518,21 @@ enum TipoEventoTienda {
   VER_PRODUCTO
   AGREGAR_CARRITO
   INICIAR_CHECKOUT
+}
+
+/// Venta de gift cards en la tienda online (tienda/gift-cards). Sin fila: no se venden.
+model ConfigVentaGiftCardTienda {
+  id            Int      @id @default(autoincrement())
+  empresaId     Int      @unique
+  empresa       Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  activo        Boolean  @default(false)
+  /// Montos que se ofrecen (S/).
+  montos        Int[]    @default([50, 100, 200])
+  /// El comprador puede escribir otro monto (entre montoMin y montoMax).
+  montoLibre    Boolean  @default(true)
+  montoMin      Int      @default(20)
+  montoMax      Int      @default(1000)
+  actualizadoEn DateTime @updatedAt
 }
 
 /// Eventos anónimos del embudo de la tienda (tienda/analitica): uno por

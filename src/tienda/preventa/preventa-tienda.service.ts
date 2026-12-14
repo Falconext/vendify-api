@@ -51,10 +51,64 @@ export class PreventaTiendaService {
     if (!(await funcionesDeEmpresa(this.prisma, empresaId)).preventa) return [];
     const filas = await this.prisma.producto.findMany({
       where: { empresaId, preventaActiva: true, publicarEnTienda: true, estado: 'ACTIVO' },
-      select: { id: true, preventaFechaLlegada: true, preventaNota: true },
+      select: { id: true, preventaFechaLlegada: true, preventaNota: true, preventaCupo: true },
       take: 500,
     });
-    return filas.map((p) => ({ productoId: p.id, fechaLlegada: p.preventaFechaLlegada, nota: p.preventaNota }));
+    const vendidos = await this.vendidosEnPreventa(filas.filter((p) => p.preventaCupo != null).map((p) => p.id));
+    return filas.flatMap((p) => {
+      const quedan = p.preventaCupo == null ? null : Math.max(0, p.preventaCupo - (vendidos.get(p.id) ?? 0));
+      // Cupo lleno: deja de estar en preventa para la tienda (se ve agotado, con "avísame").
+      if (quedan === 0) return [];
+      return [{ productoId: p.id, fechaLlegada: p.preventaFechaLlegada, nota: p.preventaNota, quedan }];
+    });
+  }
+
+  /** Unidades ya pedidas en preventa (pedidos no cancelados), por producto raíz (él y sus variantes). */
+  async vendidosEnPreventa(raices: number[]): Promise<Map<number, number>> {
+    if (!raices.length) return new Map();
+    const filas = await this.prisma.$queryRaw<Array<{ raiz: number; unidades: unknown }>>`
+      SELECT COALESCE(pr."productoPadreId", pr.id) AS raiz, SUM(i.cantidad) AS unidades
+      FROM "ItemPedidoTienda" i
+      JOIN "PedidoTienda" p ON p.id = i."pedidoId"
+      JOIN "Producto" pr ON pr.id = i."productoId"
+      WHERE i."esPreventa" = true AND p.estado <> 'CANCELADO'
+        AND COALESCE(pr."productoPadreId", pr.id) IN (${Prisma.join(raices)})
+      GROUP BY 1`;
+    return new Map(filas.map((f) => [Number(f.raiz), Number(f.unidades ?? 0)]));
+  }
+
+  /**
+   * El pedido no puede pasar el cupo de preventa (de él y sus variantes juntas).
+   * `cantidades`: unidades pedidas por producto (línea).
+   */
+  async validarCupo(empresaId: number, cantidades: Map<number, number>, enPreventa: Set<number>) {
+    const ids = [...cantidades.keys()].filter((id) => enPreventa.has(id));
+    if (!ids.length) return;
+    const productos = await this.prisma.producto.findMany({
+      where: { id: { in: ids }, empresaId },
+      select: { id: true, productoPadreId: true, descripcion: true, preventaCupo: true, productoPadre: { select: { descripcion: true, preventaCupo: true } } },
+    });
+    const pedido = new Map<number, { cupo: number; nombre: string; unidades: number }>();
+    for (const p of productos) {
+      const raiz = p.productoPadreId ?? p.id;
+      const cupo = p.productoPadreId ? p.productoPadre?.preventaCupo : p.preventaCupo;
+      if (cupo == null) continue;
+      const actual = pedido.get(raiz) ?? { cupo, nombre: p.productoPadre?.descripcion ?? p.descripcion, unidades: 0 };
+      actual.unidades += cantidades.get(p.id) ?? 0;
+      pedido.set(raiz, actual);
+    }
+    if (!pedido.size) return;
+    const vendidos = await this.vendidosEnPreventa([...pedido.keys()]);
+    for (const [raiz, x] of pedido) {
+      const quedan = Math.max(0, x.cupo - (vendidos.get(raiz) ?? 0));
+      if (x.unidades > quedan) {
+        throw new BadRequestException(
+          quedan > 0
+            ? `De ${x.nombre} quedan ${quedan} en preventa. Ajusta la cantidad.`
+            : `Se agotó la preventa de ${x.nombre}.`,
+        );
+      }
+    }
   }
 
   /**
@@ -120,6 +174,7 @@ export class PreventaTiendaService {
           preventaActiva: true,
           preventaFechaLlegada: true,
           preventaNota: true,
+          preventaCupo: true,
           _count: { select: { avisosStock: { where: { avisadoEn: null } } } },
         },
         orderBy: [{ preventaActiva: 'desc' }, { id: 'desc' }],
@@ -130,8 +185,14 @@ export class PreventaTiendaService {
       this.prisma.avisoStockTienda.count({ where: { empresaId, avisadoEn: null } }),
       this.prisma.producto.count({ where: { empresaId, preventaActiva: true } }),
     ]);
+    const vendidos = await this.vendidosEnPreventa(productos.filter((p) => p.preventaActiva).map((p) => p.id));
     return {
-      items: productos.map(({ _count, ...p }) => ({ ...p, stock: Number(p.stock ?? 0), avisosPendientes: _count.avisosStock })),
+      items: productos.map(({ _count, ...p }) => ({
+        ...p,
+        stock: Number(p.stock ?? 0),
+        avisosPendientes: _count.avisosStock,
+        vendidosPreventa: vendidos.get(p.id) ?? 0,
+      })),
       total,
       pagina,
       porPagina: POR_PAGINA,
@@ -146,12 +207,13 @@ export class PreventaTiendaService {
         preventaActiva: dto.activa,
         ...(dto.fechaLlegada !== undefined ? { preventaFechaLlegada: dto.fechaLlegada ? new Date(`${dto.fechaLlegada}T12:00:00-05:00`) : null } : {}),
         ...(dto.nota !== undefined ? { preventaNota: dto.nota?.trim().slice(0, 120) || null } : {}),
+        ...(dto.cupo !== undefined ? { preventaCupo: dto.cupo } : {}),
       },
     });
     if (!r.count) throw new NotFoundException('Producto no encontrado');
     return this.prisma.producto.findUniqueOrThrow({
       where: { id: productoId },
-      select: { id: true, preventaActiva: true, preventaFechaLlegada: true, preventaNota: true },
+      select: { id: true, preventaActiva: true, preventaFechaLlegada: true, preventaNota: true, preventaCupo: true },
     });
   }
 

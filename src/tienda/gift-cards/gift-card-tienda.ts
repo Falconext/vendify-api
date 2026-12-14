@@ -31,6 +31,8 @@ export interface GiftCardParaEvaluar {
   saldo: unknown;
   activo: boolean;
   fechaVence?: Date | null;
+  /** Comprada en la tienda y sin pago confirmado. */
+  pendientePago?: boolean;
 }
 
 export interface AplicacionGiftCard {
@@ -84,6 +86,7 @@ export function fechaVenceGiftCard(fecha?: string | null): Date | null {
 export function motivoNoUsable(card: GiftCardParaEvaluar | null, ahora: Date): string | null {
   if (!card) return MENSAJE_GIFT_CARD_NO_VALIDA;
   if (!card.activo) return 'Esta gift card está desactivada.';
+  if (card.pendientePago) return 'Esta gift card aún no está activa: falta confirmar su pago.';
   if (card.fechaVence && card.fechaVence.getTime() < ahora.getTime()) return 'Esta gift card ya venció.';
   if (!(Number(card.saldo) > 0)) return 'Esta gift card ya no tiene saldo.';
   return null;
@@ -149,4 +152,43 @@ export function textoParaEnviar(opts: {
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+export interface ConfigVentaGiftCards {
+  activo: boolean;
+  montos: number[];
+  montoLibre: boolean;
+  montoMin: number;
+  montoMax: number;
+}
+
+export const CONFIG_VENTA_POR_DEFECTO: Readonly<ConfigVentaGiftCards> = Object.freeze({
+  activo: false,
+  montos: [50, 100, 200],
+  montoLibre: true,
+  montoMin: 20,
+  montoMax: 1000,
+});
+
+export function configVentaDe(fila: Partial<ConfigVentaGiftCards> | null | undefined): ConfigVentaGiftCards {
+  if (!fila) return { ...CONFIG_VENTA_POR_DEFECTO, montos: [...CONFIG_VENTA_POR_DEFECTO.montos] };
+  const montos = [...new Set((fila.montos ?? []).map((m) => Math.trunc(Number(m))).filter((m) => m >= 1 && m <= MONTO_MAXIMO_GIFT_CARD))].sort((a, b) => a - b);
+  const montoMin = Math.max(1, Math.trunc(Number(fila.montoMin ?? 20)) || 1);
+  return {
+    activo: fila.activo === true,
+    montos,
+    montoLibre: fila.montoLibre !== false,
+    montoMin,
+    montoMax: Math.min(MONTO_MAXIMO_GIFT_CARD, Math.max(montoMin, Math.trunc(Number(fila.montoMax ?? 1000)) || montoMin)),
+  };
+}
+
+/** ¿Se puede comprar ese monto en la tienda? Devuelve el motivo si no. */
+export function motivoMontoVenta(c: ConfigVentaGiftCards, monto: number): string | null {
+  if (!(monto > 0)) return 'Elige un monto.';
+  if (c.montos.includes(monto)) return null;
+  if (!c.montoLibre) return 'Elige uno de los montos de la tienda.';
+  if (!Number.isInteger(monto)) return 'El monto debe ser en soles enteros.';
+  if (monto < c.montoMin || monto > c.montoMax) return `El monto va de S/ ${c.montoMin} a S/ ${c.montoMax}.`;
+  return null;
 }

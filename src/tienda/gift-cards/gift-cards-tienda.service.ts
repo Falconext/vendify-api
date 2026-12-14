@@ -1,9 +1,15 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { randomInt } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { WhatsAppService } from '../../whatsapp/whatsapp.service';
+import { NotificacionesService } from '../../notificaciones/notificaciones.service';
+import { funcionesDeEmpresa } from '../funciones-tienda';
 import { urlTienda } from '../retencion/tienda-de-slug';
 import {
+  configVentaDe,
+  motivoMontoVenta,
+  type ConfigVentaGiftCards,
   codigosGiftCardDelPedido,
   fechaVenceGiftCard,
   formatearCodigoGiftCard,
@@ -55,6 +61,11 @@ const SELECT_LISTA = {
   destinatarioEmail: true,
   mensaje: true,
   notaInterna: true,
+  pendientePago: true,
+  origen: true,
+  compradorNombre: true,
+  compradorCelular: true,
+  medioPagoCompra: true,
   creadoEn: true,
 } satisfies Prisma.GiftCardTiendaSelect;
 
@@ -65,7 +76,15 @@ const SELECT_LISTA = {
  */
 @Injectable()
 export class GiftCardsTiendaService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(GiftCardsTiendaService.name);
+
+  // WhatsApp y notificaciones solo existen en la instancia del módulo (la del
+  // panel y la compra pública); la perezosa de TiendaService no los necesita.
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly whatsapp?: WhatsAppService,
+    @Optional() private readonly notificaciones?: NotificacionesService,
+  ) {}
 
   // ── Panel ────────────────────────────────────────────────────────────────
 
@@ -85,7 +104,9 @@ export class GiftCardsTiendaService {
           }
         : {}),
       ...(q.estado === 'CON_SALDO'
-        ? { activo: true, saldo: { gt: 0 }, OR: [{ fechaVence: null }, { fechaVence: { gte: ahora } }] }
+        ? { activo: true, pendientePago: false, saldo: { gt: 0 }, OR: [{ fechaVence: null }, { fechaVence: { gte: ahora } }] }
+        : q.estado === 'POR_PAGAR'
+          ? { pendientePago: true, activo: true }
         : q.estado === 'AGOTADAS'
           ? { saldo: { lte: 0 } }
           : q.estado === 'VENCIDAS'
@@ -131,23 +152,26 @@ export class GiftCardsTiendaService {
 
   /** Lo emitido y lo que falta canjear: ese saldo es plata que el negocio debe en productos. */
   private async resumen(empresaId: number, ahora: Date) {
-    const [emitido, pendiente] = await Promise.all([
+    // Las compradas en la tienda sin pago confirmado no cuentan como emitidas.
+    const [emitido, pendiente, porPagar] = await Promise.all([
       this.prisma.giftCardTienda.aggregate({
-        where: { empresaId },
+        where: { empresaId, pendientePago: false },
         _sum: { montoInicial: true },
         _count: true,
       }),
       this.prisma.giftCardTienda.aggregate({
-        where: { empresaId, activo: true, saldo: { gt: 0 }, OR: [{ fechaVence: null }, { fechaVence: { gte: ahora } }] },
+        where: { empresaId, activo: true, pendientePago: false, saldo: { gt: 0 }, OR: [{ fechaVence: null }, { fechaVence: { gte: ahora } }] },
         _sum: { saldo: true },
         _count: true,
       }),
+      this.prisma.giftCardTienda.count({ where: { empresaId, activo: true, pendientePago: true } }),
     ]);
     return {
       emitidas: emitido._count,
       montoEmitido: r2(Number(emitido._sum.montoInicial ?? 0)),
       conSaldo: pendiente._count,
       saldoPendiente: r2(Number(pendiente._sum.saldo ?? 0)),
+      porPagar,
     };
   }
 
@@ -235,7 +259,10 @@ export class GiftCardsTiendaService {
           },
           select: { id: true },
         });
-        return this.detalle(empresaId, card.id);
+        const detalle = await this.detalle(empresaId, card.id);
+        // Con correo del destinatario, le llega solo (fase 2 de gift cards).
+        if (datos.destinatarioEmail) void this.enviarCorreo(empresaId, card.id);
+        return detalle;
       } catch (e) {
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
           if (manual) throw new BadRequestException('Ya existe una gift card con ese código.');
@@ -304,8 +331,192 @@ export class GiftCardsTiendaService {
       codigo: formatearCodigoGiftCard(c.codigo),
       montoInicial: Number(c.montoInicial),
       saldo,
-      estado: !c.activo ? 'DESACTIVADA' : vencida ? 'VENCIDA' : saldo <= 0 ? 'AGOTADA' : 'CON_SALDO',
+      estado: !c.activo ? 'DESACTIVADA' : c.pendientePago ? 'POR_PAGAR' : vencida ? 'VENCIDA' : saldo <= 0 ? 'AGOTADA' : 'CON_SALDO',
     };
+  }
+
+  // ── Venta en la tienda online ────────────────────────────────────────────
+
+  async configVenta(empresaId: number): Promise<ConfigVentaGiftCards> {
+    return configVentaDe((await this.prisma.configVentaGiftCardTienda.findUnique({ where: { empresaId } })) as never);
+  }
+
+  async guardarConfigVenta(empresaId: number, dto: Partial<ConfigVentaGiftCards>) {
+    const c = configVentaDe({ ...(await this.configVenta(empresaId)), ...dto });
+    if (c.activo && !c.montos.length && !c.montoLibre) {
+      throw new BadRequestException('Elige al menos un monto o deja que el cliente escriba el suyo.');
+    }
+    await this.prisma.configVentaGiftCardTienda.upsert({ where: { empresaId }, create: { empresaId, ...c }, update: c });
+    return this.configVenta(empresaId);
+  }
+
+  /** Lo que ve la página pública de compra; null si la tienda no las vende. */
+  async ventaPublica(empresaId: number) {
+    if (!(await funcionesDeEmpresa(this.prisma, empresaId)).giftCards) return null;
+    const c = await this.configVenta(empresaId);
+    if (!c.activo) return null;
+    const { activo: _a, ...resto } = c;
+    return resto;
+  }
+
+  /**
+   * Un cliente compra una gift card en la tienda. Queda POR PAGAR (no se
+   * puede usar) hasta que el negocio confirme el pago; el código no se
+   * muestra: le llega al destinatario al confirmarse.
+   */
+  async comprarPublica(
+    empresaId: number,
+    dto: {
+      monto: number;
+      compradorNombre: string;
+      compradorCelular: string;
+      medioPago: string;
+      destinatarioNombre?: string;
+      destinatarioCelular?: string;
+      destinatarioEmail?: string;
+      mensaje?: string;
+    },
+  ) {
+    const venta = await this.ventaPublica(empresaId);
+    if (!venta) throw new NotFoundException('Esta tienda no vende gift cards por ahora.');
+    const monto = Number(dto.monto);
+    const motivo = motivoMontoVenta({ ...venta, activo: true }, monto);
+    if (motivo) throw new BadRequestException(motivo);
+    const celularComprador = dto.compradorCelular.replace(/\D/g, '').slice(-9);
+    if (celularComprador.length !== 9) throw new BadRequestException('Escribe tu celular (9 dígitos).');
+    const celularDestino = dto.destinatarioCelular?.replace(/\D/g, '').slice(-9) || null;
+    if (celularDestino && celularDestino.length !== 9) throw new BadRequestException('El celular de quien la recibe debe tener 9 dígitos.');
+    if (!celularDestino && !dto.destinatarioEmail?.trim()) {
+      throw new BadRequestException('Escribe el celular o el correo de quien la recibe: ahí le llega.');
+    }
+    for (let intento = 0; intento < 5; intento++) {
+      try {
+        const card = await this.prisma.giftCardTienda.create({
+          data: {
+            empresaId,
+            codigo: generarCodigoGiftCard(randomInt),
+            montoInicial: monto,
+            saldo: monto,
+            pendientePago: true,
+            origen: 'TIENDA',
+            compradorNombre: dto.compradorNombre.trim().slice(0, 120),
+            compradorCelular: celularComprador,
+            medioPagoCompra: dto.medioPago,
+            destinatarioNombre: dto.destinatarioNombre?.trim().slice(0, 120) || null,
+            destinatarioCelular: celularDestino,
+            destinatarioEmail: dto.destinatarioEmail?.trim().toLowerCase() || null,
+            mensaje: dto.mensaje?.trim().slice(0, 300) || null,
+            notaInterna: `Comprada en la tienda por ${dto.compradorNombre.trim()} (${celularComprador}) · ${dto.medioPago}`,
+            movimientos: { create: { tipo: 'EMISION', monto, saldoDespues: monto, nota: 'Compra en la tienda (por confirmar pago)' } },
+          },
+          select: { id: true, codigo: true },
+        });
+        void this.notificaciones
+          ?.notificarAdminsEmpresa({
+            empresaId,
+            tipo: 'INFO',
+            titulo: '🎁 Compraron una gift card en tu tienda',
+            mensaje: `${dto.compradorNombre.trim()} compró una gift card de S/ ${monto.toFixed(2)} (${dto.medioPago}). Confirma el pago en Tienda → Gift cards para enviarla.`,
+            metaData: { giftCardId: card.id },
+          })
+          .catch((e: unknown) => this.logger.warn(`Aviso de gift card ${card.id}: ${(e as Error)?.message ?? e}`));
+        return { id: card.id, referencia: mascaraGiftCard(card.codigo), monto };
+      } catch (e) {
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') continue;
+        throw e;
+      }
+    }
+    throw new BadRequestException('No se pudo registrar la compra. Intenta de nuevo.');
+  }
+
+  /**
+   * El negocio confirma el pago de una gift card comprada en la tienda: queda
+   * activa y le llega al destinatario (WhatsApp y/o correo) y al comprador.
+   */
+  async confirmarPago(empresaId: number, id: number, usuarioId?: number) {
+    const r = await this.prisma.giftCardTienda.updateMany({
+      where: { id, empresaId, pendientePago: true, activo: true },
+      data: { pendientePago: false },
+    });
+    if (!r.count) {
+      await this.existe(empresaId, id);
+      throw new BadRequestException('Esta gift card no está esperando pago.');
+    }
+    await this.prisma.movimientoGiftCard.create({
+      data: { giftCardId: id, tipo: 'AJUSTE', monto: 0, saldoDespues: (await this.prisma.giftCardTienda.findUniqueOrThrow({ where: { id }, select: { saldo: true } })).saldo, usuarioId: usuarioId ?? null, nota: 'Pago confirmado' },
+    });
+    const entregas = await this.entregar(empresaId, id);
+    return { ...(await this.detalle(empresaId, id)), entregas };
+  }
+
+  /** Envía la gift card a quien la recibe (y avisa al comprador). Nunca lanza. */
+  private async entregar(empresaId: number, id: number) {
+    const card = await this.prisma.giftCardTienda.findUnique({
+      where: { id },
+      select: { destinatarioCelular: true, destinatarioEmail: true, compradorCelular: true, compradorNombre: true, saldo: true },
+    });
+    const entregas = { whatsapp: false, correo: false };
+    if (!card) return entregas;
+    const { textoEnvio } = await this.detalle(empresaId, id);
+    if (this.whatsapp && card.destinatarioCelular) {
+      const r = await this.whatsapp.enviarTexto(card.destinatarioCelular, textoEnvio, empresaId).catch(() => null);
+      entregas.whatsapp = !!r?.success;
+    }
+    if (card.destinatarioEmail) entregas.correo = await this.enviarCorreo(empresaId, id);
+    if (this.whatsapp && card.compradorCelular && card.compradorCelular !== card.destinatarioCelular) {
+      const aviso = `¡Gracias${card.compradorNombre ? ` ${card.compradorNombre.split(/\s+/)[0]}` : ''}! Confirmamos tu pago y ya enviamos la gift card de S/ ${Number(card.saldo).toFixed(2)}.`;
+      await this.whatsapp.enviarTexto(card.compradorCelular, aviso, empresaId).catch(() => null);
+    }
+    return entregas;
+  }
+
+  /** Correo con la gift card a su destinatario (Resend). true si salió. */
+  async enviarCorreo(empresaId: number, id: number): Promise<boolean> {
+    try {
+      const resendKey = process.env.RESEND_API_KEY;
+      const card = await this.prisma.giftCardTienda.findFirst({
+        where: { id, empresaId, activo: true, pendientePago: false },
+        select: {
+          codigo: true,
+          saldo: true,
+          fechaVence: true,
+          destinatarioNombre: true,
+          destinatarioEmail: true,
+          mensaje: true,
+          compradorNombre: true,
+          empresa: { select: { nombreComercial: true, razonSocial: true, slugTienda: true } },
+        },
+      });
+      if (!resendKey || !card?.destinatarioEmail) return false;
+      const tienda = card.empresa.nombreComercial || card.empresa.razonSocial || 'nuestra tienda';
+      const fromEmail = process.env.RESEND_FROM_EMAIL || process.env.MAIL_FROM || 'noreply@vendify.pe';
+      const { Resend } = await import('resend');
+      const { render } = await import('@react-email/render');
+      const { GiftCardEmail } = await import('../emails/GiftCardEmail.js');
+      const html = await render(
+        (GiftCardEmail as any)({
+          tienda,
+          destinatario: card.destinatarioNombre,
+          deParteDe: card.compradorNombre,
+          mensaje: card.mensaje,
+          codigo: formatearCodigoGiftCard(card.codigo),
+          monto: `S/ ${Number(card.saldo).toFixed(2)}`,
+          vence: card.fechaVence ? card.fechaVence.toLocaleDateString('es-PE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Lima' }) : null,
+          urlTienda: urlDeTienda(card.empresa),
+        }),
+      );
+      const { error } = await new Resend(resendKey).emails.send({
+        from: `${tienda} <${fromEmail}>`,
+        to: card.destinatarioEmail,
+        subject: `🎁 Tienes una gift card de S/ ${Number(card.saldo).toFixed(2)} en ${tienda}`,
+        html,
+      });
+      if (error) throw new Error(error.message);
+      return true;
+    } catch (e) {
+      this.logger.warn(`Correo de la gift card ${id} no enviado: ${(e as Error)?.message ?? e}`);
+      return false;
+    }
   }
 
   // ── Checkout ─────────────────────────────────────────────────────────────
@@ -316,7 +527,7 @@ export class GiftCardsTiendaService {
     const card = n
       ? await this.prisma.giftCardTienda.findUnique({
           where: { empresaId_codigo: { empresaId, codigo: n } },
-          select: { id: true, codigo: true, saldo: true, activo: true, fechaVence: true },
+          select: { id: true, codigo: true, saldo: true, activo: true, fechaVence: true, pendientePago: true },
         })
       : null;
     const motivo = motivoNoUsable(card, new Date());
@@ -342,7 +553,7 @@ export class GiftCardsTiendaService {
     }
     const filas = await this.prisma.giftCardTienda.findMany({
       where: { empresaId, codigo: { in: lista } },
-      select: { id: true, codigo: true, saldo: true, activo: true, fechaVence: true },
+      select: { id: true, codigo: true, saldo: true, activo: true, fechaVence: true, pendientePago: true },
     });
     const porCodigo = new Map(filas.map((f) => [f.codigo, f]));
     return lista.map((c) => {
@@ -370,6 +581,7 @@ export class GiftCardsTiendaService {
             id: a.giftCardId,
             empresaId,
             activo: true,
+            pendientePago: false,
             saldo: { gte: a.monto },
             OR: [{ fechaVence: null }, { fechaVence: { gte: ahora } }],
           },

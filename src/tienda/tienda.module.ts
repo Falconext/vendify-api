@@ -16,7 +16,7 @@ import { EnvioDespachoModule } from '../envio-despacho/envio-despacho.module';
 import { PedidoNotaVentaService } from './pedido-nota-venta.service';
 import { CuponesTiendaController } from './cupones/cupones-tienda.controller';
 import { CuponesTiendaService } from './cupones/cupones-tienda.service';
-import { GiftCardsTiendaController } from './gift-cards/gift-cards-tienda.controller';
+import { GiftCardsPublicController, GiftCardsTiendaController } from './gift-cards/gift-cards-tienda.controller';
 import { GiftCardsTiendaService } from './gift-cards/gift-cards-tienda.service';
 import { PuntosTiendaController } from './puntos/puntos-tienda.controller';
 import { PuntosTiendaService } from './puntos/puntos-tienda.service';
@@ -61,6 +61,7 @@ import { EnvioRetencionService } from './retencion/envio-retencion.service';
     CuponesTiendaController,
     PromocionesTiendaController,
     GiftCardsTiendaController,
+    GiftCardsPublicController,
     PuntosTiendaController,
     DevolucionesTiendaController,
     DevolucionesPublicController,

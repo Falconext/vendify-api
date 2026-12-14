@@ -157,3 +157,40 @@ describe('Avísame cuando llegue', () => {
     );
   });
 });
+
+describe('Cupo de preventa', () => {
+  function armar(cupo: number | null, vendidos: number) {
+    const prisma: any = {
+      producto: {
+        findMany: jest.fn(async ({ where }: any) =>
+          where?.preventaActiva
+            ? [{ id: 501, preventaFechaLlegada: null, preventaNota: null, preventaCupo: cupo }]
+            : [
+                { id: 501, productoPadreId: null, descripcion: 'Zapatilla', preventaCupo: cupo, productoPadre: null },
+                { id: 502, productoPadreId: 501, descripcion: 'Zapatilla 40', preventaCupo: null, productoPadre: { descripcion: 'Zapatilla', preventaCupo: cupo } },
+              ].filter((p) => !where?.id?.in || where.id.in.includes(p.id)),
+        ),
+      },
+      empresa: { findUnique: jest.fn(async () => ({ plan: CON_PREVENTA })) },
+      $queryRaw: jest.fn(async () => (vendidos ? [{ raiz: 501, unidades: vendidos }] : [])),
+    };
+    return new PreventaTiendaService(prisma);
+  }
+
+  it('sin cupo: no limita', async () => {
+    await expect(armar(null, 99).validarCupo(EMPRESA, new Map([[501, 50]]), new Set([501]))).resolves.toBeUndefined();
+  });
+
+  it('el pedido no puede pasar lo que queda (el producto y sus variantes juntos)', async () => {
+    const s = armar(10, 7);
+    await expect(s.validarCupo(EMPRESA, new Map([[501, 2], [502, 1]]), new Set([501, 502]))).resolves.toBeUndefined();
+    await expect(s.validarCupo(EMPRESA, new Map([[501, 2], [502, 2]]), new Set([501, 502]))).rejects.toThrow(/quedan 3 en preventa/);
+  });
+
+  it('cupo lleno: se agotó y la tienda ya no lo publica en preventa', async () => {
+    const s = armar(10, 10);
+    await expect(s.validarCupo(EMPRESA, new Map([[501, 1]]), new Set([501]))).rejects.toThrow(/Se agotó la preventa/);
+    expect(await s.preventaPublica(EMPRESA)).toEqual([]);
+    expect(await armar(10, 4).preventaPublica(EMPRESA)).toEqual([expect.objectContaining({ productoId: 501, quedan: 6 })]);
+  });
+});

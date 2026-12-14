@@ -141,6 +141,10 @@ export class WhatsAppService {
   async enviarTexto(
     numero: string,
     mensaje: string,
+    // Quien llama puede decir de qué empresa es el mensaje; el envío sale
+    // siempre con el número del sistema (no hay número propio por negocio).
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    _empresaId?: number,
   ): Promise<{ success: boolean; error?: string }> {
     const { token, phoneId } = this.getCredentials();
     if (!token || !phoneId)
