@@ -304,8 +304,8 @@ export class MathyuClient {
   // ─── Shalom: solo lectura ──────────────────────────────────────────────────
 
   /** Lista completa de agencias Shalom (570 el 19-11), con el mismo `code` = ter_id de Shalom. */
-  async agenciasShalom() {
-    const raw = await this.json<MathyuAgenciaShalom[] | { data: MathyuAgenciaShalom[] }>('shalom', 'GET', '/shalom/agencies');
+  async agenciasShalom(timeoutMs?: number) {
+    const raw = await this.json<MathyuAgenciaShalom[] | { data: MathyuAgenciaShalom[] }>('shalom', 'GET', '/shalom/agencies', undefined, timeoutMs);
     const items = Array.isArray(raw) ? raw : (raw?.data ?? []);
     this.logger.log(`Mathyu: ${items.length} agencias Shalom`);
     return items.map(agenciaShalomDesdeMathyu);

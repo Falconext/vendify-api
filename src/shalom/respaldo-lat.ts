@@ -18,3 +18,32 @@ export function mathyuRespondioCaida(error: any): boolean {
 export function puedeSalirPorLat(error: any, sondeoFallo: boolean, instanciaLat: string | null | undefined): boolean {
   return Boolean(instanciaLat) && mathyuRespondioCaida(error) && sondeoFallo;
 }
+
+/**
+ * .lat sin plan (06-12: responde 403 "El plan ha expirado" a todo). El negocio
+ * ya no trabaja con .lat: esa respuesta es "no disponible", nunca un mensaje
+ * para el usuario.
+ */
+export function esLatSinPlan(error: any): boolean {
+  if (error?.latNoDisponible === true) return true;
+  return error?.shalomStatus === 403 && /expir|plan[^.]*venc/i.test(String(error?.message ?? ''));
+}
+
+/** Error que lanza ShalomLatService cuando .lat no está disponible (sin plan o apagado). */
+export function errorLatNoDisponible(): Error {
+  const err: any = new Error('El respaldo de Shalom no está disponible');
+  err.latNoDisponible = true;
+  return err;
+}
+
+/**
+ * Cuando Shalom no entrega el comprobante o el rótulo de una guía: dónde
+ * bajarlo a mano. Mathyu solo entrega documentos de las guías que se crearon
+ * con su API (con su oseId); las guías creadas a mano en pro.shalom.pe o por
+ * .lat no los tienen por ahí.
+ */
+export function mensajeDocumentoNoDisponible(tipo: 'ticket' | 'label', orderNumber: string, orderCode: string): string {
+  const doc = tipo === 'ticket' ? 'el comprobante' : 'el rótulo';
+  const clave = orderCode ? ` y clave ${orderCode}` : '';
+  return `Shalom no entregó ${doc} ahora. Descárgalo en pro.shalom.pe con la orden ${orderNumber}${clave}.`;
+}

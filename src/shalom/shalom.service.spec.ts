@@ -1037,3 +1037,50 @@ describe('ShalomService · Mathyu caído al crear la guía (30-11)', () => {
     expect(lat.createOrder).not.toHaveBeenCalled();
   });
 });
+
+describe('ShalomService · Mathyu caído al crear la guía con .lat sin plan (06-12)', () => {
+  it('no pregunta a .lat: la guía queda pendiente', async () => {
+    const mathyu = { activo: true, crearGuiaShalom: jest.fn().mockRejectedValue(Object.assign(new Error('Ocurrió un error inesperado'), { mathyuStatus: 500, courierCaido: true })) };
+    const lat: any = {
+      mathyuCliente: mathyu,
+      latDisponible: jest.fn().mockReturnValue(false),
+      mathyuNoResponde: jest.fn().mockResolvedValue(true),
+      getAgencias: jest.fn().mockResolvedValue({
+        success: true,
+        data: ['7', '582'].map((terId) => ({ terId, nombre: `A${terId}`, departamento: 'LIMA', provincia: 'LIMA', distrito: 'LIMA', estado: 'ACTIVO', aereo: false, label: `A${terId} - LIMA - LIMA` })),
+        total: 2,
+      }),
+      quote: jest.fn(),
+      catalogoProductos: jest.fn().mockResolvedValue({}),
+      consultarDni: jest.fn().mockResolvedValue({ data: { nombres: 'JOSE', apellidoPaterno: 'MENDOZA', apellidoMaterno: 'B' } }),
+      createOrder: jest.fn(),
+    };
+    const prisma: any = {
+      empresa: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 100, nombreComercial: 'Tienda Demo', razonSocial: 'Tienda Demo SAC', shalomEmail: 'demo@tienda.com', shalomPassword: 'secreta',
+          shalomInstanceId: 'inst-1', shalomInstanceEstado: 'CONECTADA', shalomAgenciaOrigenId: '7', shalomAgenciaOrigenNombre: 'A7 - LIMA - LIMA',
+          plan: { nombre: 'CORPORATIVO', features: [{ featureKey: 'tieneShalomGuias', enabled: true }] },
+        }),
+        update: jest.fn(),
+      },
+      envioDespacho: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 55, nroOrden: null, claveOrden: null, agenciaDestino: 'A582 - LIMA - LIMA', shalomAgenciaDestinoId: '582', celularDest: '999888777',
+          direccionDestino: null, nombreDestinatario: 'María Quispe', dniDestinatario: '44273815', contenidoPaquete: '1 Caja', nroPaquetes: 1,
+          montoCOD: null, guiaPendiente: false, comprobante: { id: 9, serie: 'B001', correlativo: 12, cliente: null, detalles: [] },
+        }),
+        update: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn(),
+        findUnique: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+    };
+    const svc = new ShalomService(prisma, lat);
+    const fallo: any = await svc.crearGuiaDesdeDespacho(9, 100).catch((e) => e);
+    expect(fallo.getStatus()).toBe(503);
+    expect(fallo.getResponse().message).toMatch(/pendiente/);
+    expect(lat.mathyuNoResponde).not.toHaveBeenCalled();
+    expect(lat.createOrder).not.toHaveBeenCalled();
+  });
+});

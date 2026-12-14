@@ -29,7 +29,7 @@ import { esCaidaDelCourier, excepcionCaida } from '../common/couriers/disponibil
 import { cuentaMathyu, paqueteMathyu } from '../common/couriers/mathyu.client';
 import { declaracionShalom } from '../common/couriers/declaracion-shalom';
 import { limpiarPendiente, marcarPendiente } from '../common/couriers/guia-pendiente';
-import { puedeSalirPorLat } from './respaldo-lat';
+import { mensajeDocumentoNoDisponible, puedeSalirPorLat } from './respaldo-lat';
 import { esBloqueoDeIngresoShalom, esAvisoDeBloqueo, mensajeIngresoRechazado, mensajeRechazoMathyu, esLimiteDelIntermediario } from './ingreso-shalom';
 import { notaGuiaGenerada } from './nota-guia';
 
@@ -265,8 +265,15 @@ export class ShalomService {
 
   /**
    * Documento por Mathyu (rótulo o ticket) cuando el negocio tiene sus
-   * credenciales Shalom Pro y la guía tiene `ose_id` (el que da Mathyu al
-   * crearla, o el que .lat haya resuelto). Si no se puede, null y se sigue por .lat.
+   * credenciales Shalom Pro y la guía tiene `ose_id`: el que da Mathyu al
+   * crearla, el que trajo un rastreo viejo de .lat (shalomTrackingJson) o el
+   * que manda el panel. El que sirve queda guardado en el despacho.
+   *
+   * Mathyu NO tiene cómo buscar el ose_id por N° de orden + clave (ni su
+   * rastreo ni sus suscripciones lo traen) y solo entrega documentos de guías
+   * creadas con su API: una guía hecha a mano en pro.shalom.pe no sale por
+   * aquí (orden 106722228 de ELEINN, 06-12: 404 "No encontramos esa guía
+   * entre las que creaste con la API").
    */
   private async documentoPorMathyu(
     tipo: 'label' | 'ticket',
@@ -282,72 +289,88 @@ export class ShalomService {
     });
     const creds = empresa ? this.credencialesPro(empresa) : null;
     if (!creds) return null;
-    let ose = /^\d+$/.test(String(oseId ?? '')) ? String(oseId) : null;
+    const envio = await this.prisma.envioDespacho.findFirst({
+      where: { nroOrden: orderNumber, claveOrden: orderCode, comprobante: { empresaId } },
+      select: { id: true, shalomOseId: true, shalomTrackingJson: true },
+    });
+    const ose = oseNumerico(oseId) ?? oseNumerico(envio?.shalomOseId) ?? oseDelTracking(envio?.shalomTrackingJson);
     if (!ose) {
-      const envio = await this.prisma.envioDespacho.findFirst({
-        where: { nroOrden: orderNumber, claveOrden: orderCode, comprobante: { empresaId } },
-        select: { shalomOseId: true },
-      });
-      ose = envio?.shalomOseId ?? null;
+      this.logger.warn(`Sin ose_id para bajar ${tipo} de la guía ${orderNumber} (empresa ${empresaId}): no se creó por Mathyu`);
+      return null;
     }
-    if (!ose) return null;
     try {
-      return await this.lat.mathyuCliente.documentoShalom(creds, ose, tipo);
+      const doc = await this.lat.mathyuCliente.documentoShalom(creds, ose, tipo);
+      if (envio && envio.shalomOseId !== ose) {
+        await this.prisma.envioDespacho
+          .update({ where: { id: envio.id }, data: { shalomOseId: ose } })
+          .catch((e: any) => this.logger.warn(`No se guardó el ose_id ${ose} del envío ${envio.id}: ${e?.message}`));
+      }
+      return doc;
     } catch (e: any) {
-      this.logger.warn(`Mathyu no entregó ${tipo} de ${orderNumber} (${e?.message}); se intenta con .lat`);
+      this.logger.warn(`Mathyu no entregó ${tipo} de ${orderNumber} (${e?.message})`);
       return null;
     }
   }
 
-  async ticketImage(
+  /**
+   * Comprobante o rótulo oficial de Shalom: Mathyu; luego .lat solo si sigue
+   * disponible. Si nada lo entrega, se dice dónde bajarlo (nunca el "El plan
+   * ha expirado" de .lat).
+   */
+  private async documentoShalom(
+    tipo: 'label' | 'ticket',
     orderNumber: string,
     orderCode: string,
     empresaId?: number,
     oseId?: number | string,
   ): Promise<{ buffer: Buffer; contentType: string }> {
     if (empresaId) {
-      const m = await this.documentoPorMathyu('ticket', orderNumber, orderCode, empresaId, oseId);
+      const m = await this.documentoPorMathyu(tipo, orderNumber, orderCode, empresaId, oseId);
       if (m) return m;
     }
     const empresa = empresaId
       ? await this.prisma.empresa.findUnique({
           where: { id: empresaId },
-          select: { shalomInstanceId: true },
+          select: { shalomInstanceId: true, shalomEmail: true, shalomPassword: true },
         })
       : null;
-    if (!empresa?.shalomInstanceId) {
+    const conCuentaPro = Boolean(empresa?.shalomInstanceId) || Boolean(empresa && this.credencialesPro(empresa));
+    if (!conCuentaPro) {
       throw new BadRequestException(
-        'Conecta tu cuenta Shalom Pro para descargar el comprobante.',
+        `Conecta tu cuenta Shalom Pro para descargar ${tipo === 'ticket' ? 'el comprobante' : 'el rótulo'}.`,
       );
     }
-    const ose = /^\d+$/.test(String(oseId ?? '')) ? String(oseId) : undefined;
-    return this.lat.ticketImage(orderNumber, orderCode, empresa.shalomInstanceId, ose);
+    const latDisponible = this.lat.latDisponible?.() !== false;
+    if (empresa?.shalomInstanceId && latDisponible) {
+      try {
+        // .lat exige `instanceId` en el querystring (400 sin él).
+        return tipo === 'ticket'
+          ? await this.lat.ticketImage(orderNumber, orderCode, empresa.shalomInstanceId, oseNumerico(oseId) ?? undefined)
+          : await this.lat.label(orderNumber, orderCode, empresa.shalomInstanceId);
+      } catch (e: any) {
+        if (!e?.latNoDisponible) throw e;
+        this.logger.warn(`.lat no disponible para ${tipo} de ${orderNumber}`);
+      }
+    }
+    throw new BadRequestException(mensajeDocumentoNoDisponible(tipo, orderNumber, orderCode));
   }
 
-  async label(
+  ticketImage(
     orderNumber: string,
     orderCode: string,
     empresaId?: number,
-    _oseId?: number | string,
+    oseId?: number | string,
   ): Promise<{ buffer: Buffer; contentType: string }> {
-    if (empresaId) {
-      const m = await this.documentoPorMathyu('label', orderNumber, orderCode, empresaId, _oseId);
-      if (m) return m;
-    }
-    // Igual que el comprobante, exige `instanceId` en el querystring: sin él
-    // responde 400 "querystring must have required property 'instanceId'".
-    const empresa = empresaId
-      ? await this.prisma.empresa.findUnique({
-          where: { id: empresaId },
-          select: { shalomInstanceId: true },
-        })
-      : null;
-    if (!empresa?.shalomInstanceId) {
-      throw new BadRequestException(
-        'Conecta tu cuenta Shalom Pro para descargar el rótulo.',
-      );
-    }
-    return this.lat.label(orderNumber, orderCode, empresa.shalomInstanceId);
+    return this.documentoShalom('ticket', orderNumber, orderCode, empresaId, oseId);
+  }
+
+  label(
+    orderNumber: string,
+    orderCode: string,
+    empresaId?: number,
+    oseId?: number | string,
+  ): Promise<{ buffer: Buffer; contentType: string }> {
+    return this.documentoShalom('label', orderNumber, orderCode, empresaId, oseId);
   }
 
   /**
@@ -1575,7 +1598,9 @@ export class ShalomService {
           // Mathyu caído del todo y la empresa tiene .lat: la guía sigue por
           // .lat más abajo (respaldo-lat.ts). Si no, sin respuesta o 5xx se
           // trata como caída (guía pendiente).
-          if (puedeSalirPorLat(error, await this.lat.mathyuNoResponde(), empresa.shalomInstanceId)) {
+          // Sin .lat disponible (sin plan desde el 06-12) ni se pregunta: queda pendiente.
+          const instanciaLat = this.lat.latDisponible?.() === false ? null : empresa.shalomInstanceId;
+          if (instanciaLat && puedeSalirPorLat(error, await this.lat.mathyuNoResponde(), instanciaLat)) {
             this.logger.warn(`Mathyu caído (${error?.message}): la guía del comprobante ${comprobanteId} sale por .lat`);
           } else {
             this.logger.warn(`Mathyu no respondió al crear la guía del comprobante ${comprobanteId}: ${error?.message}`);
@@ -1986,4 +2011,15 @@ export class ShalomService {
     const derivado = await this.persistir(envioId, trackData);
     return { estadoPrevio: previo?.shalomEstado ?? null, derivado };
   }
+}
+
+/** ose_id de Shalom: solo dígitos (va en la URL). */
+export function oseNumerico(v: unknown): string | null {
+  const t = String(v ?? '').trim();
+  return /^\d+$/.test(t) ? t : null;
+}
+
+/** ose_id que dejó un rastreo guardado (los de .lat lo traían; los de Mathyu no). */
+export function oseDelTracking(json: any): string | null {
+  return oseNumerico(json?.ose_id) ?? oseNumerico(json?.search?.data?.ose_id) ?? oseNumerico(json?.order?.ose_id);
 }

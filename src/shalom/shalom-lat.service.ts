@@ -5,6 +5,7 @@ import { SondeoCourier } from '../common/couriers/sondeo-courier';
 import { MathyuClient } from '../common/couriers/mathyu.client';
 import { guardarAgencias, leerAgencias, agenciaDesdeEtiqueta } from '../common/couriers/respaldo-agencias';
 import { PrismaService } from '../prisma/prisma.service';
+import { errorLatNoDisponible, esLatSinPlan } from './respaldo-lat';
 
 export interface ShalomAgencia {
   terId: string;
@@ -199,12 +200,27 @@ export class ShalomLatService {
     return { 'x-api-key': this.apiKey, 'Content-Type': 'application/json' };
   }
 
+  /**
+   * .lat sin plan: hasta cuándo no se le pregunta (06-12: 403 "El plan ha
+   * expirado" a todo). El negocio dejó .lat; queda solo como respaldo y, sin
+   * plan, ni eso. `SHALOM_LAT=off` lo apaga del todo.
+   */
+  private latSinPlanHasta = 0;
+  private readonly PAUSA_LAT_SIN_PLAN_MS = 30 * 60_000;
+
+  /** ¿Se puede usar .lat ahora? */
+  latDisponible(ahora = Date.now()): boolean {
+    if (String(process.env.SHALOM_LAT ?? '').toLowerCase() === 'off') return false;
+    return ahora >= this.latSinPlanHasta;
+  }
+
   /** Petición cruda al proveedor. Lanza un Error con `.shalomStatus` en fallo. */
   private async request(
     method: string,
     path: string,
     opts: { body?: object } = {},
   ): Promise<Response> {
+    if (!this.latDisponible()) throw errorLatNoDisponible();
     // Corte rápido: si acaba de no responder, no se espera de nuevo (ver SaludCourier).
     if (this.salud.enPausa()) {
       const err: any = new Error(`Shalom no respondió hace un momento`);
@@ -245,6 +261,14 @@ export class ShalomLatService {
       if (esEstadoDeCaida(res.status)) this.salud.fallo();
       const err: any = new Error(mensaje || `Shalom respondió ${res.status}`);
       err.shalomStatus = res.status;
+      if (esLatSinPlan(err)) {
+        // No es Shalom caído ni datos mal: .lat dejó de estar contratado.
+        if (this.latDisponible()) {
+          this.logger.warn(`shalom-api.lat sin plan ("${mensaje}"): no se usa por ${this.PAUSA_LAT_SIN_PLAN_MS / 60_000} min`);
+        }
+        this.latSinPlanHasta = Date.now() + this.PAUSA_LAT_SIN_PLAN_MS;
+        throw errorLatNoDisponible();
+      }
       throw err;
     }
     this.salud.exito();
@@ -276,6 +300,10 @@ export class ShalomLatService {
   /** Traduce un error del proveedor a un mensaje claro para el usuario final. */
   private mensajeShalom(err: any, doc: string): string {
     const s = err?.shalomStatus;
+    // .lat sin plan: nunca se muestra su "El plan ha expirado".
+    if (esLatSinPlan(err)) {
+      return `No se pudo completar ${doc}: Shalom no responde por esa vía ahora. Intenta de nuevo más tarde.`;
+    }
     if (esCaidaDelCourier(err, 'shalomStatus')) {
       return `${mensajeCaida('SHALOM', this.salud.estado().desde)} Intenta de nuevo en unos minutos.`;
     }
@@ -313,8 +341,28 @@ export class ShalomLatService {
   }
 
   // ─── Agencias ──────────────────────────────────────────────────────────────
-  // GET /agencies → { success, total, data: [ { ter_id, lugar, zona, provincia,
-  //                   departamento, direccion, telefono, latitud, longitud } ] }
+  // Mathyu (principal) con reintentos; .lat solo si sigue disponible. La última
+  // lista buena se guarda (CatalogoCourier) y se usa cuando ninguno responde.
+  //
+  // 06-12 18:20: "Shalom no responde ahora y no hay lista guardada" con 572
+  // agencias guardadas: el panel corta a los 12 s y aquí se esperaba a Mathyu
+  // hasta 25 s (más .lat) antes de mirar la lista guardada. Ahora, si hay una
+  // lista, se espera a Mathyu como mucho ESPERA_CON_RESPALDO_MS y luego se
+  // responde con ella mientras Mathyu sigue en segundo plano.
+
+  /** Pedido a Mathyu en curso (lo comparten el panel, la guía y el reintento de fondo). */
+  private agenciasEnCurso: Promise<ShalomAgencia[]> | null = null;
+  /** Tras un fallo, la lista guardada sale al instante por un rato (sin esperar de nuevo). */
+  private agenciasPausaHasta = 0;
+  /** Primer fallo seguido de las agencias (para el aviso del panel). */
+  private agenciasFalloDesde: Date | null = null;
+  private readonly PAUSA_AGENCIAS_MS = 60_000;
+  private readonly ESPERA_CON_RESPALDO_MS = 8_000;
+  private readonly TIMEOUT_AGENCIAS_MATHYU_MS = 15_000;
+  private readonly REINTENTOS_AGENCIAS_MATHYU = 3;
+  /** Pausa entre intentos a Mathyu (backoff corto). Se puede bajar en pruebas. */
+  pausaReintentoAgenciasMs = (intento: number) => 500 * 3 ** intento;
+
   async getAgencias(): Promise<{
     success: boolean;
     data: ShalomAgencia[];
@@ -325,39 +373,135 @@ export class ShalomLatService {
     caida?: { caido: boolean; desde: Date | null; mensaje: string };
   }> {
     const now = Date.now();
-    if (this.agenciasCache && now - this.lastCacheTime < this.CACHE_TTL_MS) {
-      return {
-        success: true,
-        data: this.agenciasCache,
-        total: this.agenciasCache.length,
-      };
+    const lista = (data: ShalomAgencia[]) => ({ success: true, data, total: data.length });
+    if (this.agenciasCache && now - this.lastCacheTime < this.CACHE_TTL_MS) return lista(this.agenciasCache);
+
+    // Servidor recién reiniciado: la lista guardada, si es de las últimas 12 h,
+    // vale igual que una recién pedida.
+    const guardada = this.agenciasCache ? null : await leerAgencias<ShalomAgencia>(this.prisma, 'SHALOM').catch(() => null);
+    const guardadaEn = guardada?.guardadoEn ? new Date(guardada.guardadoEn).getTime() : 0;
+    if (guardada && guardadaEn && now - guardadaEn < this.CACHE_TTL_MS) {
+      this.agenciasCache = guardada.data;
+      this.lastCacheTime = guardadaEn;
+      return lista(guardada.data);
     }
-    // Mathyu primero (intermediario principal desde el 20-11): lista completa
-    // con code = ter_id. Si no responde, se sigue con .lat y sus respaldos.
+    const respaldo: { data: ShalomAgencia[]; origen: 'memoria' | 'guardada'; guardadoEn: Date | null } | null =
+      this.agenciasCache
+        ? { data: this.agenciasCache, origen: 'memoria', guardadoEn: new Date(this.lastCacheTime) }
+        : guardada
+          ? { data: guardada.data, origen: 'guardada', guardadoEn: guardada.guardadoEn }
+          : null;
+    const conRespaldo = (r: { data: ShalomAgencia[]; origen: 'memoria' | 'guardada' | 'historial'; guardadoEn: Date | null }) => ({
+      success: true,
+      data: r.data,
+      total: r.data.length,
+      respaldo: { origen: r.origen, guardadoEn: r.guardadoEn },
+      caida: this.caidaAgencias(),
+    });
+
+    // Mathyu acaba de fallar: se responde con la lista que hay, sin volver a
+    // esperar; el reintento sigue en segundo plano.
+    if (respaldo && now < this.agenciasPausaHasta) {
+      void this.refrescarAgencias().catch(() => undefined);
+      return conRespaldo(respaldo);
+    }
+    try {
+      return lista(await this.refrescarAgencias(respaldo ? this.ESPERA_CON_RESPALDO_MS : undefined));
+    } catch (error: any) {
+      this.agenciasPausaHasta = Date.now() + this.PAUSA_AGENCIAS_MS;
+      if (!this.agenciasFalloDesde) this.agenciasFalloDesde = new Date();
+      this.logger.warn(`Agencias Shalom: sin respuesta de los intermediarios (${error?.message})${respaldo ? `; se usa la lista ${respaldo.origen}` : ''}`);
+      if (respaldo) return conRespaldo(respaldo);
+      // Nunca se guardó una lista: las agencias que ya se usaron en despachos.
+      const historial = await this.agenciasDelHistorial();
+      if (historial.length) return conRespaldo({ data: historial, origen: 'historial', guardadoEn: null });
+      return { success: false, data: [], caida: this.caidaAgencias() };
+    }
+  }
+
+  private caidaAgencias() {
+    const desde = this.agenciasFalloDesde ?? this.salud.estado().desde;
+    return { caido: true, desde, mensaje: mensajeCaida('SHALOM', desde) };
+  }
+
+  /**
+   * Pide la lista (una sola consulta a la vez). Con `esperaMs`, deja de
+   * esperar a ese tope pero la consulta sigue: si llega, queda en memoria y
+   * guardada para el siguiente pedido.
+   */
+  private refrescarAgencias(esperaMs?: number): Promise<ShalomAgencia[]> {
+    if (!this.agenciasEnCurso) {
+      this.agenciasEnCurso = this.cargarAgencias().finally(() => {
+        this.agenciasEnCurso = null;
+      });
+      // Si nadie la espera (se cortó por tiempo), su error no queda suelto.
+      this.agenciasEnCurso.catch(() => undefined);
+    }
+    const enCurso = this.agenciasEnCurso;
+    if (!esperaMs) return enCurso;
+    let timer: NodeJS.Timeout | undefined;
+    const tope = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Shalom no respondió en ${Math.round(esperaMs / 1000)} s`)), esperaMs);
+    });
+    return Promise.race([enCurso, tope]).finally(() => clearTimeout(timer));
+  }
+
+  /** Mathyu con reintentos cortos; si no, .lat (si todavía está disponible). */
+  private async cargarAgencias(): Promise<ShalomAgencia[]> {
+    let ultimoError: any = null;
     if (this.mathyu.activo) {
-      try {
-        const lista = await this.mathyu.agenciasShalom();
-        if (lista.length) {
-          this.agenciasCache = lista;
-          this.lastCacheTime = now;
-          void guardarAgencias(this.prisma, 'SHALOM', lista).catch((e) =>
-            this.logger.warn(`No se guardó el respaldo de agencias Shalom (Mathyu): ${e?.message}`),
-          );
-          return { success: true, data: lista, total: lista.length };
+      for (let intento = 0; intento < this.REINTENTOS_AGENCIAS_MATHYU; intento++) {
+        try {
+          const lista = await this.mathyu.agenciasShalom(this.TIMEOUT_AGENCIAS_MATHYU_MS);
+          if (lista.length) return this.recordarAgencias(lista, 'Mathyu');
+          ultimoError = new Error('Mathyu devolvió la lista de agencias vacía');
+        } catch (e: any) {
+          ultimoError = e;
+          // Un 4xx (key, plan) no se arregla reintentando.
+          if (e?.mathyuStatus != null && !e?.courierCaido) break;
         }
+        if (intento < this.REINTENTOS_AGENCIAS_MATHYU - 1) {
+          await new Promise((r) => setTimeout(r, this.pausaReintentoAgenciasMs(intento)));
+        }
+      }
+      this.logger.warn(`Mathyu no respondió agencias Shalom (${ultimoError?.message})`);
+    }
+    if (this.latDisponible()) {
+      try {
+        return this.recordarAgencias(await this.agenciasLat(), '.lat');
       } catch (e: any) {
-        this.logger.warn(`Mathyu no respondió agencias Shalom (${e?.message}); se intenta con .lat`);
+        if (esLatSinPlan(e)) this.logger.warn('Agencias Shalom: .lat no disponible (sin plan); no se usa');
+        else this.logger.error('Error Shalom agencias (.lat)', e?.message);
+        ultimoError = ultimoError ?? e;
       }
     }
+    throw ultimoError ?? new Error('No hay intermediario de Shalom configurado');
+  }
+
+  /** Lista buena: queda en memoria y guardada (sobrevive a reinicios con el courier caído). */
+  private recordarAgencias(lista: ShalomAgencia[], fuente: string): ShalomAgencia[] {
+    this.agenciasCache = lista;
+    this.lastCacheTime = Date.now();
+    this.agenciasPausaHasta = 0;
+    this.agenciasFalloDesde = null;
+    void guardarAgencias(this.prisma, 'SHALOM', lista).catch((e) =>
+      this.logger.warn(`No se guardó el respaldo de agencias Shalom (${fuente}): ${e?.message}`),
+    );
+    return lista;
+  }
+
+  // GET /agencies (.lat) → { success, total, data: [ { ter_id, lugar, zona,
+  //   provincia, departamento, direccion, telefono, latitud, longitud } ] }
+  private async agenciasLat(): Promise<ShalomAgencia[]> {
     // Sin key privada se puede usar el listado público (misma forma).
     const path = this.apiKey ? '/agencies' : '/public/agencies';
-    try {
+    {
       const res = await this.requestConReintento('GET', path);
       const raw = await res.json();
       const items: any[] = Array.isArray(raw)
         ? raw
         : (raw?.data ?? raw?.resultados ?? raw?.agencias ?? []);
-      this.agenciasCache = items.map((a): ShalomAgencia => {
+      const lista = items.map((a): ShalomAgencia => {
         // `lugar_over` es el nombre con el que Shalom registra la agencia en sus
         // guías y rótulos (CARABAYLLO ESTABLO); `lugar` es otro texto (CARABAYLLO)
         // que confundía entre sus 7 agencias de ese distrito.
@@ -386,29 +530,8 @@ export class ShalomLatService {
           longitud: a.longitud ? String(a.longitud) : undefined,
         };
       });
-      this.lastCacheTime = now;
-      this.logger.log(`Shalom cache: ${this.agenciasCache.length} agencias`);
-      // La lista buena queda guardada: sobrevive a reinicios con el courier caído.
-      void guardarAgencias(this.prisma, 'SHALOM', this.agenciasCache).catch((e) =>
-        this.logger.warn(`No se guardó el respaldo de agencias Shalom: ${e?.message}`),
-      );
-      return {
-        success: true,
-        data: this.agenciasCache,
-        total: this.agenciasCache.length,
-      };
-    } catch (error: any) {
-      this.logger.error(`Error Shalom ${path}`, error?.message);
-      const caida = { ...this.salud.estado(), mensaje: mensajeCaida('SHALOM', this.salud.estado().desde) };
-      if (this.agenciasCache)
-        return { success: true, data: this.agenciasCache, respaldo: { origen: 'memoria', guardadoEn: new Date(this.lastCacheTime) }, caida };
-      // Servidor recién reiniciado con el courier caído: la última lista guardada.
-      const respaldo = await leerAgencias<any>(this.prisma, 'SHALOM');
-      if (respaldo) return { success: true, data: respaldo.data, total: respaldo.data.length, respaldo, caida };
-      // Nunca se guardó una lista: las agencias que ya se usaron en despachos.
-      const historial = await this.agenciasDelHistorial();
-      if (historial.length) return { success: true, data: historial, total: historial.length, respaldo: { origen: 'historial', guardadoEn: null }, caida };
-      return { success: false, data: [], caida };
+      this.logger.log(`Shalom (.lat): ${lista.length} agencias`);
+      return lista;
     }
   }
 
@@ -441,6 +564,7 @@ export class ShalomLatService {
   ): Promise<any> {
     // Mathyu primero; si no responde, .lat. Sin `ose_id` en la respuesta de
     // Mathyu: ese dato queda guardado en el despacho al crear la guía.
+    let errorMathyu: any = null;
     if (this.mathyu.activo) {
       try {
         return await this.mathyu.trackShalom(orderNumber, orderCode);
@@ -449,9 +573,12 @@ export class ShalomLatService {
         if (e?.mathyuStatus != null && !e?.courierCaido) {
           throw new BadRequestException(e?.message || 'Shalom no encontró la guía. Verifica el N° de orden y el código.');
         }
-        this.logger.warn(`Mathyu no respondió /track ${orderNumber} (${e?.message}); se intenta con .lat`);
+        errorMathyu = e;
+        this.logger.warn(`Mathyu no respondió /track ${orderNumber} (${e?.message})${this.latDisponible() ? '; se intenta con .lat' : ''}`);
       }
     }
+    // Sin .lat (sin plan desde el 06-12): el error que vale es el de Mathyu.
+    if (errorMathyu && !this.latDisponible()) throw this.errorRastreoMathyu(errorMathyu);
     try {
       const raw = await this.obtenerTrackingRaw(orderNumber, orderCode, empresaId);
       // Verificado con orden real: la API devuelve
@@ -474,10 +601,18 @@ export class ShalomLatService {
         ose_id: oseId,
       };
     } catch (error: any) {
+      // .lat sin plan no tapa lo que dijo Mathyu.
+      if (errorMathyu && esLatSinPlan(error)) throw this.errorRastreoMathyu(errorMathyu);
       this.logger.error('Error Shalom /track', error?.message);
       if (error instanceof HttpException) throw error;
       throw new BadRequestException(this.mensajeShalom(error, 'el tracking'));
     }
+  }
+
+  /** Mathyu no pudo rastrear (5xx o sin respuesta): su mensaje, si lo dio, va al usuario. */
+  private errorRastreoMathyu(e: any) {
+    const detalle = e?.mathyuStatus != null && e?.message ? ` Shalom dice: ${e.message}.` : '';
+    return excepcionCaida('SHALOM', `${detalle} Intenta de nuevo en unos minutos.`.trim());
   }
 
   // ─── Documentos ──────────────────────────────────────────────────────────────
@@ -512,6 +647,8 @@ export class ShalomLatService {
       return await this.fetchDocumento('/track/voucher', orderNumber, orderCode, instanceId, oseId);
     } catch (err: any) {
       if (err instanceof HttpException) throw err;
+      // Sin .lat: ShalomService decide qué decir (dónde bajarlo a mano).
+      if (esLatSinPlan(err)) throw errorLatNoDisponible();
       throw new BadRequestException(this.mensajeShalom(err, 'el comprobante'));
     }
   }
@@ -529,6 +666,8 @@ export class ShalomLatService {
       return await this.fetchDocumento('/track/label', orderNumber, orderCode, instanceId);
     } catch (err: any) {
       if (err instanceof HttpException) throw err;
+      // Sin .lat: ShalomService decide qué decir (dónde bajarlo a mano).
+      if (esLatSinPlan(err)) throw errorLatNoDisponible();
       throw new BadRequestException(this.mensajeShalom(err, 'la etiqueta'));
     }
   }
@@ -644,6 +783,8 @@ export class ShalomLatService {
       if (error instanceof HttpException) throw error;
       // Shalom caído: 503 con código, para dejar la guía pendiente y reintentarla.
       if (esCaidaDelCourier(error, 'shalomStatus')) throw excepcionCaida('SHALOM', '', this.salud.estado().desde);
+      // Solo se llega aquí con Mathyu caído: sin .lat, la guía queda pendiente.
+      if (esLatSinPlan(error)) throw excepcionCaida('SHALOM', 'La guía quedó pendiente y se reintenta sola.');
       throw new BadRequestException(this.mensajeShalom(error, 'el registro del envío'));
     }
   }
