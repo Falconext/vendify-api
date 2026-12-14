@@ -1294,6 +1294,8 @@ export class EmpresaService {
         updateData.mostrarMarcaSistema = dto.mostrarMarcaSistema;
       if (dto.mostrarUsuarioPdf !== undefined)
         updateData.mostrarUsuarioPdf = dto.mostrarUsuarioPdf;
+      if (dto.preciosSinIgv !== undefined)
+        updateData.preciosSinIgv = dto.preciosSinIgv;
       if (dto.formatoImpresionDefault !== undefined)
         updateData.formatoImpresionDefault = dto.formatoImpresionDefault;
       if (dto.imprimirAutomatico !== undefined)

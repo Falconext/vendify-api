@@ -255,6 +255,11 @@ model Empresa {
   // Línea "USUARIO: <quien emitió> <fecha>" al pie del A4/A5, la cotización y la
   // guía. Default true; el negocio puede apagarla.
   mostrarUsuarioPdf         Boolean                       @default(true)
+  // Perfil → Configuración → "Mis precios son sin IGV": los productos gravados se
+  // guardan sin IGV y el POS web suma el 18 % al facturar.
+  // Default false = comportamiento histórico (el precio ya incluye IGV). El backend
+  // no cambia: recibe del POS el precio CON IGV ya calculado.
+  preciosSinIgv                 Boolean                       @default(false)
   // Formato preseleccionado al imprimir un comprobante: TICKET | A4 | A5.
   formatoImpresionDefault   String                        @default("TICKET")
   // Abrir el diálogo de impresión apenas se emite el comprobante, sin que el

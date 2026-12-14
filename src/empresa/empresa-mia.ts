@@ -62,6 +62,8 @@ const CAMPOS_SOLO_ADMIN = [
   'plinNumero',
   'plinQrUrl',
   'criterioIgvVentas',
+  // Cambia lo que paga el cliente: solo el administrador.
+  'preciosSinIgv',
   'leyAmazonia',
   'cobranzaCampo',
   'catalogoPorSede',

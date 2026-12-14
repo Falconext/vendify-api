@@ -497,6 +497,7 @@ export class AuthService {
             // Usuario principal: el panel limita también a los demás admins.
             usuarioPrincipalId: true,
             mostrarUsuarioPdf: true,
+            preciosSinIgv: true,
             formatoImpresionDefault: true,
             imprimirAutomatico: true,
             permitirFechaAnteriorEnSerie: true,
@@ -722,6 +723,7 @@ export class AuthService {
             // Usuario principal: el panel limita también a los demás admins.
             usuarioPrincipalId: true,
             mostrarUsuarioPdf: true,
+            preciosSinIgv: true,
             formatoImpresionDefault: true,
             imprimirAutomatico: true,
             permitirFechaAnteriorEnSerie: true,

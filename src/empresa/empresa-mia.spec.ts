@@ -29,6 +29,16 @@ describe('PUT /empresa/mia: qué puede cambiar cada rol', () => {
     ).toEqual({ nombreComercial: 'X' });
   });
 
+  // "Mis precios son sin IGV" cambia lo que paga el cliente: solo el administrador.
+  it('preciosSinIgv lo guarda el administrador y no un empleado', () => {
+    expect(camposDeMiEmpresa({ preciosSinIgv: true }, 'ADMIN_EMPRESA')).toEqual({
+      preciosSinIgv: true,
+    });
+    expect(() =>
+      camposDeMiEmpresa({ preciosSinIgv: true }, 'USUARIO_EMPRESA'),
+    ).toThrow(ForbiddenException);
+  });
+
   it('un empleado sigue guardando las preferencias del POS', () => {
     const cuerpo = {
       cotizTerminosDefault: 'T',
