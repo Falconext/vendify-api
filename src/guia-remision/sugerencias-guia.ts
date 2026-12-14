@@ -39,24 +39,40 @@ export function armarSugerencias(guias: GuiaPrevia[], sedeId?: number | null) {
     transportistas.push(t);
   }
 
-  const partidas: { direccion: string; ubigeo: string; codigoEstablecimiento: string; deEstaSede: boolean }[] = [];
-  const vistas = new Set<string>();
+  const partidas: {
+    direccion: string;
+    ubigeo: string;
+    codigoEstablecimiento: string;
+    deEstaSede: boolean;
+    veces: number;
+  }[] = [];
+  const vistas = new Map<string, (typeof partidas)[number]>();
   for (const g of guias) {
     const direccion = String(g.partidaDireccion || '').trim();
     const ubigeo = String(g.partidaUbigeo || '').trim();
     if (!direccion || !ubigeo) continue;
     const clave = `${ubigeo}|${normalizar(direccion)}`;
-    if (vistas.has(clave)) continue;
-    vistas.add(clave);
-    partidas.push({
+    const deEstaSede = sedeId != null && g.sedeId === sedeId;
+    const previa = vistas.get(clave);
+    if (previa) {
+      previa.veces += 1;
+      previa.deEstaSede ||= deEstaSede;
+      continue;
+    }
+    const p = {
       direccion,
       ubigeo,
       codigoEstablecimiento: String(g.partidaCodigoEstablecimiento || '').trim() || '0000',
-      deEstaSede: sedeId != null && g.sedeId === sedeId,
-    });
+      deEstaSede,
+      veces: 1,
+    };
+    vistas.set(clave, p);
+    partidas.push(p);
   }
-  // Orden estable: primero las de esta sede, cada grupo por uso más reciente.
-  partidas.sort((a, b) => Number(b.deEstaSede) - Number(a.deEstaSede));
+  // Primero las de esta sede y, en cada grupo, la más usada; a igual uso, la más
+  // reciente. El formulario propone la primera: GONBAQUI 17-11 despachó una vez
+  // desde otro lado y la guía siguiente ya salía con esa dirección.
+  partidas.sort((a, b) => Number(b.deEstaSede) - Number(a.deEstaSede) || b.veces - a.veces);
 
   return { transportistas: transportistas.slice(0, MAX), partidas: partidas.slice(0, MAX) };
 }

@@ -46,4 +46,16 @@ describe('Sugerencias de guías anteriores (GONBAQUI 16-11)', () => {
     expect(r.partidas[0]).toMatchObject({ ubigeo: '150135', deEstaSede: true });
     expect(r.partidas[2].deEstaSede).toBe(false);
   });
+
+  it('propone la partida más usada de la sede, no la última (GONBAQUI 17-11)', () => {
+    const almacen = { partidaDireccion: 'URB. SAN VALENTIN MZ F LT 29 II ETAPA', partidaUbigeo: '150135' };
+    const r = armarSugerencias(
+      [guia({ partidaDireccion: 'Jr. Una vez 456' }), guia(almacen), guia(almacen), guia(almacen)],
+      1,
+    );
+    expect(r.partidas.map((p) => [p.direccion, p.veces])).toEqual([
+      ['URB. SAN VALENTIN MZ F LT 29 II ETAPA', 3],
+      ['Jr. Una vez 456', 1],
+    ]);
+  });
 });

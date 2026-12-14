@@ -6,8 +6,8 @@
  *
  * - Las líneas vendidas en una unidad de peso suman su cantidad convertida a kg.
  * - Las demás suman el peso del producto (`pesoGramos`) por la cantidad.
- * - Bultos: una línea en peso es un bulto (el cilindro, el saco); en unidades,
- *   cada unidad. Es solo una sugerencia que el usuario corrige.
+ * - Bultos: 1. GONBAQUI 17-11: casi siempre va todo en un paquete y a veces lo
+ *   dividen en dos; contar cada unidad daba 42 bultos para 42 kg en NIU.
  */
 const KG_POR_UNIDAD: Record<string, number> = {
   KGM: 1,
@@ -37,11 +37,5 @@ export function pesoSugeridoKg(lineas: LineaConPeso[]): number {
 }
 
 export function bultosSugeridos(lineas: LineaConPeso[]): number {
-  let bultos = 0;
-  for (const l of lineas) {
-    const cantidad = Number(l.cantidad) || 0;
-    if (cantidad <= 0) continue;
-    bultos += esUnidadDePeso(l.unidadMedida) ? 1 : Math.ceil(cantidad);
-  }
-  return bultos;
+  return lineas.some((l) => Number(l.cantidad) > 0) ? 1 : 0;
 }

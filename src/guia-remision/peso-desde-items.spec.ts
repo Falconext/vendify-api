@@ -20,11 +20,12 @@ describe('Peso y bultos sugeridos para la guía (GONBAQUI 16-11)', () => {
       { cantidad: 1.5, unidadMedida: 'KGM' },
     ];
     expect(pesoSugeridoKg(lineas)).toBe(7.5);
-    expect(bultosSugeridos(lineas)).toBe(8);
+    expect(bultosSugeridos(lineas)).toBe(1);
   });
 
   it('cantidades como texto (Decimal de Prisma)', () => {
     expect(pesoSugeridoKg([{ cantidad: '12.5', unidadMedida: 'KGM' }])).toBe(12.5);
-    expect(bultosSugeridos([{ cantidad: '2.5', unidadMedida: 'NIU' }])).toBe(3);
+    expect(bultosSugeridos([{ cantidad: '2.5', unidadMedida: 'NIU' }])).toBe(1);
+    expect(bultosSugeridos([{ cantidad: 0, unidadMedida: 'NIU' }])).toBe(0);
   });
 });
