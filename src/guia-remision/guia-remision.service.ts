@@ -1,4 +1,5 @@
 import { emisionAlEnviar } from './emision-al-enviar';
+import { motivoTrasladoPdf } from './motivo-guia-pdf';
 import { faltaDatoDelConductor } from './datos-conductor';
 import { mensajeFaltantesGuia } from './reglas-sunat-guia';
 import {
@@ -1467,11 +1468,11 @@ export class GuiaRemisionService {
       fechaEmision: formatDate(guia.fechaEmision),
       fechaTraslado: formatDate(guia.fechaInicioTraslado),
       estadoSunat: guia.estadoSunat,
-      // @ts-ignore: tipoTraslado might be property on guia
-      motivoTraslado:
-        motivosTraslado[guia['tipoTraslado']] ||
-        guia['tipoTraslado'] ||
-        'VENTA',
+      motivoTraslado: motivoTrasladoPdf(
+        (guia as any).tipoTraslado,
+        guia.observaciones,
+        motivosTraslado,
+      ),
       modalidadTraslado:
         modosTransporte[guia.modoTransporte] || guia.modoTransporte,
       pesoTotal: guia.pesoTotal,
