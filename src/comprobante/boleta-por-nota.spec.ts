@@ -89,6 +89,13 @@ describe('motivoNoEmitir', () => {
     expect(motivoNoEmitir(nota({ mtoImpVenta: 80 }), libre)).toMatch(/no suman/);
   });
 
+  it('un regalo a S/ 0 sin marcar como gratuito: se salta (HENKO NV01-4354)', () => {
+    const regalo = linea({ descripcion: '2 BUFANDAS REGALO', cantidad: 1, mtoPrecioUnitario: 0, mtoValorVenta: 0, igv: 0 });
+    expect(motivoNoEmitir(nota({ detalles: [linea(), regalo] }), libre)).toMatch(/S\/ 0/);
+    // Nota que es solo regalo (total S/ 0).
+    expect(motivoNoEmitir(nota({ mtoImpVenta: 0, detalles: [regalo] }), libre)).toMatch(/S\/ 0/);
+  });
+
   it('el descuento global: ya repartido en las líneas o restado al final (notas viejas)', () => {
     // Hoy: líneas rebajadas, suman el total.
     expect(motivoNoEmitir(nota({ mtoImpVenta: 74, mtoDescuentoGlobal: 4 }), libre)).toBeNull();

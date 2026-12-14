@@ -9,6 +9,8 @@
  * mire se salta con su motivo, para hacerlo desde el menú de la nota.
  */
 
+import { esAfectacionGratuita, lineasACero } from './linea-a-cero';
+
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 /** Tipos que se pueden convertir (los mismos que acepta `crearFormal`). */
@@ -95,8 +97,7 @@ export function clienteSinDocumento(cliente: NotaParaBoleta['cliente']): boolean
 }
 
 /** Gratuitas (Catálogo 07: 11-16, 21, 31-37): su precio guardado no es lo cobrado. */
-const esGratuita = (afectacion: number) =>
-  (afectacion >= 11 && afectacion <= 16) || afectacion === 21 || (afectacion >= 31 && afectacion <= 37);
+const esGratuita = esAfectacionGratuita;
 
 /**
  * Precio por unidad que reproduce el total guardado de la línea. Igual que
@@ -184,6 +185,11 @@ export function motivoNoEmitir(nota: NotaParaBoleta, estado: EstadoConversion): 
   if (nota.cliente.estado && nota.cliente.estado !== 'ACTIVO') return 'Su cliente está desactivado';
   if (nota.detalles.some((l) => esGratuita(Number(l.tipAfeIgv)))) {
     return 'Tiene productos gratuitos: emítela desde su menú';
+  }
+  // Un regalo a S/ 0 sin marcar como gratuito: SUNAT rechaza la boleta y
+  // quema el número (HENKO, 30-11). Hay que quitarlo o marcarlo al emitir.
+  if (lineasACero(nota.detalles).length) {
+    return 'Tiene productos a S/ 0 (regalos): SUNAT no los acepta en una boleta. Emítela desde su menú quitándolos o marcándolos como gratuitos';
   }
   const saldo = round2(Number(nota.saldo) || 0);
   if (saldo > 0.009 && !esCredito(nota)) {

@@ -122,6 +122,7 @@ const CAMPOS_DESPACHO_LISTA = {
 import { ESTADOS_OT, esEstadoOT, filtroEstadoOT } from './utils/estado-ot';
 import { problemasNotaCredito, problemasNotaDebito } from './reglas-nota';
 import { contactoNegocio } from '../common/utils/contacto-negocio';
+import { lineasACero, mensajeLineasACero } from './linea-a-cero';
 import {
   MAX_NOTAS_POR_LOTE,
   boletaDeNota,
@@ -4255,6 +4256,14 @@ export class ComprobanteService {
       empresaId,
       tipoOperacionId,
     );
+
+    // Una línea a S/ 0 sin afectación gratuita hace que SUNAT rechace el
+    // documento y queme el número (ver linea-a-cero.ts). Los importados ya
+    // fueron emitidos por fuera: se registran tal cual.
+    if ((formalTipo === '01' || formalTipo === '03') && !importado) {
+      const aCero = lineasACero(detalleFinal);
+      if (aCero.length) throw new BadRequestException(mensajeLineasACero(aCero));
+    }
 
     // Detracción (SPOT): SUNAT emite la operación como Tipo 1001 y exige Código de Producto
     // SUNAT (UNSPSC) en cada línea. Sin él (ítem libre o producto sin código) SUNAT rechaza
