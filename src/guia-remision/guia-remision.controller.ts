@@ -76,6 +76,28 @@ export class GuiaRemisionController {
     );
   }
 
+  /** Guía de remisión armada desde el despacho por Shalom u Olva de una venta (para revisar antes). */
+  @Get('desde-despacho/:comprobanteId')
+  borradorDesdeDespacho(@Param('comprobanteId', ParseIntPipe) comprobanteId: number, @Request() req) {
+    return this.guiaRemisionService.borradorDesdeDespacho(comprobanteId, req.user.empresaId, req.user.sedeId);
+  }
+
+  /** Emite a SUNAT la guía del despacho, a un toque. */
+  @Post('desde-despacho/:comprobanteId')
+  emitirDesdeDespacho(
+    @Param('comprobanteId', ParseIntPipe) comprobanteId: number,
+    @Body() body: { pesoTotal?: number; numeroBultos?: number },
+    @Request() req,
+  ) {
+    return this.guiaRemisionService.emitirDesdeDespacho(
+      comprobanteId,
+      req.user.empresaId,
+      req.user.id,
+      req.user.sedeId,
+      { pesoTotal: body?.pesoTotal, numeroBultos: body?.numeroBultos },
+    );
+  }
+
   /** Descarga la plantilla .xlsx para importar ítems de la guía. */
   @Get('plantilla-items')
   plantillaItems(@Res() res: Response) {

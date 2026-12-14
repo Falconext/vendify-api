@@ -13,6 +13,8 @@ export interface ShalomAgencia {
   nombreAnterior?: string;
   labelAnterior?: string;
   direccion?: string;
+  /** Ubigeo INEI de la agencia, si la fuente lo trae. La guía de remisión lo pide de llegada. */
+  ubigeo?: string;
   telefono?: string;
   latitud?: string;
   longitud?: string;

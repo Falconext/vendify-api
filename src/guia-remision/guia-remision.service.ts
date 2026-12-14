@@ -2,6 +2,7 @@ import { emisionAlEnviar } from './emision-al-enviar';
 import { faltaDatoDelConductor } from './datos-conductor';
 import { mensajeFaltantesGuia } from './reglas-sunat-guia';
 import {
+  Optional,
   Injectable,
   NotFoundException,
   BadRequestException,
@@ -26,6 +27,9 @@ import { ComprobanteService } from '../comprobante/comprobante.service';
 import { debeDescontarDesdeOrigen, motivoDeBaja } from './stock-desde-nota';
 import { bultosSugeridos, pesoSugeridoKg } from './peso-desde-items';
 import { armarSugerencias } from './sugerencias-guia';
+import { armarGreDesdeDespacho, courierDelDespacho, hoyLima, ubigeoPorNombres } from './gre-desde-despacho';
+import { ShalomService } from '../shalom/shalom.service';
+import { OlvaService } from '../olva/olva.service';
 import {
   esAnexoSunat,
   esTrasladoEntreSedes,
@@ -46,7 +50,12 @@ export class GuiaRemisionService {
     private pdfGeneratorService: PdfGeneratorService,
     private kardexService: KardexService,
     private comprobanteService: ComprobanteService,
+    // Opcionales: solo los usa la guía desde un despacho por courier.
+    @Optional() private shalomService?: ShalomService,
+    @Optional() private olvaService?: OlvaService,
   ) {}
+
+  private ubigeosCache: { codigo: string; departamento: string; provincia: string; distrito: string }[] | null = null;
 
   async create(
     createDto: CreateGuiaRemisionDto,
@@ -1743,6 +1752,143 @@ export class GuiaRemisionService {
     };
   }
 
+  // ─── Guía de remisión "a un toque" desde un despacho por courier ─────────
+  // TIENDA MINERA 20-11: al generar la guía Shalom u Olva, el negocio puede
+  // emitir también la guía de remisión con todo ya lleno (ver
+  // gre-desde-despacho.ts). Se arma el borrador para mostrarlo, y se emite
+  // con el mismo create + enviarSunat del formulario.
+
+  /** Agencia de destino del despacho con dirección y ubigeo, del catálogo del courier. */
+  private async agenciaDeLlegada(
+    courier: 'SHALOM' | 'OLVA',
+    envio: { shalomAgenciaDestinoId?: string | null; olvaAgenciaDestinoCodigo?: string | null; agenciaDestino?: string | null },
+    empresaId: number,
+  ): Promise<{ nombre: string; direccion: string; ubigeo: string } | null> {
+    const norm = (v: unknown) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+    const texto = norm(envio.agenciaDestino);
+    let a: any = null;
+    try {
+      if (courier === 'SHALOM' && this.shalomService) {
+        const lista: any[] = (await this.shalomService.getAgencias(empresaId))?.data ?? [];
+        const id = String(envio.shalomAgenciaDestinoId ?? '').trim();
+        a = (id && lista.find((x) => String(x.terId) === id))
+          || (texto && lista.find((x) => norm(x.label) === texto || norm(x.labelAnterior) === texto))
+          || null;
+      } else if (courier === 'OLVA' && this.olvaService) {
+        const lista: any[] = (await this.olvaService.getAgencias(empresaId))?.data ?? [];
+        const id = String(envio.olvaAgenciaDestinoCodigo ?? '').trim();
+        a = (id && lista.find((x) => String(x.codigo) === id))
+          || (texto && lista.find((x) => norm(x.label) === texto))
+          || null;
+      }
+    } catch (e: any) {
+      this.logger.warn(`No se pudo leer la agencia ${courier} de destino: ${e?.message}`);
+    }
+    if (!a) return null;
+    let ubigeo = /^\d{6}$/.test(String(a.ubigeo ?? '')) ? String(a.ubigeo) : '';
+    if (!ubigeo) {
+      this.ubigeosCache ??= await this.prisma.ubigeo.findMany({ select: { codigo: true, departamento: true, provincia: true, distrito: true } });
+      ubigeo = ubigeoPorNombres(this.ubigeosCache, a.departamento, a.provincia, a.distrito) ?? '';
+    }
+    const nombre = String(a.nombre ?? '').trim();
+    const direccion = String(a.direccion ?? '').trim()
+      || [nombre, a.distrito, a.provincia, a.departamento].filter(Boolean).join(' - ');
+    return { nombre, direccion, ubigeo };
+  }
+
+  /** Borrador de la guía de remisión de un despacho por Shalom u Olva, y si ya existe una. */
+  async borradorDesdeDespacho(comprobanteId: number, empresaId: number, sedeId?: number) {
+    const envio = await this.prisma.envioDespacho.findFirst({
+      where: { comprobanteId, comprobante: { empresaId } },
+      select: {
+        transportista: true, shalomAgenciaDestinoId: true, olvaAgenciaDestinoCodigo: true, agenciaDestino: true,
+        nombreDestinatario: true, dniDestinatario: true, nroPaquetes: true, pesoKg: true, shalomTamano: true, nroOrden: true,
+        comprobante: { select: { sedeId: true } },
+      },
+    });
+    if (!envio) throw new NotFoundException('Esta venta no tiene un despacho registrado.');
+    const courier = courierDelDespacho(envio);
+    if (!courier) throw new BadRequestException('La guía de remisión a un toque es para despachos por Shalom u Olva.');
+
+    const existente = await this.prisma.guiaRemision.findFirst({
+      where: { empresaId, comprobanteOrigenId: comprobanteId, bajaEn: null },
+      orderBy: { id: 'desc' },
+      select: { id: true, serie: true, correlativo: true, estadoSunat: true },
+    });
+
+    const sedeVenta = envio.comprobante?.sedeId ?? sedeId;
+    const [prefill, empresa, sugerencias, sede, agencia] = await Promise.all([
+      this.getPrefillDesdeComprobante(comprobanteId, empresaId),
+      this.prisma.empresa.findUnique({ where: { id: empresaId }, select: { ruc: true, razonSocial: true, direccion: true, ubigeo: true } }),
+      this.getSugerencias(empresaId, sedeVenta ?? undefined).catch(() => null),
+      sedeVenta ? this.prisma.sede.findFirst({ where: { id: sedeVenta, empresaId }, select: { direccion: true, ubigeo: true, codigo: true } }) : null,
+      this.agenciaDeLlegada(courier, envio, empresaId),
+    ]);
+    if (!empresa) throw new NotFoundException('Empresa no encontrada');
+
+    // Partida, igual que el formulario: la última usada en esta sede, la
+    // dirección de la sede si es otra que la fiscal, o el domicilio fiscal.
+    const fiscal = String(empresa.direccion ?? '').trim();
+    const usada = (sugerencias as any)?.partidas?.find((x: any) => x.deEstaSede);
+    const partida = usada
+      ? { direccion: usada.direccion, ubigeo: usada.ubigeo, codigoEstablecimiento: usada.codigoEstablecimiento || '0000' }
+      : sede?.direccion && sede?.ubigeo && String(sede.direccion).trim() !== fiscal
+        ? { direccion: sede.direccion, ubigeo: String(sede.ubigeo).padStart(6, '0'), codigoEstablecimiento: /^\d{4}$/.test(String(sede.codigo ?? '')) ? String(sede.codigo) : '0000' }
+        : { direccion: fiscal, ubigeo: String(empresa.ubigeo ?? ''), codigoEstablecimiento: '0000' };
+
+    const { dto, faltantes } = armarGreDesdeDespacho({
+      comprobanteId,
+      courier,
+      prefill: prefill as any,
+      envio,
+      agencia,
+      partida,
+      remitente: { ruc: empresa.ruc, razonSocial: empresa.razonSocial, direccion: fiscal },
+      hoy: hoyLima(),
+    });
+    const serie = await this.getSiguienteNumero('T001', empresaId).catch(() => null);
+    return { courier, dto, faltantes, existente, siguiente: serie };
+  }
+
+  /**
+   * Emite la guía del borrador. Si a SUNAT no le llega, la guía queda creada
+   * y pendiente (se reenvía desde Guías de remisión), como en el formulario.
+   */
+  async emitirDesdeDespacho(
+    comprobanteId: number,
+    empresaId: number,
+    usuarioId: number | undefined,
+    sedeId: number | undefined,
+    ajustes: { pesoTotal?: number; numeroBultos?: number } = {},
+  ) {
+    const b = await this.borradorDesdeDespacho(comprobanteId, empresaId, sedeId);
+    if (b.existente) {
+      throw new BadRequestException(
+        `Esta venta ya tiene la guía de remisión ${b.existente.serie}-${b.existente.correlativo}.`,
+      );
+    }
+    const dto: any = { ...b.dto };
+    if (Number(ajustes.pesoTotal) > 0) dto.pesoTotal = Number(ajustes.pesoTotal);
+    if (Number(ajustes.numeroBultos) > 0) dto.numeroBultos = Math.round(Number(ajustes.numeroBultos));
+    const faltantes = mensajeFaltantesGuia(dto);
+    if (b.faltantes.length || faltantes) {
+      throw new BadRequestException(
+        `${faltantes ?? `Antes de enviar a SUNAT falta: ${b.faltantes.join('; ')}.`} Ábrela en el formulario completo para completarla.`,
+      );
+    }
+    const guia: any = await this.create(dto, empresaId, usuarioId, sedeId);
+    try {
+      const sunat = await this.enviarSunat(guia.id, empresaId, sedeId);
+      return { guia: { id: guia.id, serie: guia.serie, correlativo: guia.correlativo }, sunat };
+    } catch (e: any) {
+      this.logger.warn(`Guía ${guia.serie}-${guia.correlativo} creada desde el despacho ${comprobanteId}, pero SUNAT no la recibió: ${e?.message}`);
+      return {
+        guia: { id: guia.id, serie: guia.serie, correlativo: guia.correlativo },
+        sunatError: e?.message ?? 'SUNAT no respondió',
+      };
+    }
+  }
+
   /** Genera la plantilla .xlsx (buffer) para importar ítems de la guía. */
   plantillaItems(): Buffer {
     const ejemplo = [
@@ -1858,6 +2004,14 @@ export class GuiaRemisionService {
   }
 
   async getNextCorrelativo(serie: string, empresaId: number): Promise<number> {
+    return (await this.getSiguienteNumero(serie, empresaId)).correlativo;
+  }
+
+  /** La serie configurada de la empresa (manda sobre la pedida) y su próximo número. */
+  async getSiguienteNumero(
+    serie: string,
+    empresaId: number,
+  ): Promise<{ serie: string; correlativo: number }> {
     const serieBase = String(serie || '')
       .trim()
       .toUpperCase();
@@ -1877,9 +2031,12 @@ export class GuiaRemisionService {
       },
     });
 
-    return Math.max(
-      ultimaGuia ? ultimaGuia.correlativo + 1 : 1,
-      serieConfigurada?.correlativo ?? 1,
-    );
+    return {
+      serie: serieFinal,
+      correlativo: Math.max(
+        ultimaGuia ? ultimaGuia.correlativo + 1 : 1,
+        serieConfigurada?.correlativo ?? 1,
+      ),
+    };
   }
 }
