@@ -7,6 +7,11 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateComboDto, UpdateComboDto } from './dto';
 import { S3Service } from '../s3/s3.service';
+import {
+  PRODUCTO_DE_KIT_EXTRA,
+  resolverItemsDeKit,
+  validarSinPadresConVariantes,
+} from './kit-variantes';
 
 @Injectable()
 export class CombosService {
@@ -23,6 +28,7 @@ export class CombosService {
         empresaId,
         estado: 'ACTIVO',
       },
+      include: { _count: { select: { variantes: { where: { estado: 'ACTIVO' } } } } },
     });
 
     if (productos.length !== dto.items.length) {
@@ -30,6 +36,7 @@ export class CombosService {
         'Algunos productos no existen o no están activos',
       );
     }
+    validarSinPadresConVariantes(productos);
 
     // 2. Calcular precio regular (suma de precios individuales)
     const precioRegular = dto.items.reduce((sum, item) => {
@@ -50,7 +57,7 @@ export class CombosService {
       ((precioRegular - dto.precioCombo) / precioRegular) * 100;
 
     // 5. Crear combo con items
-    return this.prisma.combo.create({
+    const creado = await this.prisma.combo.create({
       data: {
         empresaId,
         nombre: dto.nombre,
@@ -80,12 +87,14 @@ export class CombosService {
                 precioUnitario: true,
                 stock: true,
                 atributosTecnicos: true,
+                ...PRODUCTO_DE_KIT_EXTRA,
               },
             },
           },
         },
       },
     });
+    return resolverItemsDeKit(creado);
   }
 
   async findAll(empresaId: number, includeInactive = false) {
@@ -104,7 +113,7 @@ export class CombosService {
       ];
     }
 
-    return this.prisma.combo.findMany({
+    const combos = await this.prisma.combo.findMany({
       where,
       include: {
         items: {
@@ -117,6 +126,7 @@ export class CombosService {
                 precioUnitario: true,
                 stock: true,
                 atributosTecnicos: true,
+                ...PRODUCTO_DE_KIT_EXTRA,
                 categoria: {
                   select: {
                     id: true,
@@ -130,6 +140,7 @@ export class CombosService {
       },
       orderBy: { creadoEn: 'desc' },
     });
+    return combos.map(resolverItemsDeKit);
   }
 
   async findOne(id: number, empresaId: number) {
@@ -146,6 +157,7 @@ export class CombosService {
                 precioUnitario: true,
                 stock: true,
                 atributosTecnicos: true,
+                ...PRODUCTO_DE_KIT_EXTRA,
                 categoria: {
                   select: {
                     id: true,
@@ -163,12 +175,13 @@ export class CombosService {
       throw new NotFoundException('Combo no encontrado');
     }
 
-    return combo;
+    return resolverItemsDeKit(combo);
   }
 
   async update(id: number, empresaId: number, dto: UpdateComboDto) {
     // Verificar que el combo existe
-    await this.findOne(id, empresaId);
+    const actual = await this.findOne(id, empresaId);
+    const yaEnElKit = new Set((actual.items ?? []).map((i) => i.productoId));
 
     // Si se actualizan los items, recalcular precios
     let updateData: any = {
@@ -188,6 +201,7 @@ export class CombosService {
           empresaId,
           estado: 'ACTIVO',
         },
+        include: { _count: { select: { variantes: { where: { estado: 'ACTIVO' } } } } },
       });
 
       if (productos.length !== dto.items.length) {
@@ -195,6 +209,9 @@ export class CombosService {
           'Algunos productos no existen o no están activos',
         );
       }
+      // Los padres que el kit ya tenía se toleran: así un kit viejo se puede
+      // seguir editando (cambiar nombre o precio) sin tener que corregirlo antes.
+      validarSinPadresConVariantes(productos, yaEnElKit);
 
       // Calcular nuevo precio regular
       const precioRegular = dto.items.reduce((sum, item) => {
@@ -246,7 +263,7 @@ export class CombosService {
       updateData.descuentoPorcentaje = descuentoPorcentaje;
     }
 
-    return this.prisma.combo.update({
+    const actualizado = await this.prisma.combo.update({
       where: { id },
       data: updateData,
       include: {
@@ -260,12 +277,14 @@ export class CombosService {
                 precioUnitario: true,
                 stock: true,
                 atributosTecnicos: true,
+                ...PRODUCTO_DE_KIT_EXTRA,
               },
             },
           },
         },
       },
     });
+    return resolverItemsDeKit(actualizado);
   }
 
   async delete(id: number, empresaId: number) {

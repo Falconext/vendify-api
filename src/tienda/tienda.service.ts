@@ -8,6 +8,7 @@ import {
   Logger,
   Optional,
 } from '@nestjs/common';
+import { PRODUCTO_DE_KIT_EXTRA, resolverItemsDeKit } from '../combos/kit-variantes';
 import axios from 'axios';
 import { EstadoProductoReview, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -3568,6 +3569,7 @@ export class TiendaService {
                 imagenUrl: true,
                 precioUnitario: true,
                 stock: true,
+                ...PRODUCTO_DE_KIT_EXTRA,
                 categoria: {
                   select: {
                     id: true,
@@ -3596,7 +3598,7 @@ export class TiendaService {
       ctx,
       combos.flatMap((c) => c.items.map((i) => i.productoId)),
     );
-    return combos.map((c) => {
+    return combos.map(resolverItemsDeKit).map((c) => {
       const st = stockDeCombo(ctx, c.items, mapa);
       return {
         ...c,
@@ -3633,6 +3635,7 @@ export class TiendaService {
                 imagenUrl: true,
                 precioUnitario: true,
                 stock: true,
+                ...PRODUCTO_DE_KIT_EXTRA,
                 categoria: {
                   select: {
                     id: true,

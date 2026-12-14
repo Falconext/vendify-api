@@ -81,6 +81,7 @@ import {
 } from '../compras/stock-en-camino';
 import { agruparAtributos, parsearFiltroVariante } from './filtro-variante';
 import { conStockDeSede } from './stock-variante-sede';
+import { costoDeSede } from '../kardex/costo-sede';
 import { valorDeVariantes } from './valor-inventario-variantes';
 import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
 @Injectable()
@@ -1666,6 +1667,11 @@ export class ProductoService {
               }),
               precioUnitario: variantePrecioUnitario,
               precioOferta: variantePrecioOferta,
+              // Mismo criterio que el costo del padre (neto; con sede, el de
+              // esa sede). Lo usa el armado de kits para la ganancia por talla.
+              costoUnitario: params.sedeId
+                ? costoDeSede(varianteStockSede?.costoPromedio, variante.costoPromedio)
+                : Number(variante.costoPromedio) || 0,
               sedeStockConfig: varianteStockSede
                 ? {
                     sedeId: varianteStockSede.sedeId,
@@ -2192,9 +2198,9 @@ export class ProductoService {
           const filaSede = sedeId
             ? (variante.stocks || []).find((f: any) => f.sedeId === sedeId)
             : undefined;
-          const costoUnitario = Number(
-            filaSede?.costoPromedio ?? variante.costoPromedio ?? 0,
-          );
+          const costoUnitario = filaSede
+            ? costoDeSede(filaSede.costoPromedio, variante.costoPromedio)
+            : Number(variante.costoPromedio ?? 0);
           return {
             // El stock de la sede que se está viendo, no la suma de todas.
             ...conStockDeSede(variante, sedeId),
