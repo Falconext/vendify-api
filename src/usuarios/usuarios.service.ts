@@ -142,6 +142,7 @@ export class UsersService {
         sedeId: sedeDefaultId || null,
         soloNotasPedido: dto.soloNotasPedido ?? false,
         inventarioSoloLectura: dto.inventarioSoloLectura ?? false,
+        bloquearEstadoDespacho: dto.bloquearEstadoDespacho ?? false,
       },
       select: {
         id: true,
@@ -167,6 +168,7 @@ export class UsersService {
         sedeId: true,
         soloNotasPedido: true,
         inventarioSoloLectura: true,
+        bloquearEstadoDespacho: true,
       },
     });
 
@@ -253,6 +255,7 @@ export class UsersService {
           sedeId: true,
           soloNotasPedido: true,
           inventarioSoloLectura: true,
+          bloquearEstadoDespacho: true,
           sedesAsignadas: {
             select: {
               puedeVender: true,
@@ -463,6 +466,7 @@ export class UsersService {
         sedeId: sedeDefaultId !== undefined ? sedeDefaultId || null : undefined,
         soloNotasPedido: dto.soloNotasPedido,
         inventarioSoloLectura: dto.inventarioSoloLectura,
+        bloquearEstadoDespacho: dto.bloquearEstadoDespacho,
       },
       select: {
         id: true,
@@ -488,6 +492,7 @@ export class UsersService {
         sedeId: true,
         soloNotasPedido: true,
         inventarioSoloLectura: true,
+        bloquearEstadoDespacho: true,
       },
     });
 
@@ -580,6 +585,7 @@ export class UsersService {
         sedeId: true,
         soloNotasPedido: true,
         inventarioSoloLectura: true,
+        bloquearEstadoDespacho: true,
         sedesAsignadas: {
           select: {
             puedeVender: true,

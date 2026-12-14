@@ -19,6 +19,7 @@ import { TiendaService } from './tienda.service';
 import { PedidoNotaVentaService } from './pedido-nota-venta.service';
 import { ConfigurarTiendaDto } from './dto/configurar-tienda.dto';
 import { ActualizarEstadoPedidoDto } from './dto/actualizar-pedido.dto';
+import { asegurarPuedeCambiarEstadoSiempre } from '../envio-despacho/estado-despacho-bloqueado';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -201,6 +202,8 @@ export class TiendaController {
   ) {
     const empresaId = req.user.empresaId;
     const usuarioId = req.user.id;
+    // El estado del pedido mueve también su despacho (estado-despacho-bloqueado.ts).
+    asegurarPuedeCambiarEstadoSiempre(req.user);
 
     return this.tiendaService.actualizarEstadoPedido(empresaId, +id, {
       ...dto,

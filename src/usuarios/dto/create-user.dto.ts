@@ -113,6 +113,11 @@ export class CreateUserDto {
   @IsOptional()
   inventarioSoloLectura?: boolean;
 
+  /** No cambia el estado del despacho (Preparando, En camino, Entregado…). */
+  @IsBoolean()
+  @IsOptional()
+  bloquearEstadoDespacho?: boolean;
+
   @IsOptional()
   @IsString()
   @IsIn(['FACTURACION', 'HOTEL'])

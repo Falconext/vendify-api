@@ -39,6 +39,7 @@ import {
 import { DespachoConfigDto } from './dto/despacho-config.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { User } from '../common/decorators/user.decorator';
+import { asegurarPuedeCambiarEstadoSiempre } from './estado-despacho-bloqueado';
 
 @UseGuards(JwtAuthGuard)
 @Controller('envio-despacho')
@@ -87,6 +88,8 @@ export class EnvioDespachoController {
     if (!fotos?.length) {
       throw new BadRequestException('No se adjuntó ninguna foto.');
     }
+    // La foto la puede subir; darlo por entregado, no (estado-despacho-bloqueado.ts).
+    if (String((dto as any)?.marcarEntregado) === 'true') asegurarPuedeCambiarEstadoSiempre(user);
     return this.evidencias.registrar(
       comprobanteId,
       user.empresaId,
@@ -157,6 +160,7 @@ export class EnvioDespachoController {
     @Body() body: { nota?: string },
     @User() user: any,
   ) {
+    asegurarPuedeCambiarEstadoSiempre(user);
     return this.service.marcarDevuelto(comprobanteId, user.empresaId, user.id ?? undefined, body?.nota);
   }
 
@@ -258,11 +262,12 @@ export class EnvioDespachoController {
   }
 
   @Post('comprobante/:comprobanteId')
-  create(
+  async create(
     @Param('comprobanteId', ParseIntPipe) comprobanteId: number,
     @Body() dto: CreateEnvioDespachoDto,
     @User() user: any,
   ) {
+    await this.service.asegurarEstadoPermitido(user, comprobanteId, dto?.estado);
     return this.service.create(
       comprobanteId,
       user.empresaId,
@@ -282,11 +287,12 @@ export class EnvioDespachoController {
   }
 
     @Patch('comprobante/:comprobanteId/upsert')
-  upsert(
+  async upsert(
     @Param('comprobanteId', ParseIntPipe) comprobanteId: number,
     @Body() dto: CreateEnvioDespachoDto,
     @User() user: any,
   ) {
+    await this.service.asegurarEstadoPermitido(user, comprobanteId, dto?.estado);
     return this.service.upsert(
       comprobanteId,
       user.empresaId,
@@ -338,11 +344,12 @@ export class EnvioDespachoController {
   }
 
   @Put('comprobante/:comprobanteId')
-  update(
+  async update(
     @Param('comprobanteId', ParseIntPipe) comprobanteId: number,
     @Body() dto: UpdateEnvioDespachoDto,
     @User() user: any,
   ) {
+    await this.service.asegurarEstadoPermitido(user, comprobanteId, dto?.estado);
     return this.service.update(
       comprobanteId,
       user.empresaId,

@@ -60,6 +60,7 @@ export class UsersController {
       // Las de la vendedora tampoco (restricciones-vendedor.ts).
       delete body.soloNotasPedido;
       delete body.inventarioSoloLectura;
+      delete body.bloquearEstadoDespacho;
     }
   }
 

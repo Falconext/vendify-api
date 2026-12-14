@@ -425,6 +425,7 @@ export class AuthService {
         sedeId: true,
         soloNotasPedido: true,
         inventarioSoloLectura: true,
+        bloquearEstadoDespacho: true,
         sedesAsignadas: {
           select: {
             puedeVender: true,

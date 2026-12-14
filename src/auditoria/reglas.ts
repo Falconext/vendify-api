@@ -400,6 +400,7 @@ const CAMPOS_USUARIO = [
   'soloNotasPedido',
   'inventarioSoloLectura',
   'datosCourierProtegidos',
+  'bloquearEstadoDespacho',
   'jefeReparto',
 ] as const;
 const NOMBRES_USUARIO: Record<string, string> = {

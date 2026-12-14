@@ -571,6 +571,8 @@ model Usuario {
   listasPrecio                    ListaPrecioUsuario[]
   reglasComision                  ReglaComision[]
   restringirTransferenciasASuSede Boolean                 @default(false)
+  /// PUNTO FERRETERO 04-12: la vendedora no cambia el estado del despacho.
+  bloquearEstadoDespacho            Boolean                            @default(false)
 }
 
 model Categoria {

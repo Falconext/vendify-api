@@ -1,4 +1,5 @@
 import { ModuleRef } from '@nestjs/core';
+import { asegurarPuedeCambiarEstado, tieneEstadoDespachoBloqueado } from './estado-despacho-bloqueado';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import { agenciaParaAviso, nombreDeOtraAgencia, normalizarAgenciaTransporte, OTRA_AGENCIA } from './agencia-transporte';
 import {
@@ -203,6 +204,16 @@ export class EnvioDespachoService {
       sedeOrigenId: comprobante?.sedeId ?? null,
       sedeOrigenNombre: comprobante?.sede?.nombre ?? null,
     });
+  }
+
+  /** La vendedora con "No cambia el estado del despacho" no lo mueve (estado-despacho-bloqueado.ts). */
+  async asegurarEstadoPermitido(user: any, comprobanteId: number, nuevo?: string | null): Promise<void> {
+    if (!tieneEstadoDespachoBloqueado(user) || !nuevo) return;
+    const existente = await this.prisma.envioDespacho.findUnique({
+      where: { comprobanteId },
+      select: { estado: true },
+    });
+    asegurarPuedeCambiarEstado(user, existente?.estado ?? null, nuevo);
   }
 
   async create(
