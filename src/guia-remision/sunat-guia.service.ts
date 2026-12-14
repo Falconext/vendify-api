@@ -778,7 +778,7 @@ export class SunatGuiaService {
     if (guia.retornoVehiculoVacio)
       si.push({ _text: 'SUNAT_Envio_IndicadorRetornoVehiculoVacio' });
     if (guia.retornoEnvasesVacios)
-      si.push({ _text: 'SUNAT_Envio_IndicadorRetornoEnvasesVacios' });
+      si.push({ _text: 'SUNAT_Envio_IndicadorRetornoVehiculoEnvaseVacio' });
     if (guia.vehiculoM1oL)
       si.push({ _text: 'SUNAT_Envio_IndicadorTrasladoVehiculoM1L' });
     return si;
