@@ -232,7 +232,10 @@ export async function sincronizarVariantes(
       igvPorcentaje: productoPadre.igvPorcentaje,
       categoriaId: productoPadre.categoriaId,
       marcaId: productoPadre.marcaId,
-      estado: config?.estado || 'ACTIVO',
+      // Sin config (edición parcial, API, importación) la talla conserva su
+      // estado: antes volvía siempre a ACTIVO y guardar solo el código de
+      // barras del padre revivía tallas apagadas con su stock viejo.
+      estado: config ? config.estado || 'ACTIVO' : existe?.estado || 'ACTIVO',
       stock,
       valoresAtributos: combo,
       porcentajeVenta: productoPadre.porcentajeVenta,

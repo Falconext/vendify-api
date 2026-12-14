@@ -87,3 +87,45 @@ describe('guardar un producto con variantes', () => {
     expect(escrituras(prisma)).toEqual([]);
   });
 });
+
+describe('guardar el padre sin tocar las tallas', () => {
+  const padre = {
+    id: 1, empresaId: 10, codigo: 'POLO', descripcion: 'POLO', unidadMedidaId: 1, tipoAfectacionIGV: '10',
+    precioUnitario: 50, igvPorcentaje: 18, categoriaId: null, marcaId: null, porcentajeVenta: 100,
+    porcentajeProvision: 0, publicarEnTienda: true, costoPromedio: 20, costoFijo: 0,
+    opcionesAtributos: [{ nombre: 'Talla', valores: ['M'] }],
+  };
+  const sedes = [{ id: PRINCIPAL, esPrincipal: true }];
+  const prismaCon = (estado: string) => {
+    const existente = { id: 55, codigo: 'POLO-M', estado, valoresAtributos: { Talla: 'M' }, precioUnitario: 50, stock: 48, costoPromedio: 20, costoFijo: 0 };
+    return {
+      producto: {
+        findMany: jest.fn().mockImplementation(({ where }: any) =>
+          Promise.resolve(where?.productoPadreId != null ? [existente] : [{ id: 55, codigo: 'POLO-M' }]),
+        ),
+        create: jest.fn(),
+        update: jest.fn().mockResolvedValue({}),
+        aggregate: jest.fn().mockResolvedValue({ _sum: { stock: 48 } }),
+      },
+      productoStock: {
+        upsert: jest.fn().mockResolvedValue({}),
+        aggregate: jest.fn().mockResolvedValue({ _sum: { stock: 48 } }),
+        groupBy: jest.fn().mockResolvedValue([]),
+      },
+    };
+  };
+  const estadoEscrito = (prisma: any) =>
+    prisma.producto.update.mock.calls.find(([a]: any) => a.where.id === 55 && a.data.estado)?.[0].data.estado;
+
+  it('una talla apagada sigue apagada si el formulario no la manda', async () => {
+    const prisma = prismaCon('INACTIVO');
+    await sincronizarVariantes(prisma as any, padre, sedes, [], PRINCIPAL);
+    expect(estadoEscrito(prisma)).toBe('INACTIVO');
+  });
+
+  it('si el formulario la manda, vuelve a quedar activa', async () => {
+    const prisma = prismaCon('INACTIVO');
+    await sincronizarVariantes(prisma as any, padre, sedes, [{ valoresAtributos: { Talla: 'M' } } as any], PRINCIPAL);
+    expect(estadoEscrito(prisma)).toBe('ACTIVO');
+  });
+});
