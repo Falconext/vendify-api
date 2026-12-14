@@ -22,6 +22,8 @@ import { PdfGeneratorService } from '../comprobante/pdf-generator.service';
 import { generarQrGreDataUrl } from './qr-guia.util';
 import * as XLSX from 'xlsx';
 import { KardexService } from '../kardex/kardex.service';
+import { bultosSugeridos, pesoSugeridoKg } from './peso-desde-items';
+import { armarSugerencias } from './sugerencias-guia';
 import {
   esAnexoSunat,
   esTrasladoEntreSedes,
@@ -1318,6 +1320,7 @@ export class GuiaRemisionService {
         modosTransporte[guia.modoTransporte] || guia.modoTransporte,
       pesoTotal: guia.pesoTotal,
       unidadPeso: guia.unidadPeso === 'KGM' ? 'KG' : guia.unidadPeso,
+      numeroBultos: (guia as any).numeroBultos || null,
 
       // Puntos
       partidaDireccion: guia.partidaDireccion,
@@ -1449,6 +1452,29 @@ export class GuiaRemisionService {
    * (descripción, cantidad y unidad). Devuelve un objeto parcial listo para
    * fusionar en el formulario de creación de guía; NO crea la guía.
    */
+  /**
+   * Transportistas y puntos de partida de las últimas guías de la empresa, del
+   * más reciente al más antiguo y sin repetir. Las partidas de la sede actual
+   * van primero: la primera es la que el formulario propone por defecto.
+   */
+  async getSugerencias(empresaId: number, sedeId?: number) {
+    const guias = await this.prisma.guiaRemision.findMany({
+      where: { empresaId },
+      orderBy: { id: 'desc' },
+      take: 300,
+      select: {
+        sedeId: true,
+        transportistaRuc: true,
+        transportistaRazonSocial: true,
+        transportistaMTC: true,
+        partidaDireccion: true,
+        partidaUbigeo: true,
+        partidaCodigoEstablecimiento: true,
+      },
+    });
+    return armarSugerencias(guias, sedeId);
+  }
+
   async getPrefillDesdeComprobante(
     comprobanteId: number,
     empresaId: number,
@@ -1465,7 +1491,7 @@ export class GuiaRemisionService {
           include: { tipoDocumento: true },
         },
         detalles: {
-          include: { producto: true },
+          include: { producto: { include: { unidadMedida: true } } },
         },
         empresa: { select: { ruc: true } },
       },
@@ -1489,6 +1515,8 @@ export class GuiaRemisionService {
       '03': 'BOLETA',
       '07': 'NOTA DE CREDITO',
       '08': 'NOTA DE DEBITO',
+      NV: 'NOTA DE VENTA',
+      COT: 'COTIZACION',
     };
     const refLabel = tipoLabels[comprobante.tipoDoc] || 'COMPROBANTE';
     const numeroComprobante = `${comprobante.serie}-${String(
@@ -1503,9 +1531,20 @@ export class GuiaRemisionService {
     };
     const tipoRelacionado = TIPO_EN_CATALOGO_61[comprobante.tipoDoc];
 
+    // La unidad de la línea vendida manda; si no tiene, la del producto.
+    const lineas = comprobante.detalles.map((d) => ({
+      cantidad: Number(d.cantidad),
+      unidadMedida: d.unidad || d.producto?.unidadMedida?.codigo || 'NIU',
+      pesoGramos: d.producto?.pesoGramos != null ? Number(d.producto.pesoGramos) : null,
+    }));
+    const pesoTotal = pesoSugeridoKg(lineas);
+
     return {
       clienteId: cliente?.id,
       destinatarioTipoDoc,
+      // Peso y bultos sugeridos a partir de lo vendido (ver peso-desde-items.ts).
+      ...(pesoTotal > 0 ? { pesoTotal, unidadPeso: 'KGM' } : {}),
+      numeroBultos: bultosSugeridos(lineas) || undefined,
       destinatarioNumDoc: numDoc,
       destinatarioRazonSocial: cliente?.nombre || '',
       llegadaDireccion: cliente?.direccion || '',
@@ -1539,7 +1578,8 @@ export class GuiaRemisionService {
           (d.productoId != null ? String(d.productoId) : `S/C-${index + 1}`),
         descripcion: d.descripcion,
         cantidad: Number(d.cantidad),
-        unidadMedida: d.unidad || 'NIU',
+        unidadMedida: lineas[index].unidadMedida,
+        pesoGramos: lineas[index].pesoGramos,
       })),
     };
   }

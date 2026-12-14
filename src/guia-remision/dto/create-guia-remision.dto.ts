@@ -247,6 +247,11 @@ export class CreateGuiaRemisionDto {
   @IsString()
   unidadPeso?: string = 'KGM';
 
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  numeroBultos?: number;
+
   // Transportista (condicional para transporte público)
   @IsOptional()
   @IsString()

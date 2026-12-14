@@ -398,6 +398,7 @@ export class VentasService {
           // Cobranza en campo: vendedor de campo atribuido (se muestra en vez del usuario).
           vendedorCampoId: true,
           vendedorCampoNombre: true,
+          canalVenta: true,
           clienteId: true,
           cliente: { select: { nombre: true, nroDoc: true, telefono: true, email: true } },
           usuario: { select: { nombre: true } },
@@ -604,6 +605,8 @@ export class VentasService {
         vendedor: c.vendedorCampoNombre ?? c.usuario?.nombre ?? '—',
         // Cobranza en campo: id del vendedor de campo para preseleccionarlo al registrar cobro.
         vendedorCampoId: c.vendedorCampoId ?? null,
+        // Canal por el que llegó la venta (WhatsApp, TikTok, web…).
+        canalVenta: c.canalVenta ?? null,
         // Cobros: a quién fue dirigido el pago + comprobantes de pago subidos.
         ...resumirCobros(pagos),
         sede: c.sede?.nombre ?? '—',

@@ -231,6 +231,11 @@ export class CrearComprobanteDto {
   @IsString()
   observaciones?: string;
 
+  /** Canal por el que llegó la venta (ver canal-venta.ts). Opcional. */
+  @IsOptional()
+  @IsString()
+  canalVenta?: string;
+
   @IsOptional()
   @IsString()
   ordenCompraCliente?: string;

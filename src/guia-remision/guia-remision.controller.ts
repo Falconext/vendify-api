@@ -52,7 +52,16 @@ export class GuiaRemisionController {
     return this.guiaRemisionService.getNextCorrelativo(serie, empresaId);
   }
 
-  /** Precarga los datos de la guía desde un comprobante (Factura/Boleta). */
+  /**
+   * Transportistas y puntos de partida ya usados en guías anteriores, para
+   * elegirlos en vez de volver a escribirlos (GONBAQUI 16-11).
+   */
+  @Get('sugerencias')
+  getSugerencias(@Request() req) {
+    return this.guiaRemisionService.getSugerencias(req.user.empresaId, req.user.sedeId);
+  }
+
+  /** Precarga la guía desde una factura, boleta, nota de venta o cotización. */
   @Get('desde-comprobante/:comprobanteId')
   prefillDesdeComprobante(
     @Param('comprobanteId', ParseIntPipe) comprobanteId: number,

@@ -88,6 +88,7 @@ export class PedidoNotaVentaService {
       {
         tipoDoc: 'NV',
         fechaEmision: new Date().toISOString(),
+        canalVenta: 'WEB',
         formaPagoTipo: cobro.formaPagoTipo,
         formaPagoMoneda: 'PEN',
         tipoMoneda: 'PEN',

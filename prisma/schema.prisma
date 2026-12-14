@@ -1071,6 +1071,9 @@ model Comprobante {
   sede                    Sede?                @relation(fields: [sedeId], references: [id])
   // Auto-referencia: cuando un informal se convierte a Boleta/Factura
   comprobanteOrigenId     Int?
+  /// Por qué canal llegó la venta (WHATSAPP, TIKTOK, WEB…; ver canal-venta.ts).
+  /// Opcional. No confundir con medioPago, que es cómo pagó.
+  canalVenta              String?
   comprobanteOrigen       Comprobante?         @relation("ConversionOrigen", fields: [comprobanteOrigenId], references: [id])
   comprobantesDerivados   Comprobante[]        @relation("ConversionOrigen")
   ordenesCompra           OrdenCompraOrigen[]  @relation("OrdenCompraOrigenes")
@@ -2598,6 +2601,9 @@ model GuiaRemision {
   modoTransporte String // 01: Transporte Público, 02: Transporte Privado
   pesoTotal      Decimal
   unidadPeso     String  @default("KGM")
+  /// Bultos, cajas o sacos que se entregan al transportista. Se imprime en la
+  /// guía; no viaja en el XML (SUNAT solo lo pide en importación).
+  numeroBultos   Int?
 
   // Transportista (para transporte público)
   transportistaRuc         String?

@@ -1,3 +1,4 @@
+import { normalizarCanalVenta } from './canal-venta';
 import { ventanaTurnoAbierto } from '../caja/turno-abierto';
 import { resolverDespachoAgrupado, selectDespachoAgrupado } from '../envio-despacho/despacho-agrupado';
 import { num, round3 } from '../common/utils/stock';
@@ -3805,12 +3806,16 @@ export class ComprobanteService {
     // Si la nota ya se convirtió en parte: lo que le falta.
     let saldoNota: Awaited<ReturnType<ComprobanteService['saldoPorConvertir']>> = null;
 
+    // La factura/boleta hecha desde una nota hereda su canal de venta si el
+    // POS no manda otro.
+    let canalVentaOrigen: string | null = null;
     // Validar que el comprobante origen pertenezca a esta empresa (seguridad)
     if (esConversionDesdeInformal) {
       const origen = await this.prisma.comprobante.findFirst({
         where: { id: Number(comprobanteOrigenId), empresaId },
         select: {
           id: true,
+          canalVenta: true,
           tipoDoc: true,
           serie: true,
           correlativo: true,
@@ -3824,6 +3829,7 @@ export class ComprobanteService {
           'El comprobante de origen no existe o no pertenece a esta empresa',
         );
       }
+      canalVentaOrigen = origen.canalVenta ?? null;
       const tiposInformales = ['NV', 'TICKET', 'NP', 'OT', 'RH', 'CP'];
       if (!tiposInformales.includes(origen.tipoDoc)) {
         throw new BadRequestException(
@@ -4193,6 +4199,7 @@ export class ComprobanteService {
       tipoCambio: input.tipoCambio != null ? Number(input.tipoCambio) : 1,
       observaciones: observaciones ?? null,
       ordenCompraCliente: ordenCompraCliente ?? null,
+      canalVenta: normalizarCanalVenta(input.canalVenta) ?? canalVentaOrigen,
       clienteId: finalClienteId,
       empresaId,
       sedeId,
@@ -5722,6 +5729,32 @@ export class ComprobanteService {
     return nota;
   }
 
+  /**
+   * Canal de venta de un comprobante ya emitido. Es un dato de control
+   * interno: no va a SUNAT ni toca montos, así que se puede cambiar siempre.
+   */
+  async cambiarCanalVenta(id: number, empresaId: number, canal: unknown) {
+    const vacio = canal == null || String(canal).trim() === '';
+    const canalVenta = normalizarCanalVenta(canal);
+    if (!vacio && !canalVenta) {
+      throw new BadRequestException('Canal de venta no válido');
+    }
+    const comp = await this.prisma.comprobante.findFirst({
+      where: { id, empresaId },
+      select: { id: true, comprobanteOrigenId: true },
+    });
+    if (!comp) throw new NotFoundException('Comprobante no encontrado');
+    // Es la misma venta: la nota y la boleta/factura que salió de ella llevan
+    // el mismo canal. El Dashboard cuenta el formal (la nota convertida no),
+    // así que marcar solo la nota no se vería.
+    const raiz = comp.comprobanteOrigenId ?? comp.id;
+    const r = await this.prisma.comprobante.updateMany({
+      where: { empresaId, OR: [{ id: raiz }, { comprobanteOrigenId: raiz }] },
+      data: { canalVenta },
+    });
+    return { id, canalVenta, actualizados: r.count };
+  }
+
   async crearInformal(
     input: any,
     empresaId: number,
@@ -6012,6 +6045,7 @@ export class ComprobanteService {
       cuotas: cuotasCredito ?? Prisma.JsonNull,
       observaciones: observaciones ?? null,
       ordenCompraCliente: ordenCompraCliente ?? null,
+      canalVenta: normalizarCanalVenta(input.canalVenta),
       clienteId: finalClienteId,
       empresaId,
       sedeId: finalSedeId,
@@ -6978,6 +7012,10 @@ export class ComprobanteService {
       data: {
         clienteId: finalClienteId,
         observaciones: observaciones ?? null,
+        // Si el POS no manda canal se deja el que tenía la nota.
+        ...(input.canalVenta !== undefined
+          ? { canalVenta: normalizarCanalVenta(input.canalVenta) }
+          : {}),
         medioPago: medioPagoValido,
         paymentDetails: paymentDetails ?? Prisma.JsonNull,
         formaPagoTipo: formaPagoTipo ?? comp.formaPagoTipo,

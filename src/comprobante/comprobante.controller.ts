@@ -651,6 +651,17 @@ export class ComprobanteController {
     return this.service.corregirMedioPago(id, user.empresaId, user.id, input);
   }
 
+  /** Marca o corrige el canal por el que llegó la venta (vacío = sin canal). */
+  @Patch(':id/canal-venta')
+  @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
+  async cambiarCanalVenta(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() input: { canalVenta?: string | null },
+    @User() user: any,
+  ) {
+    return this.service.cambiarCanalVenta(id, user.empresaId, input?.canalVenta);
+  }
+
   // Editar una Nota de Venta (NV) in-place: revierte y re-aplica stock, pagos y
   // comisiones. Editable esté COMPLETADO o PENDIENTE de pago.
   @Patch(':id/nota-venta')

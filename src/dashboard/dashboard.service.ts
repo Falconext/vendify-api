@@ -4,6 +4,7 @@ import { EstadoSunat, EstadoPago } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProductoService } from '../producto/producto.service';
 import { montoEnPen } from '../common/utils/moneda.util';
+import { resumenPorCanal } from '../comprobante/canal-venta';
 import { egresosCajaWhere } from '../common/utils/egresos-caja.util';
 import { excluirNotasCreditoDeAnulacion } from '../common/utils/notas-credito.util';
 import { montoCompraEnSoles } from '../common/utils/moneda-compra';
@@ -1115,6 +1116,25 @@ export class DashboardService {
       _sum: { mtoImpVenta: true },
     });
 
+    // Canal por el que llegó la venta (WhatsApp, TikTok, web…), en soles.
+    const ventasOrigenRows = await this.prisma.comprobante.groupBy({
+      by: ['canalVenta', 'tipoMoneda', 'tipoCambio'],
+      where: {
+        ...baseComprobanteWhere,
+        tipoDoc: { not: '07' },
+        fechaEmision: currentRange,
+      },
+      _sum: { mtoImpVenta: true },
+      _count: { _all: true },
+    });
+    const chartOrigenes = resumenPorCanal(
+      ventasOrigenRows.map((r) => ({
+        canalVenta: r.canalVenta,
+        monto: montoEnPen(r._sum?.mtoImpVenta, r.tipoMoneda, r.tipoCambio),
+        ventas: r._count?._all ?? 0,
+      })),
+    );
+
     const { sumTarjeta, sumTransferencia, sumRedes, sumEfectivo, sumOtros, sumCredito } =
       await this.ventasPorCanalPen(ventasCanalRows, {
         ...baseComprobanteWhere,
@@ -1473,6 +1493,7 @@ export class DashboardService {
       },
       chartVentas,
       chartCanales,
+      chartOrigenes,
       actividad,
       topProductos: topProds,
       financiero: {
