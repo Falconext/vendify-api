@@ -946,7 +946,24 @@ describe('ShalomService · Mathyu caído al crear la guía (30-11)', () => {
     mathyu.crearGuiaShalom.mockReset().mockResolvedValue({ orderNumber: '66479331', orderCode: '3KTH' });
     await svc.crearGuiaDesdeDespacho(9, 100);
     expect(mathyu.crearGuiaShalom).toHaveBeenCalledTimes(1);
-    expect(mathyu.crearGuiaShalom.mock.calls[0][1].declaration).toBe('personal');
+    // 04-12: Shalom quitó "personal"; si nada calza se declara ropa.
+    expect(mathyu.crearGuiaShalom.mock.calls[0][1].declaration).toBe('clothes');
+  });
+
+  it.each([
+    ['3 pares de zapatillas', 'shoes'],
+    ['Taladro percutor', 'tools'],
+    ['Set de maquillaje', 'cosmetics'],
+    ['Peluche oso', 'toys'],
+    ['Repuesto de faro', 'parts'],
+    ['Laptop', 'appliances'],
+    ['Sobre con documentos', 'documents'],
+  ])('"%s" se declara como %s (opciones nuevas de Shalom)', async (contenido, esperado) => {
+    const { svc, mathyu, prisma } = preparar({ sondeoFalla: false });
+    prisma.envioDespacho.findFirst.mockResolvedValue({ ...(await prisma.envioDespacho.findFirst()), contenidoPaquete: contenido });
+    mathyu.crearGuiaShalom.mockReset().mockResolvedValue({ orderNumber: '66479331', orderCode: '3KTH' });
+    await svc.crearGuiaDesdeDespacho(9, 100);
+    expect(mathyu.crearGuiaShalom.mock.calls[0][1].declaration).toBe(esperado);
   });
 
   it('ropa se declara como ropa', async () => {

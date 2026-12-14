@@ -86,7 +86,15 @@ export interface MedidasBultoMathyu {
   heightCm?: number;
 }
 
-export type DeclaracionMathyu = 'personal' | 'documents' | 'clothes' | 'appliances';
+export type DeclaracionMathyu =
+  | 'documents'
+  | 'clothes'
+  | 'appliances'
+  | 'shoes'
+  | 'parts'
+  | 'toys'
+  | 'cosmetics'
+  | 'tools';
 
 export interface GuiaShalomInput extends MedidasBultoMathyu {
   origin: string;

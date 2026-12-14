@@ -120,13 +120,23 @@ function declararContenido(...textos: Array<string | null | undefined>): ShalomD
   return 'Artículos de uso personal';
 }
 
-/** La misma declaración con los nombres que usa Mathyu. */
-const DECLARACION_MATHYU: Record<ShalomDeclaracion, DeclaracionMathyu> = {
-  Documentos: 'documents',
-  Ropa: 'clothes',
-  'Artículos de uso personal': 'personal',
-  Electrodomésticos: 'appliances',
-};
+/**
+ * La declaración para Mathyu. Shalom cambió las opciones el 04-12 (aviso de
+ * Mathyu): ya no existe "personal"; ahora son estas ocho, todas "(Uso
+ * personal)". Se deduce de lo que describe el despacho; si nada calza va como
+ * ropa, que es lo que Mathyu recomienda mandar por defecto.
+ */
+function declaracionMathyu(...textos: Array<string | null | undefined>): DeclaracionMathyu {
+  const t = textos.map((v) => String(v ?? '').toLowerCase()).join(' ');
+  if (/documento|sobre|papel/.test(t)) return 'documents';
+  if (/zapat|calzado|sandalia|bota/.test(t)) return 'shoes';
+  if (/repuesto|autoparte|pieza/.test(t)) return 'parts';
+  if (/juguete|peluche/.test(t)) return 'toys';
+  if (/cosm[eé]tic|maquillaje|bisuter|perfume|crema|joya/.test(t)) return 'cosmetics';
+  if (/herramienta|ferreter|taladro|amoladora|cortadora/.test(t)) return 'tools';
+  if (/electro|equipo|artefacto|\btv\b|laptop|celular/.test(t)) return 'appliances';
+  return 'clothes';
+}
 
 /**
  * La declaración jurada no se pudo mandar: Shalom no la acepta en una cuenta
@@ -1526,7 +1536,7 @@ export class ShalomService {
         // Shalom Pro exige la declaración jurada desde el 04-12 (PIERRE, Linna
         // Moda: "Debe seleccionar una opción de declaración jurada"). A una
         // cuenta de empresa se la rechaza: ahí se registra sin ella.
-        const declaration = DECLARACION_MATHYU[declararContenido(envio.tipoMercaderia, envio.contenidoPaquete)];
+        const declaration = declaracionMathyu(envio.tipoMercaderia, envio.contenidoPaquete);
         const crearPorMathyu = (conDeclaracion: boolean) => this.lat.mathyuCliente.crearGuiaShalom(credsPro, {
           ...(conDeclaracion ? { declaration } : {}),
           origin: String(origen.terId),
