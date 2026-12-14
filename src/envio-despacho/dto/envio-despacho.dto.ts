@@ -10,6 +10,7 @@ import {
   IsBoolean,
   IsArray,
   ArrayMaxSize,
+  MaxLength,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
@@ -65,6 +66,8 @@ export class CreateEnvioDespachoDto {
   // Coordinación de envío nacional
   @IsOptional() @IsEnum(TipoEnvio) tipoEnvio?: TipoEnvio;
   @IsOptional() @IsString() agenciaDestino?: string;
+  /** OTRA_AGENCIA: Cavassa Cargo, Emtrafesa… (agencia-transporte.ts). */
+  @IsOptional() @IsString() @MaxLength(80) agenciaTransporte?: string;
   @IsOptional() @IsString() celularDest?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) nroPaquetes?: number;
   @IsOptional() @IsEnum(TurnoEnvio) turnoEnvio?: TurnoEnvio;

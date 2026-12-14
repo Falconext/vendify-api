@@ -1,3 +1,4 @@
+import { nombreDeOtraAgencia } from '../envio-despacho/agencia-transporte';
 import { resolverDespachoAgrupado, selectDespachoAgrupado } from '../envio-despacho/despacho-agrupado';
 import { formalDeNota, NOTA_SIN_CONVERTIR } from '../comprobante/convertidos';
 import { Injectable } from '@nestjs/common';
@@ -327,6 +328,7 @@ export class VentasService {
               // aunque el usuario hubiera cargado la fecha.
               fechaEstimada: true,
               transportista: true,
+              agenciaTransporte: true,
               nroOrden: true,
               claveOrden: true,
               repartidorId: true,
@@ -599,7 +601,8 @@ export class VentasService {
         // "3ra compra", que dice mucho más que "recurrente".
         clienteCompras:
           c.clienteId != null ? (comprasPorCliente.get(c.clienteId) ?? 1) : 0,
-        courier: c.envioDespacho?.transportista ?? '',
+        // Otra agencia: el nombre (Cavassa Cargo…) en vez del código.
+        courier: nombreDeOtraAgencia(c.envioDespacho?.transportista, c.envioDespacho?.agenciaTransporte) ?? c.envioDespacho?.transportista ?? '',
         nroOrden: c.envioDespacho?.nroOrden ?? '',
         claveOrden: c.envioDespacho?.claveOrden ?? '',
         vendedor: c.vendedorCampoNombre ?? c.usuario?.nombre ?? '—',

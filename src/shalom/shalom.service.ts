@@ -1,3 +1,4 @@
+import { nombreDeOtraAgencia } from '../envio-despacho/agencia-transporte';
 import {
   BadRequestException,
   ForbiddenException,
@@ -335,6 +336,7 @@ export class ShalomService {
         claveEnvio: true,
         celularDest: true,
         transportista: true,
+        agenciaTransporte: true,
         nombreDestinatario: true,
         dniDestinatario: true,
         tipoEnvio: true,
@@ -387,7 +389,8 @@ export class ShalomService {
       claveEnvio:
         empresa?.shalomClaveEnRotulo && /SHALOM/.test(String(envio.transportista ?? '')) ? envio.claveEnvio : null,
       celular: primeroNoVacio(envio.celularDest, envio.comprobante?.cliente?.telefono),
-      transportista: envio.transportista,
+      // Otra agencia: el rótulo dice cuál (Cavassa Cargo…), no el código.
+      transportista: nombreDeOtraAgencia(envio.transportista, envio.agenciaTransporte) ?? envio.transportista,
       referencia: envio.comprobante ? `${envio.comprobante.serie}-${String(envio.comprobante.correlativo).padStart(8, '0')}` : '',
       nombreDestinatario: primeroNoVacio(
         envio.nombreDestinatario,

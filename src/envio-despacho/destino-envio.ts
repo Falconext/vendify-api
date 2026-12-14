@@ -16,6 +16,8 @@ export const COURIERS_AGENCIA: ReadonlySet<string> = new Set([
   'URBANO',
   'CRUZ_SUR',
   'MARVISUR',
+  // Cavassa, Emtrafesa… con el nombre en EnvioDespacho.agenciaTransporte.
+  'OTRA_AGENCIA',
 ]);
 
 export type DestinoEnvio = 'LOCAL' | 'AGENCIA';

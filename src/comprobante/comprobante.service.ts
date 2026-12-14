@@ -118,6 +118,7 @@ const CAMPOS_DESPACHO_LISTA = {
   comprobanteId: true,
   estado: true,
   transportista: true,
+  agenciaTransporte: true,
   tipoEnvio: true,
   agenciaDestino: true,
   direccionDestino: true,

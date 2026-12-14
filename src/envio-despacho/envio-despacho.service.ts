@@ -1,3 +1,4 @@
+import { agenciaParaAviso, nombreDeOtraAgencia, normalizarAgenciaTransporte, OTRA_AGENCIA } from './agencia-transporte';
 import {
   Injectable,
   NotFoundException,
@@ -42,7 +43,7 @@ const ESTADOS_NOTIFICABLES = new Set([
   EstadoDespacho.ENTREGADO,
 ]);
 
-const COURIERS_A_AGENCIA = new Set(['SHALOM_PRO', 'SHALOM_COD', 'OLVA']);
+const COURIERS_A_AGENCIA = new Set(['SHALOM_PRO', 'SHALOM_COD', 'OLVA', OTRA_AGENCIA]);
 
 /** "En destino" de un envío que se recoge en agencia se avisa como "En agencia". */
 export function avisoComoAgencia(
@@ -65,6 +66,7 @@ const MENSAJES_DEFAULT: Record<string, string> = {
 
 const DESPACHO_FIELDS = [
   'transportista',
+  'agenciaTransporte',
   'codigoGuia',
   'observaciones',
   'direccionDestino',
@@ -765,7 +767,7 @@ export class EnvioDespachoService {
         total,
         montoPagado,
         saldoPendiente: saldo,
-        courier: d.transportista ?? '—',
+        courier: nombreDeOtraAgencia(d.transportista, (d as any).agenciaTransporte) ?? d.transportista ?? '—',
         tipoEnvio: d.tipoEnvio ?? '—',
         agenciaDestino: d.agenciaDestino ?? '—',
         celularDest: d.celularDest ?? '',
@@ -854,6 +856,7 @@ export class EnvioDespachoService {
           tipoEnvio: true,
           transportista: true,
           agenciaDestino: true,
+          agenciaTransporte: true,
           claveEnvio: true,
           nroOrden: true,
           claveOrden: true,
@@ -873,7 +876,8 @@ export class EnvioDespachoService {
     const pedidoRef = `${comprobante.serie}-${String(comprobante.correlativo).padStart(8, '0')}`;
 
     const nombre = comprobante?.cliente?.nombre ?? 'Cliente';
-    const agencia = envio?.agenciaDestino || 'la agencia';
+    // Otra agencia (Cavassa, Emtrafesa…): el aviso la nombra.
+    const agencia = agenciaParaAviso(envio?.agenciaDestino, envio?.transportista, envio?.agenciaTransporte);
 
     if (esEnAgencia) {
       const saldo = Number((comprobante as any)?.saldo ?? 0);
@@ -1084,7 +1088,25 @@ export class EnvioDespachoService {
     for (const key of DESPACHO_FIELDS) {
       if ((dto as any)[key] !== undefined) result[key] = (dto as any)[key];
     }
+    if (result.agenciaTransporte !== undefined) {
+      result.agenciaTransporte = normalizarAgenciaTransporte(result.agenciaTransporte);
+    }
     return result;
+  }
+
+  /**
+   * Agencias de transporte que la empresa ya usó con "Otra agencia" (Cavassa
+   * Cargo, Emtrafesa…), las más usadas primero, para sugerirlas al escribir.
+   */
+  async agenciasTransporteUsadas(empresaId: number): Promise<string[]> {
+    const filas = await this.prisma.envioDespacho.groupBy({
+      by: ['agenciaTransporte'],
+      where: { transportista: OTRA_AGENCIA, agenciaTransporte: { not: null }, comprobante: { empresaId } },
+      _count: { _all: true },
+      orderBy: { _count: { agenciaTransporte: 'desc' } },
+      take: 30,
+    });
+    return filas.map((f) => String(f.agenciaTransporte)).filter(Boolean);
   }
 
   private async syncAdelantoDesdeEnvio(
@@ -1470,7 +1492,9 @@ export class EnvioDespachoService {
   };
 
   /** Etiqueta legible del courier, para agrupar y comparar en el resumen. */
-  private static courierLabel(transportista?: string | null) {
+  private static courierLabel(transportista?: string | null, agenciaTransporte?: string | null) {
+    const otra = nombreDeOtraAgencia(transportista, agenciaTransporte);
+    if (otra) return otra;
     const t = String(transportista || '').toUpperCase();
     if (t === 'PROPIOS') return 'Reparto propio';
     if (t.includes('SHALOM')) return 'Shalom';
@@ -1672,7 +1696,7 @@ export class EnvioDespachoService {
       envio: {
         DOCUMENTO: documento,
         FECHA: fechaTxt,
-        COURIER: EnvioDespachoService.courierLabel(e.transportista),
+        COURIER: EnvioDespachoService.courierLabel(e.transportista, e.agenciaTransporte),
         DESTINATARIO: nombre,
         DNI: dni,
         TELEFONO: telefono,
@@ -1696,7 +1720,7 @@ export class EnvioDespachoService {
         montoCobrar,
         distrito: distrito || '(sin distrito)',
         destino,
-        courier: EnvioDespachoService.courierLabel(e.transportista),
+        courier: EnvioDespachoService.courierLabel(e.transportista, e.agenciaTransporte),
         mes: diaIso.slice(0, 7) || '(sin fecha)',
         entregado,
         tipoVenta: e.tipoVentaReparto || '(sin tipo)',
@@ -1998,7 +2022,9 @@ export class EnvioDespachoService {
         fechaEnvio: String(fila.courier['FECHA DE ENTREGA (DIA/MES/AÑO)'] || ''),
         estado: EnvioDespachoService.ESTADO_LABEL[e.estado] || String(e.estado),
         courier: transportista,
-        courierLabel: EnvioDespachoService.COURIER_OPERACION[transportista] || String(e.transportista || 'Sin courier'),
+        courierLabel:
+          nombreDeOtraAgencia(e.transportista, e.agenciaTransporte) ??
+          (EnvioDespachoService.COURIER_OPERACION[transportista] || String(e.transportista || 'Sin courier')),
         tipoEnvio: String(e.tipoEnvio || ''),
         nombre: String(fila.courier['NOMBRE DEL DESTINATARIO'] || ''),
         dni: String(e.dniDestinatario || c.cliente?.nroDoc || '').replace(/\D/g, ''),

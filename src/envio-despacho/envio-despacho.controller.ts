@@ -121,6 +121,12 @@ export class EnvioDespachoController {
     });
   }
 
+  // "Otra agencia" (Cavassa, Emtrafesa…): las que ya usó, para sugerirlas.
+  @Get('agencias-transporte')
+  agenciasTransporte(@User() user: any) {
+    return this.service.agenciasTransporteUsadas(user.empresaId);
+  }
+
   @Get('config')
   getConfig(@User() user: any) {
     return this.service.getConfig(user.empresaId);

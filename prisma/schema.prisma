@@ -2547,6 +2547,8 @@ model EnvioDespacho {
   comprobanteId            Int                @unique
   comprobante              Comprobante        @relation(fields: [comprobanteId], references: [id], onDelete: Cascade)
   transportista            String?
+  /// Con transportista OTRA_AGENCIA: la empresa de transporte (Cavassa Cargo, Emtrafesa…).
+  agenciaTransporte        String?
   codigoGuia               String?
   estado                   EstadoDespacho     @default(PREPARANDO)
   /// Token del enlace que se le manda al CLIENTE para que llene él mismo sus
