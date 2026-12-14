@@ -98,7 +98,11 @@ describe('plantillas', () => {
 
   it('Shalom: DNI, agencia de destino y tamaño como "PAQUETE XS"', () => {
     const fila = filaShalom(envio({ agencia: 'TAMBOPATA AV UCAYALI', tamano: 'XS', courier: 'SHALOM_PRO' }), 'PRO');
-    expect(Object.keys(fila)).toHaveLength(13);
+    // Mismas columnas y en el mismo orden que Formato-Pro-Masivo del 05-12-2026.
+    expect(Object.keys(fila)).toEqual([
+      'DESTINATARIO (DOC)', 'TELF. DESTINATARIO', 'CONTACTO (DOC)', 'TELF. CONTACTO', 'NRO GRR',
+      'ORIGEN', 'DESTINO', 'MERCADERIA', 'ALTO', 'ANCHO', 'LARGO', 'PESO', 'CANTIDAD', 'DECLARACION JURADA',
+    ]);
     expect(fila['DESTINATARIO (DOC)']).toBe('46531103');
     expect(fila.DESTINO).toBe('TAMBOPATA AV UCAYALI');
     expect(fila.MERCADERIA).toBe('PAQUETE XS');
@@ -152,6 +156,21 @@ describe('plantillas', () => {
     expect(filaShalom(envio({ tamano: 'M', courier: 'SHALOM_PRO' }), origen).MERCADERIA).toBe('PAQUETE M');
     // Sin agencia (entrega a domicilio), la dirección como antes.
     expect(filaShalom(envio({ agencia: '', direccion: 'Av. Lima 123', courier: 'SHALOM_PRO' }), origen).DESTINO).toBe('Av. Lima 123');
+  });
+
+  // Gerni 04-12: "Está usando una plantilla antigua" (falta DECLARACION JURADA).
+  it('Shalom: declaración jurada con el texto exacto de su lista', () => {
+    const decl = (over: any) => filaShalom(envio({ courier: 'SHALOM_PRO', ...over }), 'PRO')['DECLARACION JURADA'];
+    expect(decl({ contenido: '', items: [{ codigo: '', descripcion: 'Polo básico', cantidad: 1 }] })).toBe('ROPA (USO PERSONAL)');
+    expect(decl({ contenido: 'Zapatillas urbanas' })).toBe('CALZADO (USO PERSONAL)');
+    expect(decl({ contenido: 'Taladro percutor' })).toBe('HERRAMIENTAS / FERRETERÍA (USO PERSONAL)');
+    expect(decl({ contenido: 'Set de maquillaje' })).toBe('COSMÉTICOS / BISUTERÍA (USO PERSONAL)');
+    // Con RUC no es persona natural: Shalom no la pide.
+    expect(decl({ dni: '20613466658' })).toBe('');
+  });
+
+  it('Shalom: agencias nuevas de la plantilla del 05-12', () => {
+    expect(filaShalom(envio({ courier: 'SHALOM_PRO', agencia: 'X', agenciaShalomId: '745' }), 'PRO').DESTINO).toBe('MOCHUMI');
   });
 
   it('general: marca lo que falta para no despachar a ciegas', () => {

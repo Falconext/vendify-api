@@ -8,6 +8,7 @@
  * base: cómo se traduce un envío a la fila que pide cada courier.
  */
 import { AGENCIAS_SHALOM_PLANTILLA } from './agencias-shalom-plantilla';
+import { DECLARACION_PLANTILLA, declaracionShalom } from '../common/couriers/declaracion-shalom';
 
 export interface OperacionItem {
   codigo: string;
@@ -45,6 +46,8 @@ export interface OperacionEnvio {
   turno: string;
   nroPaquetes: number;
   tamano: string;
+  /** Lo que declara el despacho (tipo de mercadería y contenido del paquete). */
+  contenido?: string;
   revisarProducto: boolean;
   sede: string;
   faltan: string[];
@@ -233,6 +236,12 @@ export function filaShalom(e: OperacionEnvio, origen: string | OrigenShalom): Re
     LARGO: medidas?.largo ?? '',
     PESO: medidas?.peso ?? '',
     CANTIDAD: e.nroPaquetes || 1,
+    // Columna nueva de la plantilla del 05-12-2026: sin ella Shalom rechaza el
+    // archivo ("Está usando una plantilla antigua", Gerni 04-12). Solo la pide
+    // para persona natural: a un destinatario con RUC va vacía.
+    'DECLARACION JURADA': /^\d{11}$/.test(String(e.dni ?? '').trim())
+      ? ''
+      : DECLARACION_PLANTILLA[declaracionShalom(e.contenido, ...e.items.map((i) => i.descripcion))],
   };
 }
 

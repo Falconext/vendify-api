@@ -1,6 +1,6 @@
 /**
  * Agencias de la plantilla de carga masiva de Shalom Pro (Formato-Pro-Masivo
- * del 02-12-2026, hoja de agencias): id de Shalom → nombre EXACTO que trae su
+ * del 05-12-2026, hoja de agencias): id de Shalom → nombre EXACTO que trae su
  * lista desplegable. Algunas vienen con doble espacio o espacio duro
  * ("AV  ESPERANZA"); se respeta porque es el texto que su cargador reconoce.
  * Generado desde la plantilla; no editar a mano.
@@ -523,4 +523,6 @@ export const AGENCIAS_SHALOM_PLANTILLA: Record<string, string> = {
   736: "AV. HUAYRUROPATA",
   742: "HUARI",
   747: "PALMIRA",
+  728: "AV EL FERROCARRIL STA ANITA",
+  745: "MOCHUMI",
 };

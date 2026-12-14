@@ -2227,6 +2227,7 @@ export class EnvioDespachoService {
         turno: String(e.turnoEnvio || ''),
         nroPaquetes: Number(e.nroPaquetes ?? 1) || 1,
         tamano: String(e.shalomTamano || ''),
+        contenido: [e.tipoMercaderia, e.contenidoPaquete].filter(Boolean).join(' '),
         revisarProducto: !!e.revisarProducto,
         sede: String(c.sede?.nombre || ''),
         faltan: carga.startsWith('FALTAN DATOS:')

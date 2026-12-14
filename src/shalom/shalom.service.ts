@@ -26,7 +26,8 @@ import { destinatarioNoCuadra } from './destinatario-guia';
 import { destinoDelEnvio } from '../envio-despacho/destino-envio';
 import { lineasDelRotulo } from './rotulo-datos';
 import { esCaidaDelCourier, excepcionCaida } from '../common/couriers/disponibilidad-courier';
-import { cuentaMathyu, paqueteMathyu, type DeclaracionMathyu } from '../common/couriers/mathyu.client';
+import { cuentaMathyu, paqueteMathyu } from '../common/couriers/mathyu.client';
+import { declaracionShalom } from '../common/couriers/declaracion-shalom';
 import { limpiarPendiente, marcarPendiente } from '../common/couriers/guia-pendiente';
 import { puedeSalirPorLat } from './respaldo-lat';
 import { esBloqueoDeIngresoShalom, esAvisoDeBloqueo, mensajeIngresoRechazado, mensajeRechazoMathyu, esLimiteDelIntermediario } from './ingreso-shalom';
@@ -118,24 +119,6 @@ function declararContenido(...textos: Array<string | null | undefined>): ShalomD
   if (/ropa|prenda|textil|polo|zapat/.test(t)) return 'Ropa';
   if (/electro|equipo|artefacto|tv|laptop|celular/.test(t)) return 'Electrodomésticos';
   return 'Artículos de uso personal';
-}
-
-/**
- * La declaración para Mathyu. Shalom cambió las opciones el 04-12 (aviso de
- * Mathyu): ya no existe "personal"; ahora son estas ocho, todas "(Uso
- * personal)". Se deduce de lo que describe el despacho; si nada calza va como
- * ropa, que es lo que Mathyu recomienda mandar por defecto.
- */
-function declaracionMathyu(...textos: Array<string | null | undefined>): DeclaracionMathyu {
-  const t = textos.map((v) => String(v ?? '').toLowerCase()).join(' ');
-  if (/documento|sobre|papel/.test(t)) return 'documents';
-  if (/zapat|calzado|sandalia|bota/.test(t)) return 'shoes';
-  if (/repuesto|autoparte|pieza/.test(t)) return 'parts';
-  if (/juguete|peluche/.test(t)) return 'toys';
-  if (/cosm[eé]tic|maquillaje|bisuter|perfume|crema|joya/.test(t)) return 'cosmetics';
-  if (/herramienta|ferreter|taladro|amoladora|cortadora/.test(t)) return 'tools';
-  if (/electro|equipo|artefacto|\btv\b|laptop|celular/.test(t)) return 'appliances';
-  return 'clothes';
 }
 
 /**
@@ -1536,7 +1519,7 @@ export class ShalomService {
         // Shalom Pro exige la declaración jurada desde el 04-12 (PIERRE, Linna
         // Moda: "Debe seleccionar una opción de declaración jurada"). A una
         // cuenta de empresa se la rechaza: ahí se registra sin ella.
-        const declaration = declaracionMathyu(envio.tipoMercaderia, envio.contenidoPaquete);
+        const declaration = declaracionShalom(envio.tipoMercaderia, envio.contenidoPaquete);
         const crearPorMathyu = (conDeclaracion: boolean) => this.lat.mathyuCliente.crearGuiaShalom(credsPro, {
           ...(conDeclaracion ? { declaration } : {}),
           origin: String(origen.terId),
