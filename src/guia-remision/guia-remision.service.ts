@@ -1454,8 +1454,8 @@ export class GuiaRemisionService {
    * fusionar en el formulario de creación de guía; NO crea la guía.
    */
   /**
-   * Transportistas y puntos de partida de las últimas guías de la empresa, del
-   * más reciente al más antiguo y sin repetir. Las partidas de la sede actual
+   * Transportistas, puntos de partida, vehículos y conductores de las últimas
+   * guías de la empresa, del más reciente al más antiguo y sin repetir. Las partidas de la sede actual
    * van primero: la primera es la que el formulario propone por defecto.
    */
   async getSugerencias(empresaId: number, sedeId?: number) {
@@ -1471,6 +1471,17 @@ export class GuiaRemisionService {
         partidaDireccion: true,
         partidaUbigeo: true,
         partidaCodigoEstablecimiento: true,
+        vehiculoPlaca: true,
+        vehiculoAutorizacion: true,
+        vehiculoNroAutorizacion: true,
+        vehiculoEntidadEmisora: true,
+        vehiculosSecundarios: true,
+        conductorTipoDoc: true,
+        conductorNumDoc: true,
+        conductorNombre: true,
+        conductorApellidos: true,
+        conductorLicencia: true,
+        conductoresSecundarios: true,
       },
     });
     return armarSugerencias(guias, sedeId);

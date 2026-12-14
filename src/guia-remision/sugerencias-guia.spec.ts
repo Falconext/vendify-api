@@ -58,4 +58,52 @@ describe('Sugerencias de guías anteriores (GONBAQUI 16-11)', () => {
       ['Jr. Una vez 456', 1],
     ]);
   });
+
+  describe('vehículos y conductores (transporte privado, 19-11)', () => {
+    const viaje = (o: any) => guia({
+      vehiculoPlaca: 'BXR-845', vehiculoAutorizacion: '15M22031234E', conductorTipoDoc: '1',
+      conductorNumDoc: '44556677', conductorNombre: 'Juan', conductorApellidos: 'Quispe Mamani', conductorLicencia: 'q44556677',
+      ...o,
+    });
+
+    it('sin repetir, el más usado primero, con su TUC y su chofer habitual', () => {
+      const r = armarSugerencias([
+        viaje({ vehiculoPlaca: 'C5L-912', vehiculoAutorizacion: '', conductorNumDoc: '70112233', conductorNombre: 'Rosa', conductorApellidos: 'Lima', conductorLicencia: 'A70112233' }),
+        viaje({ vehiculoPlaca: 'bxr845' }),
+        viaje({}),
+        viaje({ conductorNumDoc: '70112233', conductorNombre: 'Rosa', conductorApellidos: 'Lima' }),
+      ]);
+      expect(r.vehiculos.map((v) => [v.placa, v.veces])).toEqual([['BXR845', 3], ['C5L912', 1]]);
+      expect(r.vehiculos[0]).toMatchObject({ autorizacion: '15M22031234E', conductorHabitual: '44556677' });
+      expect(r.vehiculos[1]).toMatchObject({ autorizacion: '', conductorHabitual: '70112233' });
+      // Empate en usos: va primero la del viaje más reciente.
+      expect(r.conductores.map((c) => [c.numDoc, c.veces])).toEqual([['70112233', 2], ['44556677', 2]]);
+      expect(r.conductores[1]).toMatchObject({ nombres: 'JUAN', apellidos: 'QUISPE MAMANI', licencia: 'Q44556677', tipoDoc: '1' });
+    });
+
+    it('incluye los secundarios y descarta datos incompletos', () => {
+      const r = armarSugerencias([
+        viaje({
+          vehiculoPlaca: '', conductorNumDoc: '123',
+          vehiculosSecundarios: [{ placa: 'D4F-551', tuce: 'tuce9' }, { placa: 'X' }],
+          conductoresSecundarios: [{ tipoDoc: '1', numDoc: '40998877', nombres: 'Luis', apellidos: 'Paz', licencia: 'B40998877' }, { numDoc: '' }],
+        }),
+      ]);
+      expect(r.vehiculos.map((v) => [v.placa, v.autorizacion])).toEqual([['D4F551', 'TUCE9']]);
+      expect(r.conductores.map((c) => c.numDoc)).toEqual(['40998877']);
+    });
+
+    it('suma la flota de Logística detrás de lo usado en guías', () => {
+      const r = armarSugerencias([viaje({})], 1, {
+        vehiculos: [{ placa: 'AAA-111', marca: 'Hyundai', modelo: 'H100' }, { placa: 'BXR845', marca: 'Isuzu' }],
+        conductores: [{ dni: '41112222', nombre: 'Ana', apellido: 'Ruiz', nroLicencia: 'c41112222' }, { dni: null, nombre: 'Sin', apellido: 'DNI' }],
+      });
+      expect(r.vehiculos.map((v) => [v.placa, v.veces, v.descripcion])).toEqual([['BXR845', 1, 'Isuzu'], ['AAA111', 0, 'Hyundai H100']]);
+      expect(r.conductores.map((c) => [c.numDoc, c.veces, c.licencia])).toEqual([['44556677', 1, 'Q44556677'], ['41112222', 0, 'C41112222']]);
+    });
+
+    it('sin guías ni flota devuelve listas vacías', () => {
+      expect(armarSugerencias([])).toMatchObject({ vehiculos: [], conductores: [] });
+    });
+  });
 });

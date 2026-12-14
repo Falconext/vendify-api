@@ -53,7 +53,7 @@ export class GuiaRemisionController {
   }
 
   /**
-   * Transportistas y puntos de partida ya usados en guías anteriores, para
+   * Transportistas, puntos de partida, vehículos y conductores ya usados en guías anteriores, para
    * elegirlos en vez de volver a escribirlos (GONBAQUI 16-11).
    */
   @Get('sugerencias')
