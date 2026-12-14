@@ -769,3 +769,47 @@ describe('ShalomService · conectar la cuenta Shalom Pro con Mathyu', () => {
     await expect(svc.conectarInstancia(100, { username: 'x@y.com', password: 'p' } as any)).rejects.toThrow(/API key/);
   });
 });
+
+describe('ShalomService · toda lectura guardada avanza el despacho (i-Touch, 27-11)', () => {
+  const destino = { search: { data: { entregado: false } }, statuses: { data: { destino: { fecha: '2026-11-26 15:40:00' } } } };
+  const build = () => {
+    const prisma: any = {
+      envioDespacho: {
+        findFirst: jest.fn().mockResolvedValue({ id: 7, shalomEstado: 'transito', shalomSyncAt: null, shalomTrackingJson: null }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+    };
+    const svc = new ShalomService(prisma, { mathyuCliente: { activo: true } } as any);
+    const avance = jest.fn().mockResolvedValue(true);
+    svc.alAvanzarEtapa(avance);
+    return { svc, prisma, avance };
+  };
+
+  it('abrir el rastreo con "En destino" avanza el pedido, no solo lo muestra', async () => {
+    const { svc, avance } = build();
+    jest.spyOn(svc, 'track').mockResolvedValue(destino as any);
+    await svc.trackConCache('105098265', 'TDHJ', 9, true);
+    expect(avance).toHaveBeenCalledWith(7, 'destino');
+  });
+
+  it('el aviso o la suscripción de Mathyu también (guardarTracking)', async () => {
+    const { svc, avance } = build();
+    const d = await svc.guardarTracking(7, destino);
+    expect(avance).toHaveBeenCalledWith(7, 'destino');
+    expect(d.avanzo).toBe(true);
+  });
+
+  it('si avanzar falla, la lectura igual se guarda y responde', async () => {
+    const { svc, prisma, avance } = build();
+    avance.mockRejectedValue(new Error('WhatsApp caído'));
+    const d = await svc.guardarTracking(7, destino);
+    expect(d.estado).toBe('destino');
+    expect(d.avanzo).toBe(false);
+    expect(prisma.envioDespacho.update).toHaveBeenCalled();
+  });
+
+  it('mathyuActivo refleja si Mathyu está configurado', () => {
+    expect(new ShalomService({} as any, { mathyuCliente: { activo: true } } as any).mathyuActivo()).toBe(true);
+    expect(new ShalomService({} as any, { mathyuCliente: null } as any).mathyuActivo()).toBe(false);
+  });
+});

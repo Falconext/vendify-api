@@ -2582,6 +2582,8 @@ model EnvioDespacho {
   mathyuSuscritoEn         DateTime? // guía vigilada por Mathyu (avisa por webhook); null = aún sin suscribir
   /// Último intento de suscribir en Mathyu (si falla, se reintenta a las 3 h).
   mathyuIntentoEn          DateTime?
+  /// Intentos fallidos de suscribir esta guía; al 3.º se avisa al negocio que revise N° y clave.
+  mathyuIntentosFallidos   Int                @default(0)
   shalomAgenciaDestinoId   String?
   shalomTipoProducto       Int?
   shalomTamano             String? // tamaño enviado en `content` (SOBRE|XXS|XS|S|M|L)

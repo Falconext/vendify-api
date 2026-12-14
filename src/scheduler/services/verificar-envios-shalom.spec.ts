@@ -146,15 +146,39 @@ describe('Rastreo de Shalom con el webhook de Mathyu', () => {
     },
   });
   const armarConEnvios = (lista: any[]) => {
-    const prisma: any = { envioDespacho: { findMany: jest.fn().mockResolvedValue(lista), update: jest.fn().mockResolvedValue({}) } };
+    // Lo que avanza relee el envío por id: se responde con el último que
+    // devolvió un findMany (o el de la fixture).
+    let vistos: any[] = lista;
+    const findMany = jest.fn(async () => vistos);
+    const prisma: any = {
+      envioDespacho: {
+        findMany: jest.fn(async (...a: any[]) => { const r = await findMany(...a); vistos = r.length ? r : vistos; return r; }),
+        findFirst: jest.fn(async ({ where }: any) => vistos.find((e) => e.id === where.id) ?? envio({ id: where.id })),
+        update: jest.fn().mockResolvedValue({}),
+      },
+    };
+    prisma.envioDespacho.findMany.mockResolvedValueOnce = (v: any) => {
+      findMany.mockResolvedValueOnce(v);
+      return prisma.envioDespacho.findMany;
+    };
+    // Igual que ShalomService: guardar una lectura llama al avance registrado.
+    let avance: any = null;
+    const derivar = require('../../shalom/shalom.util').derivarEstadoShalom;
     const shalom: any = {
-      guardarTracking: jest.fn(async (_id: number, t: any) => require('../../shalom/shalom.util').derivarEstadoShalom(t)),
+      alAvanzarEtapa: jest.fn((fn: any) => { avance = fn; }),
+      mathyuActivo: jest.fn(() => true),
+      guardarTracking: jest.fn(async (id: number, t: any) => {
+        const d = derivar(t);
+        return { ...d, avanzo: avance ? await avance(id, d.estado) : false };
+      }),
       sincronizarEnvio: jest.fn(),
       suscribirEnMathyu: jest.fn(),
     };
     const envioDespacho: any = { update: jest.fn().mockResolvedValue({}) };
     const noop: any = new Proxy({}, { get: () => jest.fn() });
-    return { svc: new VerificarEnviosShalomService(prisma, shalom, noop, envioDespacho), prisma, shalom, envioDespacho };
+    const svc = new VerificarEnviosShalomService(prisma, shalom, noop, envioDespacho);
+    svc.onModuleInit();
+    return { svc, prisma, shalom, envioDespacho };
   };
 
   it('"en destino" pasa el despacho a EN_AGENCIA (y de ahí sale el aviso al cliente)', async () => {
@@ -169,16 +193,54 @@ describe('Rastreo de Shalom con el webhook de Mathyu', () => {
     const { svc, prisma } = armarConEnvios([]);
     await svc.procesarEventoMathyu(evento(['transito']) as any);
     const { where } = prisma.envioDespacho.findMany.mock.calls[0][0];
-    expect(where.nroOrden).toBe('105098265');
+    expect(where.nroOrden).toEqual({ contains: '105098265' });
     expect(where.comprobante.empresa.shalomAutoTrackingActivo).toBe(true);
-    expect(where.shalomEntregado).toBe(false);
   });
 
-  it('un reintento viejo (menos eventos que lo guardado) no pisa nada', async () => {
-    const { svc, shalom, envioDespacho } = armarConEnvios([envio({ shalomTrackingJson: { eventosMathyu: 5 } })]);
-    await svc.procesarEventoMathyu(evento(['registrado', 'origen', 'transito']) as any);
-    expect(shalom.guardarTracking).not.toHaveBeenCalled();
+  it('encuentra la guía aunque la hayan pegado con espacios o guion', async () => {
+    const { svc, envioDespacho } = armarConEnvios([envio({ nroOrden: ' 105-098265 ' })]);
+    expect(await svc.procesarEventoMathyu(evento(['registrado', 'transito', 'destino']) as any)).toBe(1);
+    expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' });
+  });
+
+  it('no confunde una guía que solo contiene el número', async () => {
+    const { svc, envioDespacho } = armarConEnvios([envio({ nroOrden: '1105098265' })]);
+    expect(await svc.procesarEventoMathyu(evento(['destino']) as any)).toBe(0);
     expect(envioDespacho.update).not.toHaveBeenCalled();
+  });
+
+  it('un aviso con menos eventos no pisa el snapshot, pero su etapa igual avanza', async () => {
+    const { svc, shalom, envioDespacho } = armarConEnvios([envio({ shalomTrackingJson: { eventosMathyu: 5 } })]);
+    expect(await svc.procesarEventoMathyu(evento(['registrado', 'origen', 'destino']) as any)).toBe(1);
+    expect(shalom.guardarTracking).not.toHaveBeenCalled();
+    expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' });
+  });
+
+  it('nunca retrocede: un aviso viejo de "en tránsito" no baja un En agencia', async () => {
+    const { svc, envioDespacho } = armarConEnvios([envio({ estado: 'EN_AGENCIA' })]);
+    expect(await svc.procesarEventoMathyu(evento(['registrado', 'transito']) as any)).toBe(0);
+    expect(envioDespacho.update).not.toHaveBeenCalled();
+  });
+
+  it('aviso y modal a la vez: un solo cambio (un solo WhatsApp)', async () => {
+    const { svc, prisma, envioDespacho } = armarConEnvios([envio()]);
+    // El primero que avanza deja el envío en EN_AGENCIA; el segundo lo relee.
+    envioDespacho.update.mockImplementation(async () => {
+      prisma.envioDespacho.findFirst.mockResolvedValue(envio({ estado: 'EN_AGENCIA' }));
+      return {};
+    });
+    const [a, b] = await Promise.all([svc.avanzarEnvio(7, 'destino'), svc.avanzarEnvio(7, 'destino')]);
+    expect([a, b].filter(Boolean)).toHaveLength(1);
+    expect(envioDespacho.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('el avance relee el envío con el opt-in de la empresa', async () => {
+    const { svc, prisma } = armarConEnvios([envio()]);
+    await svc.avanzarEnvio(7, 'destino');
+    const { where } = prisma.envioDespacho.findFirst.mock.calls[0][0];
+    expect(where.id).toBe(7);
+    expect(where.comprobante.empresa.shalomAutoTrackingActivo).toBe(true);
+    expect(where.transportista.in).toEqual(expect.arrayContaining(['SHALOM_PRO', 'SHALOM_COD', 'SHALOM']));
   });
 
   it('ignora avisos que no son de Shalom o que no son tracking.updated', async () => {
@@ -245,10 +307,40 @@ describe('Rastreo de Shalom con el webhook de Mathyu', () => {
       expect(ultimo).toEqual({ where: { id: 1 }, data: { mathyuIntentoEn: null } });
     });
 
+    it('al tercer intento fallido avisa al negocio que revise N° y clave (una sola vez)', async () => {
+      const { svc, prisma, shalom } = armarConEnvios([]);
+      const notificarAdminsEmpresa = jest.fn().mockResolvedValue(undefined);
+      (svc as any).notificaciones = { notificarAdminsEmpresa };
+      shalom.suscribirEnMathyu.mockRejectedValue(new Error('No se encontró la guía con esa clave en Shalom.'));
+      for (const previos of [0, 1, 2, 3]) {
+        prisma.envioDespacho.findMany
+          .mockResolvedValueOnce([envio({ mathyuSuscritoEn: null, mathyuIntentosFallidos: previos })])
+          .mockResolvedValueOnce([]);
+        await correr(svc);
+      }
+      const intentos = prisma.envioDespacho.update.mock.calls.map((c: any) => c[0].data.mathyuIntentosFallidos).filter(Boolean);
+      expect(intentos).toEqual([1, 2, 3, 4]);
+      expect(notificarAdminsEmpresa).toHaveBeenCalledTimes(1);
+      const aviso = notificarAdminsEmpresa.mock.calls[0][0];
+      expect(aviso.empresaId).toBe(9);
+      expect(aviso.titulo).toContain('NV01-00000005');
+      expect(aviso.mensaje).toContain('105098265');
+      expect(aviso.mensaje).toContain('Editar despacho');
+    });
+
     it('con webhook la corrida de cada 30 min ya no consulta', async () => {
       const { svc, prisma } = armarConEnvios([]);
       await svc.execute();
       expect(prisma.envioDespacho.findMany).not.toHaveBeenCalled();
+    });
+
+    it('si Mathyu no está configurado, la corrida de 30 min vuelve a consultar ella misma', async () => {
+      const { svc, prisma, shalom } = armarConEnvios([]);
+      shalom.mathyuActivo.mockReturnValue(false);
+      await svc.execute();
+      expect(prisma.envioDespacho.findMany).toHaveBeenCalled();
+      await correr(svc);
+      expect(shalom.suscribirEnMathyu).not.toHaveBeenCalled();
     });
   });
 });

@@ -1,15 +1,16 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { EstadoDespacho } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ShalomService } from '../../shalom/shalom.service';
 import { NotificacionesService } from '../../notificaciones/notificaciones.service';
 import { EnvioDespachoService } from '../../envio-despacho/envio-despacho.service';
-import { etiquetaEtapaShalom, ShalomEstado } from '../../shalom/shalom.util';
+import { derivarEstadoShalom, etiquetaEtapaShalom, ShalomEstado } from '../../shalom/shalom.util';
 import { trackingShalomDesdeMathyu } from '../../common/couriers/mathyu.client';
 import { EventoMathyu, eventosEnSnapshot } from '../../common/couriers/mathyu-webhook';
 
-// Couriers Shalom que se rastrean automáticamente.
-const SHALOM_COURIERS = ['SHALOM_PRO', 'SHALOM_COD'];
+// Couriers Shalom que se rastrean automáticamente ("SHALOM" a secas: envíos
+// anteriores a separar Pro y contra entrega).
+const SHALOM_COURIERS = ['SHALOM_PRO', 'SHALOM_COD', 'SHALOM'];
 // Máximo de envíos por corrida: el scraper de Shalom es frágil, no conviene
 // dispararle decenas de consultas de golpe.
 const MAX_POR_CORRIDA = 40;
@@ -28,6 +29,9 @@ const MAX_SUSCRIBIR = 8;
 const MAX_RESPALDO = 2;
 // Una guía que Shalom no encuentra vuelve a intentarse recién después de esto.
 const HORAS_REINTENTO_SUSCRIPCION = 3;
+// Al tercer intento fallido (6-9 h) se avisa al negocio: sin eso la guía mal
+// copiada quedaba sin rastreo y nadie se enteraba hasta que reclamaba el cliente.
+const INTENTOS_PARA_AVISAR = 3;
 
 const SELECT_ENVIO = {
   id: true,
@@ -37,6 +41,7 @@ const SELECT_ENVIO = {
   agenciaDestino: true,
   mathyuSuscritoEn: true,
   mathyuIntentoEn: true,
+  mathyuIntentosFallidos: true,
   comprobante: {
     select: { id: true, serie: true, correlativo: true, empresaId: true },
   },
@@ -44,6 +49,10 @@ const SELECT_ENVIO = {
 // Un envío de Shalom llega en días. Pasado este plazo Shalom ya no encuentra la
 // guía ("No se encontró la guía con esa clave") y la consulta solo gasta cuota.
 const DIAS_MAX_RASTREO = 45;
+
+function soloDigitos(v: unknown): string {
+  return String(v ?? '').replace(/\D/g, '');
+}
 
 /** ¿El courier dijo que nos pasamos de consultas? Seguir solo empeora. */
 export function esLimiteDeConsultas(err: any): boolean {
@@ -77,7 +86,7 @@ const RANK_DESPACHO: Record<string, number> = {
 };
 
 @Injectable()
-export class VerificarEnviosShalomService {
+export class VerificarEnviosShalomService implements OnModuleInit {
   private readonly logger = new Logger(VerificarEnviosShalomService.name);
 
   constructor(
@@ -87,6 +96,41 @@ export class VerificarEnviosShalomService {
     private readonly envioDespacho: EnvioDespachoService,
   ) {}
 
+  // Un avance a la vez por envío: el aviso de Mathyu y el modal pueden llegar
+  // juntos y los dos verían "En camino" → dos WhatsApp.
+  private readonly avanzando = new Map<number, Promise<boolean>>();
+
+  onModuleInit(): void {
+    this.shalom.alAvanzarEtapa((envioId, etapa) => this.avanzarEnvio(envioId, etapa));
+  }
+
+  /**
+   * Avanza el despacho a la etapa leída de Shalom, venga de donde venga la
+   * lectura. Relee el envío (el que tenía quien llamó puede estar viejo) y
+   * respeta el opt-in de la empresa (`shalomAutoTrackingActivo`).
+   */
+  async avanzarEnvio(envioId: number, etapa: ShalomEstado | null): Promise<boolean> {
+    if (!etapa || !ETAPA_A_DESPACHO[etapa]) return false;
+    const previo = this.avanzando.get(envioId) ?? Promise.resolve(false);
+    const turno = previo.catch(() => false).then(async () => {
+      const envio = await this.prisma.envioDespacho.findFirst({
+        where: {
+          id: envioId,
+          transportista: { in: SHALOM_COURIERS },
+          comprobante: { empresa: { shalomAutoTrackingActivo: true } },
+        },
+        select: SELECT_ENVIO,
+      });
+      return envio ? this.aplicarEtapa(envio, etapa) : false;
+    });
+    this.avanzando.set(envioId, turno);
+    try {
+      return await turno;
+    } finally {
+      if (this.avanzando.get(envioId) === turno) this.avanzando.delete(envioId);
+    }
+  }
+
   /**
    * Con el webhook de Mathyu configurado los cambios llegan solos
    * (`procesarEventoMathyu`) y esta corrida queda para suscribir las guías
@@ -94,7 +138,9 @@ export class VerificarEnviosShalomService {
    * de vigilar sin avisar a los 60 días o tras 20 errores seguidos.
    */
   private webhookActivo(): boolean {
-    return Boolean(process.env.MATHYU_WEBHOOK_SECRET);
+    // Sin Mathyu no hay suscripción ni avisos: la corrida de 30 min vuelve a
+    // consultar ella misma, para que nada quede sin revisar.
+    return Boolean(process.env.MATHYU_WEBHOOK_SECRET) && this.shalom.mathyuActivo();
   }
 
   /**
@@ -138,13 +184,14 @@ export class VerificarEnviosShalomService {
     for (const envio of envios) {
       try {
         // Refresca los campos shalom* (para la caché del modal de tracking).
+        // Al guardar la lectura se avanza el despacho (avanzarEnvio).
         const { derivado } = await this.shalom.sincronizarEnvio(
           envio.id,
           envio.nroOrden!,
           envio.claveOrden!,
           envio.comprobante?.empresaId,
         );
-        if (await this.aplicarEtapa(envio, derivado.estado)) cambios++;
+        if (derivado.avanzo) cambios++;
       } catch (err: any) {
         if (esLimiteDeConsultas(err)) {
           // Los que faltan siguen primeros en la cola (no grabaron shalomSyncAt).
@@ -237,7 +284,7 @@ export class VerificarEnviosShalomService {
     for (const envio of [...porSuscribir, ...respaldo]) {
       const suscribir = !envio.mathyuSuscritoEn;
       try {
-        let estado: ShalomEstado | null = null;
+        let avanzo = false;
         if (suscribir) {
           await this.prisma.envioDespacho.update({ where: { id: envio.id }, data: { mathyuIntentoEn: new Date() } });
           const sus = await this.shalom.suscribirEnMathyu(envio.nroOrden!, envio.claveOrden!);
@@ -245,12 +292,13 @@ export class VerificarEnviosShalomService {
           await this.prisma.envioDespacho.update({ where: { id: envio.id }, data: { mathyuSuscritoEn: new Date() } });
           suscritos++;
           // Un cambio previo a la suscripción llega en la respuesta, no por webhook.
-          if (sus.tracking) estado = (await this.shalom.guardarTracking(envio.id, sus.tracking)).estado;
-          else estado = sus.estado ?? null;
+          if (sus.tracking) avanzo = Boolean((await this.shalom.guardarTracking(envio.id, sus.tracking)).avanzo);
+          else avanzo = await this.avanzarEnvio(envio.id, (sus.estado as ShalomEstado) ?? null);
         } else {
-          estado = (await this.shalom.sincronizarEnvio(envio.id, envio.nroOrden!, envio.claveOrden!, envio.comprobante?.empresaId)).derivado.estado;
+          const r = await this.shalom.sincronizarEnvio(envio.id, envio.nroOrden!, envio.claveOrden!, envio.comprobante?.empresaId);
+          avanzo = Boolean(r.derivado.avanzo);
         }
-        if (await this.aplicarEtapa(envio, estado)) cambios++;
+        if (avanzo) cambios++;
       } catch (err: any) {
         if (esLimiteDeConsultas(err)) {
           this.logger.warn(`[Shalom] Cola de Shalom llena en el envío ${envio.id}: sigue en 5 minutos.`);
@@ -261,6 +309,7 @@ export class VerificarEnviosShalomService {
           break;
         }
         this.logger.warn(`[Shalom] Envío ${envio.id} (orden ${envio.nroOrden}) no se pudo ${suscribir ? 'suscribir' : 'revisar'}: ${err?.message}`);
+        if (suscribir) await this.contarIntentoFallido(envio, err?.message);
         if (!suscribir) {
           await this.prisma.envioDespacho.update({ where: { id: envio.id }, data: { shalomSyncAt: new Date() } }).catch(() => undefined);
         }
@@ -274,23 +323,37 @@ export class VerificarEnviosShalomService {
 
   /**
    * Aviso `tracking.updated` de Mathyu (lo recibe MathyuWebhookController).
-   * La guía llega solo por N° de orden: la clave no viene. Un aviso con menos
-   * eventos que lo guardado es un reintento viejo y se ignora.
+   * La guía llega solo por N° de orden: la clave no viene, y se compara solo
+   * por dígitos (un espacio o un guion pegado a mano no la pierde). Un aviso
+   * con menos eventos que lo guardado no pisa el snapshot, pero su etapa
+   * igual cuenta: antes se descartaba entero y el pedido no avanzaba.
    */
   async procesarEventoMathyu(evento: EventoMathyu): Promise<number> {
     const data = evento?.data;
     if (evento?.type !== 'tracking.updated' || data?.carrier !== 'shalom' || !data.trackingNumber) return 0;
-    const envios = await this.prisma.envioDespacho.findMany({
-      where: { ...this.filtroEnCurso(), nroOrden: String(data.trackingNumber) },
+    const numero = soloDigitos(data.trackingNumber);
+    if (!numero) return 0;
+    const candidatos = await this.prisma.envioDespacho.findMany({
+      where: {
+        transportista: { in: SHALOM_COURIERS },
+        comprobante: { empresa: { shalomAutoTrackingActivo: true } },
+        nroOrden: { contains: numero },
+      },
       select: { ...SELECT_ENVIO, shalomTrackingJson: true },
     });
+    const envios = candidatos.filter((e) => soloDigitos(e.nroOrden) === numero);
+    if (!envios.length) {
+      this.logger.warn(`[Shalom] Aviso de Mathyu para la guía ${data.trackingNumber}: ningún despacho la tiene.`);
+    }
     const eventos = Array.isArray(data.events) ? data.events.length : 0;
+    const tracking = { ...trackingShalomDesdeMathyu(data as any), eventosMathyu: eventos };
     let cambios = 0;
     for (const envio of envios) {
-      if (eventos < eventosEnSnapshot(envio.shalomTrackingJson)) continue;
-      const tracking = { ...trackingShalomDesdeMathyu(data as any), eventosMathyu: eventos };
-      const derivado = await this.shalom.guardarTracking(envio.id, tracking);
-      if (await this.aplicarEtapa(envio, derivado.estado)) cambios++;
+      const avanzo =
+        eventos < eventosEnSnapshot(envio.shalomTrackingJson)
+          ? await this.avanzarEnvio(envio.id, derivarEstadoShalom(tracking).estado)
+          : Boolean((await this.shalom.guardarTracking(envio.id, tracking)).avanzo);
+      if (avanzo) cambios++;
     }
     return cambios;
   }
@@ -340,6 +403,40 @@ export class VerificarEnviosShalomService {
     );
     await this.notificarAdmins(envio, destino, etapa);
     return true;
+  }
+
+  /** Suma un intento fallido de suscripción y, al tercero, avisa al negocio. */
+  private async contarIntentoFallido(
+    envio: {
+      id: number;
+      nroOrden: string | null;
+      claveOrden: string | null;
+      mathyuIntentosFallidos?: number | null;
+      comprobante: { serie: string; correlativo: number; empresaId: number } | null;
+    },
+    motivo?: string,
+  ): Promise<void> {
+    const intentos = Number(envio.mathyuIntentosFallidos ?? 0) + 1;
+    await this.prisma.envioDespacho
+      .update({ where: { id: envio.id }, data: { mathyuIntentosFallidos: intentos } })
+      .catch(() => undefined);
+    const comp = envio.comprobante;
+    if (intentos !== INTENTOS_PARA_AVISAR || !comp) return;
+    const pedidoRef = `${comp.serie}-${String(comp.correlativo).padStart(8, '0')}`;
+    try {
+      await this.notificaciones.notificarAdminsEmpresa({
+        empresaId: comp.empresaId,
+        tipo: 'WARNING',
+        titulo: `No podemos rastrear la guía de ${pedidoRef}`,
+        mensaje:
+          `Shalom no encuentra la orden ${envio.nroOrden} con la clave ${envio.claveOrden}` +
+          `${motivo ? ` ("${motivo}")` : ''}. Mientras no se corrija, el pedido no cambia de estado solo ` +
+          `ni le llega el aviso al cliente. Revisa el N° de orden y la clave en "Editar despacho".`,
+        metaData: { modulo: 'shalom-tracking', envioDespachoId: envio.id, motivo: 'guia-no-encontrada' },
+      });
+    } catch (e: any) {
+      this.logger.warn(`[Shalom] Aviso de guía no encontrada (envío ${envio.id}): ${e?.message}`);
+    }
   }
 
   /** Notificación in-app a los admins de la empresa cuando el pedido avanza. */

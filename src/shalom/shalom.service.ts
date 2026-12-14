@@ -18,6 +18,7 @@ import {
   derivarEstadoShalom,
   planPermiteShalomPro,
   ShalomDerivado,
+  ShalomEstado,
 } from './shalom.util';
 import { ConectarInstanciaDto, CrearGuiaDto } from './dto/shalom.dto';
 import { destinatarioNoCuadra } from './destinatario-guia';
@@ -192,6 +193,25 @@ export class ShalomService {
     private readonly prisma: PrismaService,
     private readonly lat: ShalomLatService,
   ) {}
+
+  /**
+   * Quién avanza el despacho cuando una lectura de Shalom trae una etapa
+   * nueva. Lo registra VerificarEnviosShalomService al arrancar (inyectarlo
+   * acá cerraría un ciclo de módulos). Así toda lectura guardada —modal de
+   * rastreo, corrida, aviso o suscripción de Mathyu— mueve el panel y avisa:
+   * antes solo la corrida lo hacía, y el negocio veía "En destino" en el modal
+   * con el pedido todavía "En camino" (i-Touch, 27-11).
+   */
+  private avanceEtapa?: (envioId: number, etapa: ShalomEstado | null) => Promise<boolean>;
+
+  alAvanzarEtapa(fn: (envioId: number, etapa: ShalomEstado | null) => Promise<boolean>): void {
+    this.avanceEtapa = fn;
+  }
+
+  /** ¿Mathyu está configurado? Sin él no hay suscripciones ni avisos. */
+  mathyuActivo(): boolean {
+    return Boolean(this.lat.mathyuCliente?.activo);
+  }
 
   // Toda falconext-mype usa el proveedor NUEVO (api.shalom-api.lat): tracking,
   // agencias, comprobante, etiqueta y cotización solo requieren la API key global
@@ -590,7 +610,7 @@ export class ShalomService {
   }
 
   /** Deriva el estado del snapshot y lo persiste en el EnvioDespacho. */
-  private async persistir(envioId: number, trackData: any): Promise<ShalomDerivado> {
+  private async persistir(envioId: number, trackData: any): Promise<ShalomDerivado & { avanzo?: boolean }> {
     const d = derivarEstadoShalom(trackData);
     await this.prisma.envioDespacho
       .update({
@@ -608,11 +628,18 @@ export class ShalomService {
           `No se pudo persistir tracking del envío ${envioId}: ${e?.message}`,
         ),
       );
-    return d;
+    // Un fallo al avanzar no debe tumbar la lectura (el modal igual responde).
+    const avanzo = this.avanceEtapa
+      ? await this.avanceEtapa(envioId, d.estado).catch((e) => {
+          this.logger.warn(`No se pudo avanzar el envío ${envioId}: ${e?.message}`);
+          return false;
+        })
+      : false;
+    return { ...d, avanzo };
   }
 
   /** Guarda un tracking que llegó sin consultarlo (aviso o suscripción de Mathyu). */
-  guardarTracking(envioId: number, trackData: any): Promise<ShalomDerivado> {
+  guardarTracking(envioId: number, trackData: any): Promise<ShalomDerivado & { avanzo?: boolean }> {
     return this.persistir(envioId, trackData);
   }
 
@@ -1794,7 +1821,7 @@ export class ShalomService {
     orderNumber: string,
     orderCode: string,
     empresaId?: number,
-  ): Promise<{ estadoPrevio: string | null; derivado: ShalomDerivado }> {
+  ): Promise<{ estadoPrevio: string | null; derivado: ShalomDerivado & { avanzo?: boolean } }> {
     const previo = await this.prisma.envioDespacho
       .findUnique({ where: { id: envioId }, select: { shalomEstado: true } })
       .catch(() => null);
