@@ -159,7 +159,6 @@ function armar(
       undefined,
       '',
       false,
-      '',
       undefined,
       '',
       '',
