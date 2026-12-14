@@ -202,6 +202,18 @@ export class S3Service implements OnModuleInit {
   }
 
   /**
+   * Foto de una guía que entregó el cliente con su equipo. Se sube antes de
+   * crear la guía (va todo en una sola petición), así que la carpeta es por
+   * mes y no por guía; el sufijo al azar evita pisar dos fotos del mismo ms.
+   */
+  generateGuiaRecibidaFotoKey(empresaId: number): string {
+    const ahora = new Date();
+    const mes = ahora.toISOString().slice(0, 7);
+    const azar = Math.random().toString(36).slice(2, 8);
+    return `guias-recibidas/empresa-${empresaId}/${mes}/foto-${ahora.getTime()}-${azar}.webp`;
+  }
+
+  /**
    * Evidencia de entrega. Va por despacho y no por empresa suelta para que,
    * ante un reclamo, los archivos de ese pedido estén todos juntos.
    */

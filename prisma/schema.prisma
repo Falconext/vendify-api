@@ -938,6 +938,8 @@ model Cliente {
   ordenesCompra         OrdenCompra[]        @relation("OrdenCompraProveedor")
   comprobantes          Comprobante[]
   guiasRemision         GuiaRemision[]
+  /// Guías físicas que este cliente entregó con un equipo (servicio técnico).
+  guiasRecibidas        GuiaRecibida[]
   productoReviews       ProductoReview[]
   detallesComosPaciente DetalleComprobante[] @relation("PacienteDetalle")
   vehiculos             Vehiculo[]
@@ -3780,4 +3782,58 @@ model ClienteDireccion {
 
   @@index([clienteId])
   @@index([empresaId])
+}
+
+/// Guía física que el cliente entrega junto con un equipo que deja para
+/// reparar o darle servicio. El papel se pierde o se olvida fotografiar, y es
+/// la prueba de qué equipo se recibió y de quién: aquí queda su foto.
+///
+/// No es una Guía de Remisión emitida por el negocio (esas van en
+/// `GuiaRemision` y a SUNAT); esta la emitió el cliente y solo se archiva.
+model GuiaRecibida {
+  id              Int                @id @default(autoincrement())
+  /// Sin relación a Empresa: solo filtra.
+  empresaId       Int
+  sedeId          Int?
+  /// Cliente registrado, si lo hay. Si después se borra queda el nombre.
+  clienteId       Int?
+  cliente         Cliente?           @relation(fields: [clienteId], references: [id], onDelete: SetNull)
+  /// Nombre tal como se guardó: el del cliente registrado o el que se escribió
+  /// a mano cuando quien trae el equipo no está en Clientes.
+  clienteNombre   String?
+  /// Serie y número impresos en la guía (ej. T001-00012345). Opcional: a
+  /// veces la guía es un talonario sin numerar o la foto se toma con apuro.
+  numero          String?
+  /// Fecha de la guía (o de la recepción del equipo), sin hora.
+  fecha           DateTime           @db.Date
+  /// Qué equipo vino con la guía (marca, modelo, serie).
+  equipo          String?
+  nota            String?
+  usuarioId       Int?
+  usuarioNombre   String?
+  /// Una guía no se borra: se anula y queda quién y por qué.
+  anuladaEn       DateTime?
+  anuladaPor      String?
+  motivoAnulacion String?
+  creadoEn        DateTime           @default(now())
+  actualizadoEn   DateTime           @updatedAt
+  fotos           GuiaRecibidaFoto[]
+
+  @@index([empresaId, fecha])
+  @@index([empresaId, clienteId])
+  @@index([empresaId, numero])
+}
+
+model GuiaRecibidaFoto {
+  id         Int          @id @default(autoincrement())
+  guiaId     Int
+  guia       GuiaRecibida @relation(fields: [guiaId], references: [id], onDelete: Cascade)
+  empresaId  Int
+  url        String
+  /// Quitada del archivo. El objeto en S3 se conserva.
+  quitadaEn  DateTime?
+  quitadaPor String?
+  creadoEn   DateTime     @default(now())
+
+  @@index([guiaId])
 }
