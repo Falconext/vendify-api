@@ -11,8 +11,19 @@ const SHALOM_COURIERS = ['SHALOM_PRO', 'SHALOM_COD'];
 // Máximo de envíos por corrida: el scraper de Shalom es frágil, no conviene
 // dispararle decenas de consultas de golpe.
 const MAX_POR_CORRIDA = 40;
-// Pausa entre consultas para no saturar el upstream.
-const PAUSA_ENTRE_MS = 350;
+// Pausa entre consultas. Mathyu da 60 consultas por minuto por clave y esa
+// cuota la comparten el modal de rastreo y los demás usos de Shalom: con 350 ms
+// la corrida sola pedía ~3 por segundo y las últimas volvían con 429.
+const PAUSA_ENTRE_MS = 1100;
+// Un envío de Shalom llega en días. Pasado este plazo Shalom ya no encuentra la
+// guía ("No se encontró la guía con esa clave") y la consulta solo gasta cuota.
+const DIAS_MAX_RASTREO = 45;
+
+/** ¿El courier dijo que nos pasamos de consultas? Seguir solo empeora. */
+export function esLimiteDeConsultas(err: any): boolean {
+  const status = err?.mathyuStatus ?? err?.shalomStatus ?? err?.getStatus?.() ?? err?.status;
+  return Number(status) === 429 || /too many requests/i.test(String(err?.message ?? ''));
+}
 
 // Mapa etapa Shalom → estado del despacho en el panel. `registrado` es demasiado
 // temprano (aún no se movió el paquete) → no cambia el panel.
@@ -77,6 +88,7 @@ export class VerificarEnviosShalomService {
         // a los clientes de empresas que activaron el rastreo automático. Evita
         // enviar mensajes a clientes sin que el empresario lo sepa al publicar.
         comprobante: { empresa: { shalomAutoTrackingActivo: true } },
+        creadoEn: { gte: new Date(Date.now() - DIAS_MAX_RASTREO * 24 * 3600_000) },
       },
       take: MAX_POR_CORRIDA,
       // Los nunca sincronizados (null) primero, luego los más antiguos.
@@ -126,6 +138,13 @@ export class VerificarEnviosShalomService {
         cambios++;
         await this.notificarAdmins(envio, destino, derivado.estado);
       } catch (err: any) {
+        if (esLimiteDeConsultas(err)) {
+          // Los que faltan siguen primeros en la cola (no grabaron shalomSyncAt).
+          this.logger.warn(
+            `[Shalom] Cuota de consultas agotada en el envío ${envio.id}: el resto sigue en la próxima corrida.`,
+          );
+          break;
+        }
         this.logger.warn(
           `[Shalom] Envío ${envio.id} (orden ${envio.nroOrden}) no se pudo actualizar: ${err?.message}`,
         );
