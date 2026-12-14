@@ -20,6 +20,10 @@ import { GiftCardsTiendaController } from './gift-cards/gift-cards-tienda.contro
 import { GiftCardsTiendaService } from './gift-cards/gift-cards-tienda.service';
 import { PuntosTiendaController } from './puntos/puntos-tienda.controller';
 import { PuntosTiendaService } from './puntos/puntos-tienda.service';
+import { DevolucionesTiendaController } from './devoluciones/devoluciones-tienda.controller';
+import { DevolucionesPublicController } from './devoluciones/devoluciones-public.controller';
+import { DevolucionesTiendaService } from './devoluciones/devoluciones-tienda.service';
+import { KardexModule } from '../kardex/kardex.module';
 import { PromocionesTiendaController } from './promociones/promociones-tienda.controller';
 import { PromocionesTiendaService } from './promociones/promociones-tienda.service';
 import { RetencionPublicController } from './retencion/retencion-public.controller';
@@ -43,6 +47,8 @@ import { EnvioRetencionService } from './retencion/envio-retencion.service';
     // Pedido → nota de venta con despacho en un clic (pedido-nota-venta.service).
     ComprobanteModule,
     EnvioDespachoModule,
+    // Reingreso de stock de las devoluciones (forwardRef: kardex ↔ comprobante).
+    forwardRef(() => KardexModule),
   ],
   controllers: [
     TiendaController,
@@ -51,6 +57,8 @@ import { EnvioRetencionService } from './retencion/envio-retencion.service';
     PromocionesTiendaController,
     GiftCardsTiendaController,
     PuntosTiendaController,
+    DevolucionesTiendaController,
+    DevolucionesPublicController,
     // Retención (tienda/retencion): cuenta del comprador, carritos abandonados, popup.
     RetencionPublicController,
     CarritosAbandonadosController,
@@ -62,6 +70,7 @@ import { EnvioRetencionService } from './retencion/envio-retencion.service';
     PromocionesTiendaService,
     GiftCardsTiendaService,
     PuntosTiendaService,
+    DevolucionesTiendaService,
     RolesGuard,
     EnvioRetencionService,
     CuentaClienteService,

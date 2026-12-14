@@ -30,6 +30,11 @@ const LIBRO_RECLAMACIONES_RE =
   /^\/api\/public\/store\/[^/]+\/libro-reclamaciones\/?$/;
 const LIBRO_RECLAMACIONES_REGLA = { limit: 5, onlyFailed: false };
 
+// Pedir una devolución exige el celular del pedido: los intentos fallidos
+// (celular que no coincide, pedido que no existe) se cuentan por IP.
+const DEVOLUCION_RE = /^\/api\/public\/store\/[^/]+\/devoluciones\/?$/;
+const DEVOLUCION_REGLA = { limit: 10, onlyFailed: true };
+
 // Cupones de la tienda: contra la fuerza bruta de códigos. Solo cuentan los
 // intentos con un código que no sirvió (validar responde 200 con
 // `valido: false` y lo marca en `res.locals.cuponRechazado`; un pedido con
@@ -189,9 +194,10 @@ export function authRateLimit() {
 
     const path = req.path || req.originalUrl || '';
     const esLibro = req.method === 'POST' && LIBRO_RECLAMACIONES_RE.test(path);
+    const esDevolucion = req.method === 'POST' && DEVOLUCION_RE.test(path);
     const esCupon = esIntentoDeCupon(req, path);
     const isSensitive =
-      esLibro || esCupon || SENSITIVE_PATHS.some((item) => path.startsWith(item));
+      esLibro || esCupon || esDevolucion || SENSITIVE_PATHS.some((item) => path.startsWith(item));
     if (!isSensitive) return next();
 
     const ip = clientIp(req);
@@ -207,12 +213,16 @@ export function authRateLimit() {
       ? `${ip}:libro-reclamaciones`
       : esCupon
         ? `${ip}:cupon-tienda`
-        : `${ip}:${path}`;
+        : esDevolucion
+          ? `${ip}:devolucion-tienda`
+          : `${ip}:${path}`;
     const { limit, onlyFailed } = esLibro
       ? LIBRO_RECLAMACIONES_REGLA
       : esCupon
         ? CUPON_REGLA
-        : ruleFor(path);
+        : esDevolucion
+          ? DEVOLUCION_REGLA
+          : ruleFor(path);
 
     const current = buckets.get(key);
     const count = current && current.resetAt > now ? current.count : 0;

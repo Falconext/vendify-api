@@ -88,6 +88,13 @@ export const evidenciaUploadOptions = {
   limits: { fileSize: 12 * 1024 * 1024, files: 6 },
 } as const;
 
+// Fotos que adjunta el comprador al pedir una devolución (tienda/devoluciones).
+export const devolucionUploadOptions = {
+  storage: imageStorage,
+  fileFilter: imageFilter,
+  limits: { fileSize: 8 * 1024 * 1024, files: 4 },
+} as const;
+
 // XML SUNAT en memoria
 const xmlFilter = (req: any, file: any, cb: any) => {
   const isXmlMime = ['text/xml', 'application/xml'].includes(file.mimetype);

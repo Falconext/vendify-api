@@ -431,6 +431,8 @@ model Empresa {
   cuponesTienda                 CuponTienda[]
   giftCardsTienda               GiftCardTienda[]
   programaPuntosTienda          ProgramaPuntosTienda?
+  configDevolucionesTienda      ConfigDevolucionesTienda?
+  devolucionesTienda            DevolucionTienda[]
   movimientosPuntosTienda       MovimientoPuntosTienda[]
   promocionesTienda             PromocionTienda[]
   sireClientSecret        String?
@@ -1579,6 +1581,9 @@ model PedidoTienda {
   puntosCanjeados Int     @default(0)
   descuentoPuntos Decimal @default(0) @db.Decimal(10, 2)
   puntosGanados   Int     @default(0)
+
+  /// Devoluciones y cambios que pidió el comprador (tienda/devoluciones).
+  devoluciones DevolucionTienda[]
 
   /// Cuenta del comprador con la que se hizo el pedido (tienda/retencion).
   /// Null = invitado. "Mis pedidos" también muestra los pedidos con su
@@ -4387,4 +4392,75 @@ model MovimientoPuntosTienda {
   @@index([clienteTiendaId])
   @@index([pedidoId])
   @@index([empresaId, creadoEn])
+}
+
+/// Política de devoluciones de la tienda (una por empresa). Sin fila: apagada.
+model ConfigDevolucionesTienda {
+  id                Int      @id @default(autoincrement())
+  empresaId         Int      @unique
+  empresa           Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  activo            Boolean  @default(false)
+  /// Días desde la entrega para pedirla.
+  diasParaPedir     Int      @default(7)
+  permiteCambio     Boolean  @default(true)
+  permiteReembolso  Boolean  @default(true)
+  /// Devolver el dinero como gift card (saldo a favor en la tienda).
+  permiteSaldo      Boolean  @default(true)
+  /// Lo que el cliente ve al pedirla (cómo enviar el producto, condiciones).
+  instrucciones     String?
+  actualizadoEn     DateTime @updatedAt
+}
+
+enum EstadoDevolucionTienda {
+  SOLICITADA
+  APROBADA
+  RECHAZADA
+  RECIBIDA
+  RESUELTA
+}
+
+enum TipoDevolucionTienda {
+  DEVOLUCION
+  CAMBIO
+}
+
+enum ResolucionDevolucionTienda {
+  REEMBOLSO
+  SALDO_A_FAVOR
+  CAMBIO
+}
+
+/// Devolución o cambio que pide el comprador de un pedido entregado
+/// (tienda/devoluciones). `items` = [{ itemPedidoId, productoId, descripcion,
+/// cantidad, montoUnitario }] (montoUnitario = lo que pagó por unidad, ya con
+/// descuentos). El negocio la aprueba, la recibe y la resuelve.
+model DevolucionTienda {
+  id               Int                         @id @default(autoincrement())
+  empresaId        Int
+  empresa          Empresa                     @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  pedidoId         Int
+  pedido           PedidoTienda                @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  /// DV-XXXXXX, para hablar de ella con el cliente.
+  codigo           String                      @unique
+  estado           EstadoDevolucionTienda      @default(SOLICITADA)
+  tipo             TipoDevolucionTienda
+  motivo           String
+  comentario       String?
+  fotos            String[]                    @default([])
+  items            Json
+  /// Lo que vale lo devuelto (sugerido); el negocio puede cambiarlo al resolver.
+  montoSugerido    Decimal                     @db.Decimal(10, 2)
+  resolucion       ResolucionDevolucionTienda?
+  montoResuelto    Decimal?                    @db.Decimal(10, 2)
+  /// Respuesta del negocio que ve el cliente (motivo de rechazo, instrucciones).
+  respuesta        String?
+  notaInterna      String?
+  stockReingresado Boolean                     @default(false)
+  /// Saldo a favor emitido como gift card.
+  giftCardId       Int?
+  creadoEn         DateTime                    @default(now())
+  actualizadoEn    DateTime                    @updatedAt
+
+  @@index([empresaId, estado])
+  @@index([pedidoId])
 }

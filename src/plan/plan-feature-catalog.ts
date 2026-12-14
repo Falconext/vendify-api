@@ -41,7 +41,8 @@ export type PlanFeatureKey =
   | 'tieneRetencionTienda'
   | 'tienePortadaConfigurable'
   | 'tieneGiftCardsTienda'
-  | 'tienePuntosTienda';
+  | 'tienePuntosTienda'
+  | 'tieneDevolucionesTienda';
 
 
 export interface PlanFeatureCatalogItem {
@@ -296,6 +297,15 @@ export const PLAN_FEATURE_CATALOG: PlanFeatureCatalogItem[] = [
     group: 'tienda',
     icon: 'solar:medal-ribbon-star-bold-duotone',
     dependsOn: 'tieneRetencionTienda',
+  },
+  {
+    key: 'tieneDevolucionesTienda',
+    label: 'Devoluciones y cambios',
+    description:
+      'El comprador pide un cambio o devolución desde el seguimiento de su pedido entregado (productos, motivo y fotos). El negocio la aprueba, recibe el producto (reingresa el stock) y la resuelve con reembolso, saldo a favor como gift card o cambio.',
+    group: 'tienda',
+    icon: 'solar:restart-circle-bold-duotone',
+    dependsOn: 'tieneTienda',
   },
 ];
 
