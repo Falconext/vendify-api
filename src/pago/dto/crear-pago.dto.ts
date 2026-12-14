@@ -34,4 +34,9 @@ export class CrearPagoDto {
   @IsOptional()
   @IsString()
   vendedorNombre?: string;
+
+  // Día en que se cobró (YYYY-MM-DD, Lima). Sin él, ahora.
+  @IsOptional()
+  @IsString()
+  fecha?: string;
 }

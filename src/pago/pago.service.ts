@@ -8,6 +8,7 @@ import { S3Service } from '../s3/s3.service';
 import { CrearPagoDto } from './dto/crear-pago.dto';
 import { resolverCuentaVinculada } from '../common/utils/cuenta-vinculada.util';
 import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
+import { resolverFechaPago } from '../compras/fecha-pago';
 
 
 // Saldo en céntimos exactos. Restar 300 + 300 + 12.30 de 612.30 en coma
@@ -129,6 +130,10 @@ export class PagoService {
       );
     }
 
+    // Cobros anotados días después (WAWABB, 04-12): el pago lleva el día en que
+    // se cobró, y así cae en la caja y los reportes de ese día, no en los de hoy.
+    const fechaPago = resolverFechaPago(dto.fecha, comprobante.fechaEmision, new Date(), 'del comprobante');
+
     await exigirDeLaEmpresa(
       this.prisma,
       'cuentaBancaria',
@@ -143,6 +148,7 @@ export class PagoService {
         usuarioId,
         empresaId,
         monto: dto.monto,
+        fecha: fechaPago.fecha,
         medioPago: medioPagoNormalizado,
         observacion: dto.observacion,
         referencia: dto.referencia,
