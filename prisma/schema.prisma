@@ -2577,6 +2577,7 @@ model EnvioDespacho {
   shalomTrackingJson       Json?
   shalomOseId              String?
   shalomSyncAt             DateTime?
+  mathyuSuscritoEn         DateTime? // guía vigilada por Mathyu (avisa por webhook); null = aún sin suscribir
   shalomAgenciaDestinoId   String?
   shalomTipoProducto       Int?
   shalomTamano             String? // tamaño enviado en `content` (SOBRE|XXS|XS|S|M|L)

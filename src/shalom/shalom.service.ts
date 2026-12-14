@@ -608,6 +608,18 @@ export class ShalomService {
     return d;
   }
 
+  /** Guarda un tracking que llegó sin consultarlo (aviso o suscripción de Mathyu). */
+  guardarTracking(envioId: number, trackData: any): Promise<ShalomDerivado> {
+    return this.persistir(envioId, trackData);
+  }
+
+  /** Vigila la guía en Mathyu. null si Mathyu no está activo. */
+  async suscribirEnMathyu(orderNumber: string, orderCode: string) {
+    const mathyu = this.lat.mathyuCliente;
+    if (!mathyu?.activo) return null;
+    return mathyu.suscribirShalom(orderNumber, orderCode);
+  }
+
   /**
    * Tracking con read-through cache: si hay snapshot persistido fresco (<10 min)
    * lo devuelve al instante; si no, consulta Shalom en vivo y lo persiste. Si el

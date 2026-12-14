@@ -20,6 +20,7 @@ import { DashboardModule } from './dashboard/dashboard.module';
 import { ContabilidadModule } from './contabilidad/contabilidad.module';
 import { SuscripcionModule } from './suscripcion/suscripcion.module';
 import { SchedulerModule } from './scheduler/scheduler.module';
+import { MathyuWebhookModule } from './mathyu-webhook/mathyu-webhook.module';
 import { PagoModule } from './pago/pago.module';
 import { CajaModule } from './caja/caja.module';
 import { NotificacionesModule } from './notificaciones/notificaciones.module';
@@ -87,6 +88,7 @@ import { AgendaModule } from './agenda/agenda.module';
     ContabilidadModule,
     SuscripcionModule,
     SchedulerModule,
+    MathyuWebhookModule,
     NotificacionesModule,
     WhatsAppModule,
     S3Module,

@@ -5,6 +5,8 @@ import { ShalomService } from '../../shalom/shalom.service';
 import { NotificacionesService } from '../../notificaciones/notificaciones.service';
 import { EnvioDespachoService } from '../../envio-despacho/envio-despacho.service';
 import { etiquetaEtapaShalom, ShalomEstado } from '../../shalom/shalom.util';
+import { trackingShalomDesdeMathyu } from '../../common/couriers/mathyu.client';
+import { EventoMathyu, eventosEnSnapshot } from '../../common/couriers/mathyu-webhook';
 
 // Couriers Shalom que se rastrean automáticamente.
 const SHALOM_COURIERS = ['SHALOM_PRO', 'SHALOM_COD'];
@@ -14,7 +16,23 @@ const MAX_POR_CORRIDA = 40;
 // Pausa entre consultas. Mathyu da 60 consultas por minuto por clave y esa
 // cuota la comparten el modal de rastreo y los demás usos de Shalom: con 350 ms
 // la corrida sola pedía ~3 por segundo y las últimas volvían con 429.
-const PAUSA_ENTRE_MS = 1100;
+// Shalom admite ~20 búsquedas por minuto (Mathyu, 25-11): a 1,1 s las de
+// pasada la 30.ª volvían con "Too many requests".
+const PAUSA_ENTRE_MS = 3500;
+// Con webhook, una guía suscrita igual se revisa una vez al día de respaldo.
+const HORAS_RESPALDO_SUSCRITOS = 24;
+
+const SELECT_ENVIO = {
+  id: true,
+  nroOrden: true,
+  claveOrden: true,
+  estado: true,
+  agenciaDestino: true,
+  mathyuSuscritoEn: true,
+  comprobante: {
+    select: { id: true, serie: true, correlativo: true, empresaId: true },
+  },
+} as const;
 // Un envío de Shalom llega en días. Pasado este plazo Shalom ya no encuentra la
 // guía ("No se encontró la guía con esa clave") y la consulta solo gasta cuota.
 const DIAS_MAX_RASTREO = 45;
@@ -60,6 +78,16 @@ export class VerificarEnviosShalomService {
   ) {}
 
   /**
+   * Con el webhook de Mathyu configurado los cambios llegan solos
+   * (`procesarEventoMathyu`) y esta corrida queda para suscribir las guías
+   * nuevas y, de respaldo, revisar una vez al día las ya suscritas: Mathyu deja
+   * de vigilar sin avisar a los 60 días o tras 20 errores seguidos.
+   */
+  private webhookActivo(): boolean {
+    return Boolean(process.env.MATHYU_WEBHOOK_SECRET);
+  }
+
+  /**
    * Recorre los envíos Shalom NO entregados, refresca su tracking y — cuando el
    * paquete avanza de etapa — actualiza automáticamente el estado del despacho en
    * el panel (EN_CAMINO / EN_AGENCIA / ENTREGADO). Reusa `EnvioDespachoService.update`
@@ -67,10 +95,10 @@ export class VerificarEnviosShalomService {
    * WhatsApp al cliente y sincronización con el pedido de tienda. Corre cada ~30 min.
    */
   async execute(): Promise<void> {
+    const conWebhook = this.webhookActivo();
     const envios = await this.prisma.envioDespacho.findMany({
       where: {
-        transportista: { in: SHALOM_COURIERS },
-        shalomEntregado: false,
+        ...this.filtroEnCurso(),
         // Orden y clave tienen que venir CON CONTENIDO. Un despacho de Shalom
         // se crea antes de generar la guía, así que estos campos quedan en
         // cadena vacía hasta que el empresario la emite — y `not: null` las
@@ -83,26 +111,24 @@ export class VerificarEnviosShalomService {
           { nroOrden: { not: '' } },
           { claveOrden: { not: null } },
           { claveOrden: { not: '' } },
+          ...(conWebhook
+            ? [
+                {
+                  OR: [
+                    { mathyuSuscritoEn: null },
+                    { shalomSyncAt: null },
+                    { shalomSyncAt: { lt: new Date(Date.now() - HORAS_RESPALDO_SUSCRITOS * 3600_000) } },
+                  ],
+                },
+              ]
+            : []),
         ],
-        // Opt-in por empresa: solo se auto-rastrea (y auto-notifica por WhatsApp)
-        // a los clientes de empresas que activaron el rastreo automático. Evita
-        // enviar mensajes a clientes sin que el empresario lo sepa al publicar.
-        comprobante: { empresa: { shalomAutoTrackingActivo: true } },
         creadoEn: { gte: new Date(Date.now() - DIAS_MAX_RASTREO * 24 * 3600_000) },
       },
       take: MAX_POR_CORRIDA,
       // Los nunca sincronizados (null) primero, luego los más antiguos.
       orderBy: { shalomSyncAt: { sort: 'asc', nulls: 'first' } },
-      select: {
-        id: true,
-        nroOrden: true,
-        claveOrden: true,
-        estado: true,
-        agenciaDestino: true,
-        comprobante: {
-          select: { id: true, serie: true, correlativo: true, empresaId: true },
-        },
-      },
+      select: SELECT_ENVIO,
     });
 
     if (!envios.length) return;
@@ -111,32 +137,29 @@ export class VerificarEnviosShalomService {
     let cambios = 0;
     for (const envio of envios) {
       try {
+        let derivado: { estado: ShalomEstado | null } | null = null;
+        // Suscribir la guía cuesta lo mismo que consultarla y trae el estado
+        // actual: un cambio previo a la suscripción llega acá, no por webhook.
+        if (conWebhook && !envio.mathyuSuscritoEn) {
+          const sus = await this.shalom.suscribirEnMathyu(envio.nroOrden!, envio.claveOrden!);
+          if (sus) {
+            await this.prisma.envioDespacho.update({
+              where: { id: envio.id },
+              data: { mathyuSuscritoEn: new Date() },
+            });
+            if (sus.tracking) derivado = await this.shalom.guardarTracking(envio.id, sus.tracking);
+          }
+        }
         // 1) Refresca los campos shalom* (para la caché del modal de tracking).
-        const { derivado } = await this.shalom.sincronizarEnvio(
-          envio.id,
-          envio.nroOrden!,
-          envio.claveOrden!,
-          envio.comprobante?.empresaId,
-        );
-        if (!derivado.estado || !envio.comprobante) continue;
-
-        // 2) ¿El nuevo estado Shalom implica avanzar el estado del panel?
-        const destino = ETAPA_A_DESPACHO[derivado.estado];
-        if (!destino) continue;
-        const rankActual = RANK_DESPACHO[envio.estado] ?? 0;
-        const rankNuevo = RANK_DESPACHO[destino] ?? 0;
-        if (rankNuevo <= rankActual) continue; // no retroceder ni repetir
-
-        // 3) Actualiza el despacho como lo haría el botón manual (WA + tienda + historial).
-        // No se pasa `observaciones`: es un campo persistente y lo sobrescribiría
-        // (borraría las notas del usuario). El cambio queda en el historial.
-        await this.envioDespacho.update(
-          envio.comprobante.id,
-          envio.comprobante.empresaId,
-          { estado: destino as any } as any,
-        );
-        cambios++;
-        await this.notificarAdmins(envio, destino, derivado.estado);
+        if (!derivado) {
+          ({ derivado } = await this.shalom.sincronizarEnvio(
+            envio.id,
+            envio.nroOrden!,
+            envio.claveOrden!,
+            envio.comprobante?.empresaId,
+          ));
+        }
+        if (await this.aplicarEtapa(envio, derivado.estado)) cambios++;
       } catch (err: any) {
         if (esLimiteDeConsultas(err)) {
           // Los que faltan siguen primeros en la cola (no grabaron shalomSyncAt).
@@ -163,6 +186,76 @@ export class VerificarEnviosShalomService {
 
     if (cambios)
       this.logger.log(`[Shalom] ${cambios} pedido(s) actualizados automáticamente.`);
+  }
+
+  /**
+   * Aviso `tracking.updated` de Mathyu (lo recibe MathyuWebhookController).
+   * La guía llega solo por N° de orden: la clave no viene. Un aviso con menos
+   * eventos que lo guardado es un reintento viejo y se ignora.
+   */
+  async procesarEventoMathyu(evento: EventoMathyu): Promise<number> {
+    const data = evento?.data;
+    if (evento?.type !== 'tracking.updated' || data?.carrier !== 'shalom' || !data.trackingNumber) return 0;
+    const envios = await this.prisma.envioDespacho.findMany({
+      where: { ...this.filtroEnCurso(), nroOrden: String(data.trackingNumber) },
+      select: { ...SELECT_ENVIO, shalomTrackingJson: true },
+    });
+    const eventos = Array.isArray(data.events) ? data.events.length : 0;
+    let cambios = 0;
+    for (const envio of envios) {
+      if (eventos < eventosEnSnapshot(envio.shalomTrackingJson)) continue;
+      const tracking = { ...trackingShalomDesdeMathyu(data as any), eventosMathyu: eventos };
+      const derivado = await this.shalom.guardarTracking(envio.id, tracking);
+      if (await this.aplicarEtapa(envio, derivado.estado)) cambios++;
+    }
+    return cambios;
+  }
+
+  /** Envíos Shalom de empresas con rastreo automático, aún sin entregar. */
+  private filtroEnCurso() {
+    return {
+      transportista: { in: SHALOM_COURIERS },
+      shalomEntregado: false,
+      // Opt-in por empresa: solo se auto-rastrea (y auto-notifica por WhatsApp)
+      // a los clientes de empresas que activaron el rastreo automático. Evita
+      // enviar mensajes a clientes sin que el empresario lo sepa al publicar.
+      comprobante: { empresa: { shalomAutoTrackingActivo: true } },
+    };
+  }
+
+  /**
+   * Si la etapa de Shalom implica avanzar el despacho, lo actualiza como el
+   * botón manual (WhatsApp + tienda + historial). Nunca retrocede.
+   */
+  private async aplicarEtapa(
+    envio: {
+      id: number;
+      nroOrden: string | null;
+      estado: string;
+      agenciaDestino: string | null;
+      comprobante: { id: number; serie: string; correlativo: number; empresaId: number } | null;
+    },
+    etapa: ShalomEstado | null,
+  ): Promise<boolean> {
+    if (!etapa || !envio.comprobante) return false;
+    const destino = ETAPA_A_DESPACHO[etapa];
+    if (!destino) return false;
+    const rankActual = RANK_DESPACHO[envio.estado] ?? 0;
+    const rankNuevo = RANK_DESPACHO[destino] ?? 0;
+    if (rankNuevo <= rankActual) return false; // no retroceder ni repetir
+
+    // No se pasa `observaciones`: es un campo persistente y lo sobrescribiría
+    // (borraría las notas del usuario). El cambio queda en el historial.
+    await this.envioDespacho.update(
+      envio.comprobante.id,
+      envio.comprobante.empresaId,
+      { estado: destino as any } as any,
+    );
+    this.logger.log(
+      `[Shalom] Envío ${envio.id} (empresa ${envio.comprobante.empresaId}, orden ${envio.nroOrden}) pasó a ${destino}.`,
+    );
+    await this.notificarAdmins(envio, destino, etapa);
+    return true;
   }
 
   /** Notificación in-app a los admins de la empresa cuando el pedido avanza. */

@@ -267,6 +267,20 @@ export class MathyuClient {
     return trackingShalomDesdeMathyu(raw);
   }
 
+  /**
+   * Vigila la guía: Mathyu avisa por webhook cada cambio (mathyu-webhook.ts)
+   * hasta que se entrega, se devuelve o pasan 60 días. Repetirla no cuenta
+   * doble en el cupo. Devuelve el tracking actual si la respuesta lo trae: un
+   * cambio que ocurrió antes de suscribir llega acá y NO por webhook.
+   */
+  async suscribirShalom(orderNumber: string, orderCode: string) {
+    const raw = await this.json<any>('shalom', 'POST', '/shalom/tracking/subscriptions', { orderNumber, orderCode });
+    const conEventos = [raw, raw?.data, raw?.tracking, raw?.current, raw?.data?.tracking].find(
+      (x) => Array.isArray(x?.events),
+    );
+    return { tracking: conEventos ? trackingShalomDesdeMathyu(conEventos) : null };
+  }
+
   // ─── Shalom Pro: cuenta del negocio ────────────────────────────────────────
 
   /**
