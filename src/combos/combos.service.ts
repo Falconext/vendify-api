@@ -13,6 +13,17 @@ import {
   validarSinPadresConVariantes,
 } from './kit-variantes';
 
+/**
+ * % que el cliente ahorra con el kit frente a comprar por separado. Si el kit
+ * cuesta lo mismo o más (está permitido), es 0: la tienda y el POS no muestran
+ * descuento ni precio tachado.
+ */
+export function descuentoDelKit(precioRegular: number, precioCombo: number): number {
+  const regular = Number(precioRegular), combo = Number(precioCombo);
+  if (!(regular > 0) || !(combo < regular)) return 0;
+  return ((regular - combo) / regular) * 100;
+}
+
 @Injectable()
 export class CombosService {
   constructor(
@@ -45,16 +56,14 @@ export class CombosService {
       return sum + Number(producto.precioUnitario) * item.cantidad;
     }, 0);
 
-    // 3. Validar que el precio del combo sea menor al precio regular
-    if (dto.precioCombo >= precioRegular) {
-      throw new BadRequestException(
-        'El precio del combo debe ser menor al precio regular',
-      );
+    // 3. El precio del kit es libre: puede costar más que por separado (pedido
+    // de PUNTO FERRETERO, 03-12: un kit armado incluye el servicio de armarlo).
+    if (!(Number(dto.precioCombo) > 0)) {
+      throw new BadRequestException('El precio del combo debe ser mayor a 0');
     }
 
-    // 4. Calcular descuento porcentaje
-    const descuentoPorcentaje =
-      ((precioRegular - dto.precioCombo) / precioRegular) * 100;
+    // 4. Descuento: 0 si el kit no es más barato que por separado (nunca negativo).
+    const descuentoPorcentaje = descuentoDelKit(precioRegular, dto.precioCombo);
 
     // 5. Crear combo con items
     const creado = await this.prisma.combo.create({
@@ -221,10 +230,9 @@ export class CombosService {
       }, 0);
 
       const precioCombo = dto.precioCombo ?? 0;
+      // Precio libre, como en create: el kit puede costar más que por separado.
       const descuentoPorcentaje =
-        precioCombo > 0
-          ? ((precioRegular - precioCombo) / precioRegular) * 100
-          : 0;
+        precioCombo > 0 ? descuentoDelKit(precioRegular, precioCombo) : 0;
 
       updateData = {
         ...updateData,
