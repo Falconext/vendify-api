@@ -105,6 +105,17 @@ export class ConfigurarTiendaDto {
   @IsBoolean()
   envioACoordinar?: boolean;
 
+  /** Tarifas por zona/distrito (envio-tienda.util.ts → validarZonasEnvio). [] = sin zonas. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  zonasEnvio?: unknown[];
+
+  /** true = solo delivery a los distritos de alguna zona. */
+  @IsOptional()
+  @IsBoolean()
+  envioSoloZonas?: boolean;
+
   @IsOptional()
   @Type(() => Number)
   @IsNumber()

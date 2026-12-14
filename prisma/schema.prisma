@@ -421,6 +421,13 @@ model Empresa {
   /// Cuándo el dueño eligió el modo a mano. Null = lo puso la migración: el
   /// panel invita a las empresas con varias sedes a revisarlo.
   tiendaStockModoElegidoEn      DateTime?
+  /// Tarifas de envío por zona (tienda/envio-tienda.util.ts → ZonaEnvio[]): cada
+  /// zona tiene sus distritos (ubigeo), su costo, su "gratis desde" y su tiempo.
+  /// Vacío = el costo fijo de siempre para todos.
+  zonasEnvio                    Json?
+  /// true = solo se envía a los distritos de alguna zona; el resto no puede
+  /// pedir delivery (sí recojo o agencia). false = fuera de zona paga el costo fijo.
+  envioSoloZonas                Boolean                       @default(false)
   cuponesTienda                 CuponTienda[]
   promocionesTienda             PromocionTienda[]
   sireClientSecret        String?
@@ -1488,6 +1495,9 @@ model PedidoTienda {
   clienteEmail      String?
   clienteDireccion  String?
   clienteReferencia String?
+  /// Distrito de entrega (ubigeo) y la zona con la que se cobró el envío.
+  ubigeoEnvio       String?
+  zonaEnvio         String?
   subtotal          Decimal
   igv               Decimal                 @default(0)
   total             Decimal

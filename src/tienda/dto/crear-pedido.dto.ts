@@ -187,4 +187,9 @@ export class CrearPedidoDto {
   @IsString({ each: true })
   @MaxLength(60, { each: true })
   cuponCodigos?: string[];
+
+  /** Distrito de entrega (ubigeo de 6 dígitos) para la tarifa por zona. */
+  @IsOptional()
+  @Matches(/^\d{6}$/, { message: 'El distrito de entrega no es válido.' })
+  ubigeoEnvio?: string;
 }

@@ -291,4 +291,9 @@ export class ValidarCuponTiendaDto {
   @IsInt()
   @Min(1)
   sedeId?: number;
+
+  /** Distrito de entrega (ubigeo de 6 dígitos) para la tarifa por zona. */
+  @IsOptional()
+  @Matches(/^\d{6}$/, { message: 'El distrito de entrega no es válido.' })
+  ubigeoEnvio?: string;
 }

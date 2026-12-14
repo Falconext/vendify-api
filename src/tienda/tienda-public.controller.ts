@@ -174,6 +174,12 @@ export class TiendaPublicController {
     return this.tiendaService.obtenerConfiguracionEnvioPublica(slug);
   }
 
+  /** Distritos para el delivery con la tarifa de su zona: `?q=miraf`. */
+  @Get(':slug/envio/distritos')
+  async distritosEnvio(@Param('slug') slug: string, @Query('q') q: string) {
+    return this.tiendaService.buscarDistritosEnvio(slug, q);
+  }
+
   /** Agencias de Shalom u Olva para elegir dónde recoger (solo las que la tienda ofrece). */
   @Get(':slug/agencias/:courier')
   async agencias(@Param('slug') slug: string, @Param('courier') courier: string) {

@@ -80,7 +80,20 @@ import { precioLineaTienda } from './precio-tienda';
 import { NOTA_CONVERTIDA } from '../comprobante/convertidos';
 import type { DisponibilidadCarritoDto } from './dto/disponibilidad-carrito.dto';
 import type { ValidarCuponTiendaDto } from './cupones/dto/cupon-tienda.dto';
-import { costoEnvioDelPedido, envioPublico, soloCamposDeEnvio } from './envio-tienda.util';
+import type { PromocionParaEvaluar } from './promociones/promocion-tienda';
+import {
+  buscarDistritos,
+  calcularEnvio,
+  costoEnvioDelPedido,
+  envioPublico,
+  soloCamposDeEnvio,
+  exigirDistrito,
+  leerZonasEnvio,
+  normalizarTexto,
+  validarZonasEnvio,
+  zonaDeUbigeo,
+  type DistritoUbigeo,
+} from './envio-tienda.util';
 import { seguimientoPublico } from './seguimiento-publico';
 import {
   MAX_CUPONES_POR_PEDIDO,
@@ -656,9 +669,15 @@ export class TiendaService {
       }
     }
 
-    await this.validarConfigStockTienda(empresaId, dto);
+    const data: ConfigurarTiendaDto = { ...dto };
+    // Tarifas por distrito: se guardan limpias (envio-tienda.util.ts).
+    if (dto.zonasEnvio !== undefined) {
+      data.zonasEnvio = validarZonasEnvio(dto.zonasEnvio);
+    }
+    await this.validarConfigStockTienda(empresaId, data);
     const datos: Prisma.EmpresaUncheckedUpdateInput = {
-      ...dto,
+      ...(data as Omit<ConfigurarTiendaDto, 'zonasEnvio'>),
+      ...(data.zonasEnvio !== undefined ? { zonasEnvio: data.zonasEnvio as unknown as Prisma.InputJsonValue } : {}),
       // El dueño eligió el modo: el panel deja de mostrar el aviso de revisarlo.
       ...(dto.tiendaStockModo !== undefined
         ? { tiendaStockModoElegidoEn: new Date() }
@@ -688,6 +707,8 @@ export class TiendaService {
         costoEnvioFijo: true,
         envioGratisDesdeSoles: true,
         envioACoordinar: true,
+        zonasEnvio: true,
+        envioSoloZonas: true,
         minimoCompra: true,
         aceptaRecojo: true,
         aceptaEnvio: true,
@@ -749,6 +770,9 @@ export class TiendaService {
         id: true,
         slugTienda: true,
         descripcionTienda: true,
+        // Para ordenar los distritos de las zonas de envío: primero los de su zona.
+        provincia: true,
+        departamento: true,
         whatsappTienda: true,
         facebookUrl: true,
         instagramUrl: true,
@@ -766,6 +790,8 @@ export class TiendaService {
         costoEnvioFijo: true,
         envioGratisDesdeSoles: true,
         envioACoordinar: true,
+        zonasEnvio: true,
+        envioSoloZonas: true,
         minimoCompra: true,
         aceptaRecojo: true,
         aceptaEnvio: true,
@@ -1246,6 +1272,8 @@ export class TiendaService {
           // Campos de envío/recojo visibles en tienda pública
           costoEnvioFijo: true,
           envioACoordinar: true,
+          zonasEnvio: true,
+          envioSoloZonas: true,
           aceptaRecojo: true,
           aceptaEnvio: true,
           // Si el negocio trabaja por encargo, la tienda deja de pintar
@@ -2693,6 +2721,39 @@ export class TiendaService {
     };
   }
 
+  /** Los 1 874 distritos cambian casi nunca: se leen una vez por proceso. */
+  private ubigeosCache?: Promise<DistritoUbigeo[]>;
+  private ubigeos(): Promise<DistritoUbigeo[]> {
+    this.ubigeosCache ??= this.prisma.ubigeo
+      .findMany({ select: { codigo: true, distrito: true, provincia: true, departamento: true } })
+      // En la tabla hay nombres con espacios de más ("Lima ").
+      .then((filas) =>
+        filas.map((u) => ({ codigo: u.codigo, distrito: u.distrito.trim(), provincia: u.provincia.trim(), departamento: u.departamento.trim() })),
+      )
+      .catch((e) => {
+        this.ubigeosCache = undefined;
+        throw e;
+      });
+    return this.ubigeosCache;
+  }
+
+  /** Checkout: "¿a qué distrito?" con la tarifa de cada uno (envio-tienda.util.ts). */
+  async buscarDistritosEnvio(slug: string, q: string) {
+    const empresa = await this.prisma.empresa.findUnique({
+      where: { slugTienda: slug },
+      select: {
+        costoEnvioFijo: true,
+        envioACoordinar: true,
+        zonasEnvio: true,
+        envioSoloZonas: true,
+        plan: { select: { tieneTienda: true } },
+      },
+    });
+    if (!empresa || !empresa.plan?.tieneTienda) throw new NotFoundException('Tienda no encontrada');
+    if (empresa.envioACoordinar) return [];
+    return buscarDistritos(empresa, await this.ubigeos(), String(q || '').slice(0, 60));
+  }
+
   async obtenerConfiguracionEnvioPublica(slug: string) {
     const empresa = await this.prisma.empresa.findUnique({
       where: { slugTienda: slug },
@@ -2700,6 +2761,8 @@ export class TiendaService {
         costoEnvioFijo: true,
         envioGratisDesdeSoles: true,
         envioACoordinar: true,
+        zonasEnvio: true,
+        envioSoloZonas: true,
         minimoCompra: true,
         aceptaRecojo: true,
         aceptaEnvio: true,
@@ -2856,6 +2919,8 @@ export class TiendaService {
         costoEnvioFijo: true,
         envioGratisDesdeSoles: true,
         envioACoordinar: true,
+        zonasEnvio: true,
+        envioSoloZonas: true,
         minimoCompra: true,
         aceptaRecojo: true,
         aceptaEnvio: true,
@@ -2909,6 +2974,20 @@ export class TiendaService {
       );
     }
 
+    // Tarifas por distrito (envio-tienda.util.ts): solo para el delivery a
+    // domicilio. El recojo en agencia sigue con la regla general.
+    const ubigeoEnvio = tipoEntrega === 'ENVIO' && !envioAgencia ? dto.ubigeoEnvio || null : null;
+    if (tipoEntrega === 'ENVIO' && !envioAgencia) exigirDistrito(empresa, ubigeoEnvio);
+    const zonaEnvio = zonaDeUbigeo(leerZonasEnvio(empresa.zonasEnvio), ubigeoEnvio);
+    const distritoEnvio = ubigeoEnvio
+      ? await this.prisma.ubigeo.findUnique({ where: { codigo: ubigeoEnvio }, select: { distrito: true, provincia: true } })
+      : null;
+    if (ubigeoEnvio && !distritoEnvio) throw new BadRequestException('El distrito elegido no existe.');
+    // El negocio lee el pedido por la dirección: el distrito va escrito ahí.
+    if (distritoEnvio && dto.clienteDireccion && !normalizarTexto(dto.clienteDireccion).includes(normalizarTexto(distritoEnvio.distrito))) {
+      dto.clienteDireccion = `${dto.clienteDireccion.trim()}, ${distritoEnvio.distrito}`;
+    }
+
     // Un solo instante para todo el pedido: las líneas (oferta vigente), las
     // promociones y los cupones se evalúan con el mismo `ahora`.
     const ahora = new Date();
@@ -2925,7 +3004,7 @@ export class TiendaService {
     // aquí con los precios del servidor, nunca con lo que dijo el navegador.
     // Las promos aplican siempre, aunque el checkout no las haya mostrado.
     // Sin promos activas ni código, todo sigue igual que antes.
-    const costoEnvioSinCupon = costoEnvioDelPedido(empresa, tipoEntrega, subtotal);
+    const costoEnvioSinCupon = costoEnvioDelPedido(empresa, tipoEntrega, subtotal, ubigeoEnvio);
     const cotizado = await this.cotizarLineas(empresa, itemsData, unidadesVenta, {
       cuponCodigos: codigosDelPedido(dto.cuponCodigos, dto.cuponCodigo),
       celular: dto.clienteTelefono,
@@ -3069,6 +3148,8 @@ export class TiendaService {
       clienteEmail: dto.clienteEmail,
       clienteDireccion: dto.clienteDireccion,
       clienteReferencia: dto.clienteReferencia,
+      ubigeoEnvio,
+      zonaEnvio: zonaEnvio?.nombre ?? null,
       tipoEntrega,
       costoEnvio,
       subtotal,
@@ -3256,7 +3337,7 @@ export class TiendaService {
     const [{ promociones, usos }, cupones] = await Promise.all([
       funciones.promociones
         ? this.promociones.vigentes(empresa.id, ahora)
-        : Promise.resolve<Awaited<ReturnType<PromocionesTiendaService['vigentes']>>>({ promociones: [], usos: {} }),
+        : Promise.resolve({ promociones: [] as PromocionParaEvaluar[], usos: {} }),
       Promise.all(
         codigos.map((c, i) =>
           !funciones.cuponesAvanzados && i > 0
@@ -3323,6 +3404,8 @@ export class TiendaService {
         costoEnvioFijo: true,
         envioGratisDesdeSoles: true,
         envioACoordinar: true,
+        zonasEnvio: true,
+        envioSoloZonas: true,
         tiendaStockModo: true,
         tiendaSedeId: true,
         tiendaSedesIds: true,
@@ -3369,7 +3452,7 @@ export class TiendaService {
       celular: dto.celular,
       documento: dto.documento,
       tipoEntrega,
-      costoEnvio: costoEnvioDelPedido(empresa, tipoEntrega ?? 'RECOJO', subtotal),
+      costoEnvio: costoEnvioDelPedido(empresa, tipoEntrega ?? 'RECOJO', subtotal, dto.ubigeoEnvio),
       ahora,
     });
     const este = cotizacion.cupones[cotizacion.cupones.length - 1];
@@ -3399,12 +3482,13 @@ export class TiendaService {
   async cotizarCarritoPublico(slug: string, dto: CotizarCarritoTiendaDto) {
     const { empresa, ahora, itemsData, subtotal, unidadesVenta } = await this.carritoPublico(slug, dto.items, dto.sedeId);
     const tipoEntrega = dto.tipoEntrega ?? 'RECOJO';
+    const envio = calcularEnvio(empresa, tipoEntrega, subtotal, dto.ubigeoEnvio);
     const { cotizacion: c } = await this.cotizarLineas(empresa, itemsData, unidadesVenta, {
       cuponCodigos: codigosDelPedido(dto.cuponCodigos, dto.cuponCodigo),
       celular: dto.celular,
       documento: dto.documento,
       tipoEntrega,
-      costoEnvio: costoEnvioDelPedido(empresa, tipoEntrega, subtotal),
+      costoEnvio: envio.costo,
       ahora,
     });
     return {
@@ -3443,6 +3527,9 @@ export class TiendaService {
       descuentoPedido: c.promociones.descuentoPedido ?? 0,
       descuentoCupon: c.descuentoCupon,
       costoEnvio: c.costoEnvio,
+      // Delivery al distrito elegido: si la tienda no llega, el checkout lo dice.
+      envioDisponible: envio.disponible,
+      zonaEnvio: envio.zona ? { nombre: envio.zona.nombre, tiempo: envio.zona.tiempo } : null,
       total: c.total,
     };
   }
@@ -4342,6 +4429,8 @@ export class TiendaService {
         costoEnvioFijo: true,
         envioGratisDesdeSoles: true,
         envioACoordinar: true,
+        zonasEnvio: true,
+        envioSoloZonas: true,
         minimoCompra: true,
         aceptaRecojo: true,
         aceptaEnvio: true,
@@ -4367,6 +4456,7 @@ export class TiendaService {
     // cualquier columna de la empresa (plan, fecha de vencimiento, estado,
     // credenciales) con solo mandarla en la petición.
     const datos = soloCamposDeEnvio(dto);
+    if (datos.zonasEnvio !== undefined) datos.zonasEnvio = validarZonasEnvio(datos.zonasEnvio);
     return this.prisma.empresa.update({
       where: { id: empresaId },
       data: datos,
@@ -4374,6 +4464,8 @@ export class TiendaService {
         costoEnvioFijo: true,
         envioGratisDesdeSoles: true,
         envioACoordinar: true,
+        zonasEnvio: true,
+        envioSoloZonas: true,
         minimoCompra: true,
         aceptaRecojo: true,
         aceptaEnvio: true,
