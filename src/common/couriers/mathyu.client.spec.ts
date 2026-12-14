@@ -99,23 +99,35 @@ describe('MathyuClient — keys y cuenta Pro', () => {
     expect(c.key('olva')).toBe('sk_olva');
   });
 
-  it('conecta la cuenta del negocio antes de crear la guía y no la reconecta si es la misma', async () => {
+  it('pregunta qué cuenta está conectada y solo la cambia si es otra', async () => {
     process.env.MATHYU_SHALOM_API_KEY = 'sk';
+    let conectada: string | null = null;
     const llamadas: string[] = [];
     const pedir = jest.fn(async (url: string, init: RequestInit) => {
-      llamadas.push(`${init.method} ${url.replace(/.*\/v1/, '')}`);
+      const ruta = `${init.method} ${url.replace(/.*\/v1/, '')}`;
+      llamadas.push(ruta);
+      if (ruta === 'GET /shalom/pro/account') {
+        return conectada
+          ? ({ ok: true, json: async () => ({ email: conectada }) } as any)
+          : ({ ok: false, status: 404, text: async () => '{"message":"Primero conecta tu cuenta"}' } as any);
+      }
+      if (ruta === 'PUT /shalom/pro/account') conectada = JSON.parse(String(init.body)).email;
       return { ok: true, json: async () => ({ orderNumber: '1', orderCode: 'ABCD', oseId: '9' }), headers: new Headers() } as any;
     });
     const c = new MathyuClient(pedir);
     const a = { email: 'a@x.com', password: 'p' }, b = { email: 'b@x.com', password: 'q' };
     const input: any = { origin: '1', destination: '2', package: 'xs', payer: 'sender', recipient: {} };
-    // Dos negocios a la vez: van en fila y la cuenta se cambia entre medio.
     await Promise.all([c.crearGuiaShalom(a, input), c.crearGuiaShalom(b, input), c.crearGuiaShalom(b, input)]);
     expect(llamadas).toEqual([
-      'PUT /shalom/pro/account', 'POST /shalom/shipments',
-      'PUT /shalom/pro/account', 'POST /shalom/shipments',
-      'POST /shalom/shipments',
+      'GET /shalom/pro/account', 'PUT /shalom/pro/account', 'POST /shalom/shipments',
+      'GET /shalom/pro/account', 'PUT /shalom/pro/account', 'POST /shalom/shipments',
+      'GET /shalom/pro/account', 'POST /shalom/shipments',
     ]);
+    // Otro servidor cambió la cuenta por detrás: se detecta y se vuelve a conectar.
+    conectada = 'otro@x.com';
+    llamadas.length = 0;
+    await c.crearGuiaShalom(b, input);
+    expect(llamadas).toEqual(['GET /shalom/pro/account', 'PUT /shalom/pro/account', 'POST /shalom/shipments']);
   });
 
   it('un 400 de validación devuelve el detalle por campo', async () => {

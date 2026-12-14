@@ -20,7 +20,8 @@ import { esEstadoDeCaida } from './disponibilidad-courier';
  * (`PUT /shalom/pro/account`), no una por negocio como las "instancias" de
  * .lat. Como cada negocio tiene su propia cuenta, antes de crear una guía o
  * bajar un documento se conecta la cuenta de ese negocio, y todo eso pasa en
- * fila (una operación a la vez) para que dos negocios a la vez no se crucen.
+ * fila (una operación a la vez) para que dos negocios a la vez no se crucen, y
+ * siempre se verifica con Mathyu cuál está conectada antes de usarla.
  */
 export const MATHYU_BASE_URL_DEFAULT = 'https://mathyu-apis-vzuxpxsama-rj.a.run.app/v1';
 /** El primer rastreo de una guía les toma ~14 s (van a Shalom en vivo). */
@@ -189,8 +190,6 @@ export interface GuiaOlvaCreada {
 
 export class MathyuClient {
   private readonly logger = new Logger(MathyuClient.name);
-  /** Correo de la cuenta Shalom Pro que Mathyu tiene conectada ahora (null = no se sabe). */
-  private cuentaProConectada: string | null = null;
   /** Fila de operaciones que dependen de la cuenta conectada. */
   private fila: Promise<unknown> = Promise.resolve();
 
@@ -271,24 +270,24 @@ export class MathyuClient {
   // ─── Shalom Pro: cuenta del negocio ────────────────────────────────────────
 
   /**
-   * Corre `fn` con la cuenta Shalom Pro del negocio conectada en Mathyu. Las
-   * operaciones van en fila: si dos negocios piden guía a la vez, la segunda
-   * espera a que termine la primera y recién se cambia la cuenta.
+   * Corre `fn` con la cuenta Shalom Pro del negocio conectada en Mathyu. Antes
+   * se pregunta a Mathyu cuál tiene conectada (0,3 s): recordarlo en memoria no
+   * alcanza, porque otro servidor (otra réplica, una prueba local) con la misma
+   * key pudo cambiarla y la guía saldría en la cuenta Shalom de otro negocio.
+   * Las operaciones van en fila dentro de este servidor.
    */
   private conCuenta<T>(creds: CredencialesPro, fn: () => Promise<T>): Promise<T> {
     const turno = this.fila.then(async () => {
-      if (this.cuentaProConectada?.toLowerCase() !== creds.email.toLowerCase()) {
+      const actual = await this.json<{ email?: string }>('shalom', 'GET', '/shalom/pro/account').catch((e: any) => {
+        // 404 = no hay cuenta conectada; cualquier otro error se propaga.
+        if (e?.mathyuStatus === 404) return null;
+        throw e;
+      });
+      if (String(actual?.email ?? '').toLowerCase() !== creds.email.toLowerCase()) {
         await this.json('shalom', 'PUT', '/shalom/pro/account', { email: creds.email, password: creds.password }, TIMEOUT_GUIA_MATHYU_MS);
-        this.cuentaProConectada = creds.email;
         this.logger.log(`Mathyu: cuenta Shalom Pro conectada (${creds.email.replace(/(.{2}).+(@.+)/, '$1***$2')})`);
       }
-      try {
-        return await fn();
-      } catch (e: any) {
-        // Si Mathyu dice que no hay cuenta conectada, la próxima vuelve a conectarla.
-        if (e?.mathyuStatus === 404 && /conecta tu cuenta/i.test(String(e?.message))) this.cuentaProConectada = null;
-        throw e;
-      }
+      return fn();
     });
     // La fila sigue aunque este turno falle.
     this.fila = turno.catch(() => undefined);
