@@ -119,6 +119,7 @@ const CAMPOS_DESPACHO_LISTA = {
 
 import { ESTADOS_OT, esEstadoOT, filtroEstadoOT } from './utils/estado-ot';
 import { problemasNotaCredito, problemasNotaDebito } from './reglas-nota';
+import { contactoNegocio } from '../common/utils/contacto-negocio';
 
 /** Notas que ya cuentan sobre el comprobante (emitidas o en camino a SUNAT). */
 const ESTADOS_NOTA_VIGENTE: EstadoSunat[] = [
@@ -7955,18 +7956,7 @@ export class ComprobanteService {
       ruc: full.empresa?.ruc || '',
       direccion: (full.empresa?.direccion || '').toUpperCase(),
       rubro: full.empresa.rubro?.nombre?.toUpperCase() || '',
-      celular: (
-        (full.empresa as any).whatsappTienda ||
-        (full.empresa as any).celular ||
-        (full.empresa as any).telefono ||
-        (full.empresa as any).usuarios?.[0]?.celular ||
-        ''
-      ).toString(),
-      email: (
-        (full.empresa as any).email ||
-        (full.empresa as any).usuarios?.[0]?.email ||
-        ''
-      ).toString(),
+      ...contactoNegocio(full.empresa as any),
       paginaWeb: (full.empresa as any).paginaWeb || undefined,
       // Toggles configurables por empresa para el formato de cotización
       mostrarEmail: (full.empresa as any).cotizMostrarEmail !== false,
@@ -8215,8 +8205,10 @@ export class ComprobanteService {
         totalEnLetras: sonMoneda,
         descuentoValor: Number((full as any).mtoDescuentoGlobal || 0).toFixed(2),
         descuentoPct: Number((full as any).cotizDescuento || 0),
-        celular: (full as any).usuario?.celular || '',
-        email: (full as any).usuario?.email || '',
+        // Contacto del negocio, no el de quien emite: la cotización de una
+        // vendedora salía con su correo y celular.
+        celular: (pdfData as any).celular,
+        email: (pdfData as any).email,
         formaPago: (() => {
           // Robusto: acepta el código (CREDITO_30, CREDITO_15/45/90) y también datos
           // legacy guardados como texto ("CREDITO 30 DÍAS").
