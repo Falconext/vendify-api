@@ -2580,6 +2580,8 @@ model EnvioDespacho {
   shalomOseId              String?
   shalomSyncAt             DateTime?
   mathyuSuscritoEn         DateTime? // guía vigilada por Mathyu (avisa por webhook); null = aún sin suscribir
+  /// Último intento de suscribir en Mathyu (si falla, se reintenta a las 3 h).
+  mathyuIntentoEn          DateTime?
   shalomAgenciaDestinoId   String?
   shalomTipoProducto       Int?
   shalomTamano             String? // tamaño enviado en `content` (SOBRE|XXS|XS|S|M|L)

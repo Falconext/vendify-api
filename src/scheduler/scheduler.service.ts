@@ -86,6 +86,21 @@ export class SchedulerService {
     }
   }
 
+  // Con el webhook de Mathyu: suscribe guías nuevas cada 5 min (pocas por
+  // vez, al ritmo que admite Shalom). Sin webhook no hace nada.
+  @Cron('*/5 * * * *', {
+    name: 'suscribir-envios-shalom',
+    timeZone: 'America/Lima',
+  })
+  async suscribirEnviosShalomCron(): Promise<void> {
+    if (!this.shalomJobsEnabled()) return;
+    try {
+      await this.verificarEnviosShalom.suscribirPendientes();
+    } catch (error: any) {
+      this.logger.error(`[Shalom] Error al suscribir envíos: ${error?.message || 'Error desconocido'}`);
+    }
+  }
+
   /**
    * El rastreo automático de Olva se puede apagar por entorno con
    * OLVA_JOBS_ENABLED=false, por el mismo motivo que los jobs de SUNAT: cuando

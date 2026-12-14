@@ -190,32 +190,65 @@ describe('Rastreo de Shalom con el webhook de Mathyu', () => {
     expect(prisma.envioDespacho.findMany).not.toHaveBeenCalled();
   });
 
-  describe('corrida con MATHYU_WEBHOOK_SECRET', () => {
+  describe('suscripción con MATHYU_WEBHOOK_SECRET (cada 5 min)', () => {
     beforeEach(() => { process.env.MATHYU_WEBHOOK_SECRET = 'whsec_x'; jest.useFakeTimers(); });
     afterEach(() => { delete process.env.MATHYU_WEBHOOK_SECRET; jest.useRealTimers(); });
 
+    const correr = async (svc: any) => { const c = svc.suscribirPendientes(); await jest.runAllTimersAsync(); await c; };
+
     it('suscribe la guía nueva y usa el estado que trae, sin consultarla otra vez', async () => {
-      const { svc, prisma, shalom, envioDespacho } = armarConEnvios([envio({ mathyuSuscritoEn: null })]);
+      const { svc, prisma, shalom, envioDespacho } = armarConEnvios([]);
+      prisma.envioDespacho.findMany.mockResolvedValueOnce([envio({ mathyuSuscritoEn: null })]).mockResolvedValueOnce([]);
       shalom.suscribirEnMathyu.mockResolvedValue({
         tracking: { search: { data: { entregado: false } }, statuses: { data: { destino: { fecha: '2026-11-25 11:32:50' } } } },
       });
-      const corrida = svc.execute();
-      await jest.runAllTimersAsync();
-      await corrida;
+      await correr(svc);
       expect(shalom.suscribirEnMathyu).toHaveBeenCalledWith('105098265', 'TDHJ');
-      expect(prisma.envioDespacho.update.mock.calls[0][0].data.mathyuSuscritoEn).toBeInstanceOf(Date);
+      const datos = prisma.envioDespacho.update.mock.calls.map((c: any) => c[0].data);
+      expect(datos.some((d: any) => d.mathyuIntentoEn instanceof Date)).toBe(true);
+      expect(datos.some((d: any) => d.mathyuSuscritoEn instanceof Date)).toBe(true);
       expect(shalom.sincronizarEnvio).not.toHaveBeenCalled();
       expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' });
     });
 
-    it('las ya suscritas solo entran de respaldo si llevan un día sin noticias', async () => {
+    it('sin historial en la respuesta usa su estado (AT_DESTINATION → En agencia)', async () => {
+      const { svc, prisma, shalom, envioDespacho } = armarConEnvios([]);
+      prisma.envioDespacho.findMany.mockResolvedValueOnce([envio({ mathyuSuscritoEn: null })]).mockResolvedValueOnce([]);
+      shalom.suscribirEnMathyu.mockResolvedValue({ tracking: null, estado: 'destino' });
+      await correr(svc);
+      expect(shalom.sincronizarEnvio).not.toHaveBeenCalled();
+      expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' });
+    });
+
+    it('las más nuevas primero y sin las que fallaron hace menos de 3 h (abrir el modal no las atrasa)', async () => {
+      const { svc, prisma } = armarConEnvios([]);
+      await correr(svc);
+      const q = prisma.envioDespacho.findMany.mock.calls[0][0];
+      expect(q.orderBy).toEqual({ creadoEn: 'desc' });
+      expect(q.where.mathyuSuscritoEn).toBeNull();
+      const or = q.where.AND.find((c: any) => c.OR).OR;
+      expect(or).toEqual(expect.arrayContaining([{ mathyuIntentoEn: null }]));
+      const lt: Date = or.find((c: any) => c.mathyuIntentoEn?.lt).mathyuIntentoEn.lt;
+      expect(Math.round((Date.now() - lt.getTime()) / 3600_000)).toBe(3);
+      expect(q.take).toBe(8);
+    });
+
+    it('"muchos rastreos en cola" corta la corrida y no cuenta como intento fallido', async () => {
+      const { svc, prisma, shalom } = armarConEnvios([]);
+      prisma.envioDespacho.findMany
+        .mockResolvedValueOnce([envio({ id: 1, mathyuSuscritoEn: null }), envio({ id: 2, mathyuSuscritoEn: null })])
+        .mockResolvedValueOnce([]);
+      shalom.suscribirEnMathyu.mockRejectedValueOnce(new Error('Hay muchos rastreos de Shalom en cola (Shalom admite unos 20 por minuto)'));
+      await correr(svc);
+      expect(shalom.suscribirEnMathyu).toHaveBeenCalledTimes(1);
+      const ultimo = prisma.envioDespacho.update.mock.calls.at(-1)[0];
+      expect(ultimo).toEqual({ where: { id: 1 }, data: { mathyuIntentoEn: null } });
+    });
+
+    it('con webhook la corrida de cada 30 min ya no consulta', async () => {
       const { svc, prisma } = armarConEnvios([]);
       await svc.execute();
-      const and = prisma.envioDespacho.findMany.mock.calls[0][0].where.AND;
-      const or = and.find((c: any) => c.OR)?.OR;
-      expect(or).toEqual(expect.arrayContaining([{ mathyuSuscritoEn: null }, { shalomSyncAt: null }]));
-      const lt: Date = or.find((c: any) => c.shalomSyncAt?.lt).shalomSyncAt.lt;
-      expect(Math.round((Date.now() - lt.getTime()) / 3600_000)).toBe(24);
+      expect(prisma.envioDespacho.findMany).not.toHaveBeenCalled();
     });
   });
 });

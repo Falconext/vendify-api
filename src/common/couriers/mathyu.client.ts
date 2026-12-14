@@ -188,6 +188,15 @@ export interface GuiaOlvaCreada {
   label?: string;
 }
 
+/** Estado normalizado de Mathyu → etapa de Shalom del sistema. */
+const ETAPA_POR_STATUS: Record<string, 'registrado' | 'transito' | 'destino' | 'entregado'> = {
+  REGISTERED: 'registrado',
+  IN_TRANSIT: 'transito',
+  AT_DESTINATION: 'destino',
+  OUT_FOR_DELIVERY: 'destino',
+  DELIVERED: 'entregado',
+};
+
 export class MathyuClient {
   private readonly logger = new Logger(MathyuClient.name);
   /** Fila de operaciones que dependen de la cuenta conectada. */
@@ -278,7 +287,10 @@ export class MathyuClient {
     const conEventos = [raw, raw?.data, raw?.tracking, raw?.current, raw?.data?.tracking].find(
       (x) => Array.isArray(x?.events),
     );
-    return { tracking: conEventos ? trackingShalomDesdeMathyu(conEventos) : null };
+    // Sin historial en la respuesta, al menos el estado: así no hace falta
+    // gastar otra consulta de Shalom en /track.
+    const status = String(raw?.status ?? raw?.data?.status ?? '').toUpperCase();
+    return { tracking: conEventos ? trackingShalomDesdeMathyu(conEventos) : null, estado: ETAPA_POR_STATUS[status] ?? null };
   }
 
   // ─── Shalom Pro: cuenta del negocio ────────────────────────────────────────

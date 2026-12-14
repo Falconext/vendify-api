@@ -21,6 +21,13 @@ const MAX_POR_CORRIDA = 40;
 const PAUSA_ENTRE_MS = 3500;
 // Con webhook, una guía suscrita igual se revisa una vez al día de respaldo.
 const HORAS_RESPALDO_SUSCRITOS = 24;
+// Con webhook la suscripción corre cada 5 min con pocas guías: Shalom admite
+// ~20 búsquedas por minuto y la cuota la comparten el modal y Mathyu, así que
+// 40 de golpe cada 30 min se cortaba a las ~5 (producción, 27-11).
+const MAX_SUSCRIBIR = 8;
+const MAX_RESPALDO = 2;
+// Una guía que Shalom no encuentra vuelve a intentarse recién después de esto.
+const HORAS_REINTENTO_SUSCRIPCION = 3;
 
 const SELECT_ENVIO = {
   id: true,
@@ -29,6 +36,7 @@ const SELECT_ENVIO = {
   estado: true,
   agenciaDestino: true,
   mathyuSuscritoEn: true,
+  mathyuIntentoEn: true,
   comprobante: {
     select: { id: true, serie: true, correlativo: true, empresaId: true },
   },
@@ -40,7 +48,9 @@ const DIAS_MAX_RASTREO = 45;
 /** ¿El courier dijo que nos pasamos de consultas? Seguir solo empeora. */
 export function esLimiteDeConsultas(err: any): boolean {
   const status = err?.mathyuStatus ?? err?.shalomStatus ?? err?.getStatus?.() ?? err?.status;
-  return Number(status) === 429 || /too many requests/i.test(String(err?.message ?? ''));
+  // Mathyu avisa "Hay muchos rastreos de Shalom en cola" cuando la fila de
+  // Shalom (~20 por minuto) está llena: seguir solo gasta intentos.
+  return Number(status) === 429 || /too many requests|muchos rastreos|en cola/i.test(String(err?.message ?? ''));
 }
 
 // Mapa etapa Shalom → estado del despacho en el panel. `registrado` es demasiado
@@ -95,7 +105,8 @@ export class VerificarEnviosShalomService {
    * WhatsApp al cliente y sincronización con el pedido de tienda. Corre cada ~30 min.
    */
   async execute(): Promise<void> {
-    const conWebhook = this.webhookActivo();
+    // Con webhook, la suscripción va por su cuenta (suscribirPendientes).
+    if (this.webhookActivo()) return;
     const envios = await this.prisma.envioDespacho.findMany({
       where: {
         ...this.filtroEnCurso(),
@@ -111,17 +122,6 @@ export class VerificarEnviosShalomService {
           { nroOrden: { not: '' } },
           { claveOrden: { not: null } },
           { claveOrden: { not: '' } },
-          ...(conWebhook
-            ? [
-                {
-                  OR: [
-                    { mathyuSuscritoEn: null },
-                    { shalomSyncAt: null },
-                    { shalomSyncAt: { lt: new Date(Date.now() - HORAS_RESPALDO_SUSCRITOS * 3600_000) } },
-                  ],
-                },
-              ]
-            : []),
         ],
         creadoEn: { gte: new Date(Date.now() - DIAS_MAX_RASTREO * 24 * 3600_000) },
       },
@@ -137,28 +137,13 @@ export class VerificarEnviosShalomService {
     let cambios = 0;
     for (const envio of envios) {
       try {
-        let derivado: { estado: ShalomEstado | null } | null = null;
-        // Suscribir la guía cuesta lo mismo que consultarla y trae el estado
-        // actual: un cambio previo a la suscripción llega acá, no por webhook.
-        if (conWebhook && !envio.mathyuSuscritoEn) {
-          const sus = await this.shalom.suscribirEnMathyu(envio.nroOrden!, envio.claveOrden!);
-          if (sus) {
-            await this.prisma.envioDespacho.update({
-              where: { id: envio.id },
-              data: { mathyuSuscritoEn: new Date() },
-            });
-            if (sus.tracking) derivado = await this.shalom.guardarTracking(envio.id, sus.tracking);
-          }
-        }
-        // 1) Refresca los campos shalom* (para la caché del modal de tracking).
-        if (!derivado) {
-          ({ derivado } = await this.shalom.sincronizarEnvio(
-            envio.id,
-            envio.nroOrden!,
-            envio.claveOrden!,
-            envio.comprobante?.empresaId,
-          ));
-        }
+        // Refresca los campos shalom* (para la caché del modal de tracking).
+        const { derivado } = await this.shalom.sincronizarEnvio(
+          envio.id,
+          envio.nroOrden!,
+          envio.claveOrden!,
+          envio.comprobante?.empresaId,
+        );
         if (await this.aplicarEtapa(envio, derivado.estado)) cambios++;
       } catch (err: any) {
         if (esLimiteDeConsultas(err)) {
@@ -186,6 +171,105 @@ export class VerificarEnviosShalomService {
 
     if (cambios)
       this.logger.log(`[Shalom] ${cambios} pedido(s) actualizados automáticamente.`);
+  }
+
+  /**
+   * Con el webhook activo (cada 5 min): suscribe en Mathyu las guías que aún
+   * no lo están, las más nuevas primero, y revisa de respaldo un par de las ya
+   * suscritas que llevan un día sin noticias. Antes el orden era "última
+   * consulta" y abrir el modal de rastreo actualizaba esa fecha: la guía que
+   * el negocio miraba seguido quedaba siempre al final (i-Touch, 27-11). Una
+   * guía que falla espera HORAS_REINTENTO_SUSCRIPCION (mathyuIntentoEn).
+   */
+  async suscribirPendientes(): Promise<void> {
+    if (!this.webhookActivo()) return;
+    const ahora = Date.now();
+    const base = {
+      ...this.filtroEnCurso(),
+      creadoEn: { gte: new Date(ahora - DIAS_MAX_RASTREO * 24 * 3600_000) },
+    };
+    const conDatos = [
+      { nroOrden: { not: null } },
+      { nroOrden: { not: '' } },
+      { claveOrden: { not: null } },
+      { claveOrden: { not: '' } },
+    ];
+    const porSuscribir = await this.prisma.envioDespacho.findMany({
+      where: {
+        ...base,
+        mathyuSuscritoEn: null,
+        AND: [
+          ...conDatos,
+          {
+            OR: [
+              { mathyuIntentoEn: null },
+              { mathyuIntentoEn: { lt: new Date(ahora - HORAS_REINTENTO_SUSCRIPCION * 3600_000) } },
+            ],
+          },
+        ],
+      },
+      take: MAX_SUSCRIBIR,
+      orderBy: { creadoEn: 'desc' },
+      select: SELECT_ENVIO,
+    });
+    const respaldo = await this.prisma.envioDespacho.findMany({
+      where: {
+        ...base,
+        mathyuSuscritoEn: { not: null },
+        AND: [
+          ...conDatos,
+          {
+            OR: [
+              { shalomSyncAt: null },
+              { shalomSyncAt: { lt: new Date(ahora - HORAS_RESPALDO_SUSCRITOS * 3600_000) } },
+            ],
+          },
+        ],
+      },
+      take: MAX_RESPALDO,
+      orderBy: { shalomSyncAt: { sort: 'asc', nulls: 'first' } },
+      select: SELECT_ENVIO,
+    });
+    if (!porSuscribir.length && !respaldo.length) return;
+
+    let suscritos = 0;
+    let cambios = 0;
+    for (const envio of [...porSuscribir, ...respaldo]) {
+      const suscribir = !envio.mathyuSuscritoEn;
+      try {
+        let estado: ShalomEstado | null = null;
+        if (suscribir) {
+          await this.prisma.envioDespacho.update({ where: { id: envio.id }, data: { mathyuIntentoEn: new Date() } });
+          const sus = await this.shalom.suscribirEnMathyu(envio.nroOrden!, envio.claveOrden!);
+          if (!sus) return; // Mathyu apagado
+          await this.prisma.envioDespacho.update({ where: { id: envio.id }, data: { mathyuSuscritoEn: new Date() } });
+          suscritos++;
+          // Un cambio previo a la suscripción llega en la respuesta, no por webhook.
+          if (sus.tracking) estado = (await this.shalom.guardarTracking(envio.id, sus.tracking)).estado;
+          else estado = sus.estado ?? null;
+        } else {
+          estado = (await this.shalom.sincronizarEnvio(envio.id, envio.nroOrden!, envio.claveOrden!, envio.comprobante?.empresaId)).derivado.estado;
+        }
+        if (await this.aplicarEtapa(envio, estado)) cambios++;
+      } catch (err: any) {
+        if (esLimiteDeConsultas(err)) {
+          this.logger.warn(`[Shalom] Cola de Shalom llena en el envío ${envio.id}: sigue en 5 minutos.`);
+          // No cuenta como intento fallido: la guía no tiene la culpa.
+          if (suscribir) {
+            await this.prisma.envioDespacho.update({ where: { id: envio.id }, data: { mathyuIntentoEn: null } }).catch(() => undefined);
+          }
+          break;
+        }
+        this.logger.warn(`[Shalom] Envío ${envio.id} (orden ${envio.nroOrden}) no se pudo ${suscribir ? 'suscribir' : 'revisar'}: ${err?.message}`);
+        if (!suscribir) {
+          await this.prisma.envioDespacho.update({ where: { id: envio.id }, data: { shalomSyncAt: new Date() } }).catch(() => undefined);
+        }
+      }
+      await new Promise((r) => setTimeout(r, PAUSA_ENTRE_MS));
+    }
+    if (suscritos || cambios) {
+      this.logger.log(`[Shalom] ${suscritos} guía(s) suscrita(s) en Mathyu, ${cambios} pedido(s) actualizados.`);
+    }
   }
 
   /**
