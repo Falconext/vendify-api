@@ -28,6 +28,7 @@ import { WhatsAppService } from '../whatsapp/whatsapp.service';
 import { planPermiteShalomPro } from '../shalom/shalom.util';
 import { documentoParaGuia } from '../shalom/shalom.service';
 import { parseFechaSoloDia } from '../common/utils/fecha';
+import { cobradoEnOrigenOT } from '../comprobante/cobrado-en-origen';
 
 /** Mensaje que saldría al cliente, armado sin enviarlo (vista previa). */
 type MensajeArmado = { telefono: string; texto: string };
@@ -1070,7 +1071,7 @@ export class EnvioDespachoService {
 
     const comprobante = await this.prisma.comprobante.findFirst({
       where: { id: comprobanteId, empresaId },
-      select: { id: true, tipoDoc: true, mtoImpVenta: true, adelanto: true },
+      select: { id: true, tipoDoc: true, mtoImpVenta: true, adelanto: true, comprobanteOrigenId: true },
     });
     if (!comprobante) return;
 
@@ -1115,7 +1116,13 @@ export class EnvioDespachoService {
       where: { comprobanteId },
       _sum: { monto: true },
     });
-    const yaPagado = this.round2(Number(_sum.monto ?? 0));
+    // Una nota que salió de una OT ya tiene cobrado el adelanto de la orden: si
+    // no se suma, el adelanto del envío lo vuelve a registrar (LINNA MODA
+    // NV01-49 y NV01-32).
+    const yaPagado = this.round2(
+      Number(_sum.monto ?? 0) +
+        (await cobradoEnOrigenOT(this.prisma, comprobante.comprobanteOrigenId)),
+    );
 
     if (esAdelanto) {
       const adelantoDto = Math.min(monto, total);

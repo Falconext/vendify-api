@@ -16,6 +16,7 @@ import {
   fecharPagosEdicion,
   type PagoAnterior,
 } from './pagos-edicion';
+import { cobradoEnOrigenOT, descontarDeLineas } from './cobrado-en-origen';
 import {
   MEDIOS_CON_CUENTA,
   MEDIOS_CORREGIBLES,
@@ -323,6 +324,8 @@ export class ComprobanteService {
     fecha?: Date;
     /** Solo al editar: los pagos que la nota tenía, para conservar sus fechas. */
     pagosAnteriores?: PagoAnterior[];
+    /** Parte de `montoPagado` que ya se cobró en otro documento (la OT de origen): no se registra. */
+    yaCobradoFuera?: number;
   }) {
     const montoPagado = this.round2(Number(params.montoPagado || 0));
     if (montoPagado <= 0) return;
@@ -340,11 +343,15 @@ export class ComprobanteService {
       params.empresaId,
     );
     if (lines.length === 0) return;
+    const nuevas = params.yaCobradoFuera
+      ? descontarDeLineas(lines, params.yaCobradoFuera)
+      : lines;
+    if (nuevas.length === 0) return;
 
     const fechaNueva = params.fecha ?? new Date();
     const filas = params.pagosAnteriores
-      ? fecharPagosEdicion(params.pagosAnteriores, lines, fechaNueva)
-      : lines.map((line: any) => ({ ...line, fecha: fechaNueva, usuarioId: null }));
+      ? fecharPagosEdicion(params.pagosAnteriores, nuevas, fechaNueva)
+      : nuevas.map((line: any) => ({ ...line, fecha: fechaNueva, usuarioId: null }));
 
     await this.prisma.pago.createMany({
       data: filas.map((line: any) => ({
@@ -1807,6 +1814,15 @@ export class ComprobanteService {
       throw new BadRequestException(
         'No se puede completar pago de un comprobante anulado',
       );
+    // Una OT convertida tiene el saldo en su nota: cobrarlo también acá sería
+    // cobrar dos veces la misma venta.
+    if (comp.tipoDoc === 'OT') {
+      const nota = await this.notaDeLaOT(comp.id);
+      if (nota)
+        throw new BadRequestException(
+          `${comp.serie}-${comp.correlativo} ya se convirtió en ${nota.serie}-${nota.correlativo}: cobra el saldo en esa nota.`,
+        );
+    }
 
     const montoPagado = input?.montoPagado ?? comp.saldo ?? 0;
     const saldoActual = comp.saldo ?? 0;
@@ -7245,7 +7261,14 @@ export class ComprobanteService {
     const montoIngresado = esCredito
       ? Math.min(adelantoNorm, mtoImpVenta)
       : Math.min(sumaLineasPago(), mtoImpVenta);
-    const montoPagado = this.round2(Math.max(0, montoIngresado));
+    // Nota que salió de una OT: la pantalla trae el adelanto de la OT dentro de
+    // lo pagado. Cuenta para el saldo, pero ya entró a caja con la OT; registrarlo
+    // otra vez lo duplicaba (LINNA MODA NV01-96).
+    const cobradoEnOT = Math.min(
+      await cobradoEnOrigenOT(this.prisma, comp.comprobanteOrigenId),
+      mtoImpVenta,
+    );
+    const montoPagado = this.round2(Math.max(0, montoIngresado, cobradoEnOT));
     const saldo = this.round2(Math.max(0, mtoImpVenta - montoPagado));
     let estadoPago: any;
     if (montoPagado <= 0) estadoPago = 'PENDIENTE_PAGO';
@@ -7394,6 +7417,7 @@ export class ComprobanteService {
         documento: `${comp.tipoDoc}-${comp.serie}-${comp.correlativo}`,
         fecha: new Date(fechaEmision ?? comp.fechaEmision),
         pagosAnteriores,
+        yaCobradoFuera: cobradoEnOT,
       });
     }
     const vendedorComisionId = vendedorCampoIdFinal ?? usuarioId;
@@ -7824,6 +7848,17 @@ export class ComprobanteService {
     if (!comp) throw new NotFoundException('Comprobante no encontrado');
   }
 
+  /** La nota de venta (no anulada) que salió de esta OT, si la hay. */
+  private async notaDeLaOT(otId: number) {
+    return this.prisma.comprobante.findFirst({
+      where: {
+        comprobanteOrigenId: otId,
+        estadoEnvioSunat: { not: 'ANULADO' },
+      },
+      select: { id: true, serie: true, correlativo: true, saldo: true },
+    });
+  }
+
   async actualizarEstadoOT(
     comprobanteId: number,
     input: { estadoOT: string; fechaRecojo?: string },
@@ -7850,9 +7885,18 @@ export class ComprobanteService {
     }
 
     if (input.estadoOT === 'ENTREGADO' && (comp.saldo ?? 0) > 0) {
-      throw new BadRequestException(
-        'No se puede marcar como entregado si hay saldo pendiente',
-      );
+      // Convertida: el saldo se cobra en la nota, no en la OT, así que manda el
+      // saldo de la nota. Antes se miraba solo la OT, que nunca se actualiza, y
+      // una orden cobrada entera en su NV no se podía entregar.
+      const nota = await this.notaDeLaOT(comp.id);
+      const saldoPendiente = nota ? Number(nota.saldo ?? 0) : Number(comp.saldo ?? 0);
+      if (saldoPendiente > 0.009) {
+        throw new BadRequestException(
+          nota
+            ? `No se puede marcar como entregado: ${nota.serie}-${nota.correlativo} tiene saldo pendiente`
+            : 'No se puede marcar como entregado si hay saldo pendiente',
+        );
+      }
     }
 
     const data: any = { estadoOT: input.estadoOT };
