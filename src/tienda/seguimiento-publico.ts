@@ -67,6 +67,8 @@ export interface PedidoParaSeguimiento {
   cupon?: { tipo: string } | null;
   descuentoPromociones?: unknown;
   promocionesAplicadas?: unknown;
+  /** Lo pagado con gift card (medio de pago, no descuento). */
+  montoGiftCard?: unknown;
   numeroTracking?: string | null;
   agenciaEnvio?: string | null;
   envioCourier?: string | null;
@@ -222,6 +224,7 @@ export function seguimientoPublico(
     cuponCodigo: num(p.descuentoCupon) > 0 || p.cupon?.tipo === 'ENVIO_GRATIS' ? texto(p.cuponCodigo) : null,
     descuentoPromociones: num(p.descuentoPromociones),
     promociones: promociones(p.promocionesAplicadas),
+    montoGiftCard: num(p.montoGiftCard),
     numeroTracking: texto(p.numeroTracking),
     entrega: entregaPublica(p, despacho),
     items: p.items.map((i) => ({

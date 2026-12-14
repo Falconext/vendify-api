@@ -35,6 +35,8 @@ const LIBRO_RECLAMACIONES_REGLA = { limit: 5, onlyFailed: false };
 // `valido: false` y lo marca en `res.locals.cuponRechazado`; un pedido con
 // cupón que falla responde >= 400). Por IP y para todas las tiendas juntas.
 const CUPON_VALIDAR_RE = /^\/api\/public\/store\/[^/]+\/cupon\/validar\/?$/;
+// Las gift cards comparten el límite: probar códigos de tarjeta es lo mismo.
+const GIFT_CARD_CONSULTAR_RE = /^\/api\/public\/store\/[^/]+\/gift-card\/consultar\/?$/;
 const PEDIDO_TIENDA_RE = /^\/api\/public\/store\/[^/]+\/orders\/?$/;
 const CUPON_REGLA = { limit: 20, onlyFailed: true };
 
@@ -43,9 +45,10 @@ const COTIZAR_CARRITO_RE = /^\/api\/public\/store\/[^/]+\/carrito\/cotizar\/?$/;
 
 function esIntentoDeCupon(req: Request, path: string): boolean {
   if (req.method !== 'POST') return false;
-  if (CUPON_VALIDAR_RE.test(path)) return true;
+  if (CUPON_VALIDAR_RE.test(path) || GIFT_CARD_CONSULTAR_RE.test(path)) return true;
   if (!PEDIDO_TIENDA_RE.test(path) && !COTIZAR_CARRITO_RE.test(path)) return false;
-  const body = req.body as { cuponCodigo?: unknown; cuponCodigos?: unknown } | undefined;
+  const body = req.body as { cuponCodigo?: unknown; cuponCodigos?: unknown; giftCardCodigos?: unknown } | undefined;
+  if (Array.isArray(body?.giftCardCodigos) && body.giftCardCodigos.some((c) => typeof c === 'string' && c.trim().length > 0)) return true;
   const codigo = body?.cuponCodigo;
   if (typeof codigo === 'string' && codigo.trim().length > 0) return true;
   // Hasta dos cupones por pedido: con cualquiera, cuenta como intento.
@@ -225,7 +228,7 @@ export function authRateLimit() {
         message: esLibro
           ? 'Registraste varias hojas seguidas. Intenta nuevamente en unos minutos.'
           : esCupon
-            ? 'Probaste varios cupones seguidos. Intenta nuevamente en unos minutos.'
+            ? 'Probaste varios códigos seguidos. Intenta nuevamente en unos minutos.'
             : 'Demasiados intentos fallidos. Intenta nuevamente en unos minutos.',
         error: 'TooManyRequests',
       });

@@ -14,7 +14,14 @@
  * antes, un medio desconocido se sumaba al cajón y descuadraba la caja.
  */
 
-export type GrupoCaja = 'EFECTIVO' | 'YAPE' | 'PLIN' | 'TRANSFERENCIA' | 'TARJETA';
+export type GrupoCaja = 'EFECTIVO' | 'YAPE' | 'PLIN' | 'TRANSFERENCIA' | 'TARJETA' | 'GIFT_CARD';
+
+/**
+ * Lo pagado con gift card de la tienda (tienda/gift-cards). No es plata que
+ * entra hoy: entró cuando se vendió la tarjeta. Tiene su propio grupo para que
+ * no se sume al efectivo ni a lo que se espera en el cierre de caja.
+ */
+export const MEDIO_GIFT_CARD = 'GIFT CARD';
 
 export interface MedioPagoExtra {
   codigo: string;
@@ -63,6 +70,7 @@ export function grupoCajaDeMedio(medio?: string | null): GrupoCaja {
   if (m === 'PLIN') return 'PLIN';
   if (m === 'TRANSFERENCIA' || m === 'TRANSFER') return 'TRANSFERENCIA';
   if (m === 'TARJETA' || m === 'CARD') return 'TARJETA';
+  if (m === MEDIO_GIFT_CARD) return 'GIFT_CARD';
   const extra = MEDIOS_PAGO_EXTRA.find((x) => x.codigo === m);
   return extra ? extra.grupo : 'EFECTIVO';
 }

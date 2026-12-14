@@ -16,6 +16,8 @@ import { EnvioDespachoModule } from '../envio-despacho/envio-despacho.module';
 import { PedidoNotaVentaService } from './pedido-nota-venta.service';
 import { CuponesTiendaController } from './cupones/cupones-tienda.controller';
 import { CuponesTiendaService } from './cupones/cupones-tienda.service';
+import { GiftCardsTiendaController } from './gift-cards/gift-cards-tienda.controller';
+import { GiftCardsTiendaService } from './gift-cards/gift-cards-tienda.service';
 import { PromocionesTiendaController } from './promociones/promociones-tienda.controller';
 import { PromocionesTiendaService } from './promociones/promociones-tienda.service';
 import { RetencionPublicController } from './retencion/retencion-public.controller';
@@ -45,6 +47,7 @@ import { EnvioRetencionService } from './retencion/envio-retencion.service';
     TiendaPublicController,
     CuponesTiendaController,
     PromocionesTiendaController,
+    GiftCardsTiendaController,
     // Retención (tienda/retencion): cuenta del comprador, carritos abandonados, popup.
     RetencionPublicController,
     CarritosAbandonadosController,
@@ -54,6 +57,7 @@ import { EnvioRetencionService } from './retencion/envio-retencion.service';
     PedidoNotaVentaService,
     CuponesTiendaService,
     PromocionesTiendaService,
+    GiftCardsTiendaService,
     RolesGuard,
     EnvioRetencionService,
     CuentaClienteService,

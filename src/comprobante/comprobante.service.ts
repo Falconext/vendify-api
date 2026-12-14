@@ -1,7 +1,7 @@
 import { normalizarCanalVenta } from './canal-venta';
 import { esEnvioContraentrega } from '../envio-despacho/saldo-contraentrega';
 import type { DescuentoAutorizado } from '../usuarios/sin-descuentos.util';
-import { codigoMedioExtra } from '../common/utils/medios-pago';
+import { codigoMedioExtra, MEDIO_GIFT_CARD } from '../common/utils/medios-pago';
 import { ventanaTurnoAbierto } from '../caja/turno-abierto';
 import { resolverDespachoAgrupado, selectDespachoAgrupado } from '../envio-despacho/despacho-agrupado';
 import { num, round3 } from '../common/utils/stock';
@@ -6297,6 +6297,7 @@ export class ComprobanteService {
       'TRANSFERENCIA',
       'TARJETA',
       'MIXTO',
+      MEDIO_GIFT_CARD,
     ];
     // Izipay, Niubiz, Mercado Pago, BBVA QR: se guardan tal cual. Antes un medio
     // desconocido se reescribía a EFECTIVO y se sumaba al cajón.
@@ -6318,6 +6319,7 @@ export class ComprobanteService {
       'TRANSFERENCIA',
       'TARJETA',
       'MIXTO',
+      MEDIO_GIFT_CARD,
     ];
     const esCreditoPorTipo = (formaPagoTipo ?? '').toUpperCase() === 'CREDITO';
     const adelantoNormalizado = adelanto ? Math.max(Number(adelanto), 0) : 0;
@@ -7282,6 +7284,7 @@ export class ComprobanteService {
       'TRANSFERENCIA',
       'TARJETA',
       'MIXTO',
+      MEDIO_GIFT_CARD,
     ];
     // Izipay, Niubiz, Mercado Pago, BBVA QR: se guardan tal cual. Antes un medio
     // desconocido se reescribía a EFECTIVO y se sumaba al cajón.

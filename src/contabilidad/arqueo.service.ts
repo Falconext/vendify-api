@@ -1,6 +1,7 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { FORMAL_DE_NOTA_COBRADA } from '../caja/cobrado-en-la-nota';
+import { grupoCajaDeMedio } from '../common/utils/medios-pago';
 
 @Injectable()
 export class ArqueoService {
@@ -160,43 +161,18 @@ export class ArqueoService {
       PLIN: 0,
       TRANSFERENCIA: 0,
       TARJETA: 0,
+      GIFT_CARD: 0,
     };
-
-    // Sumar comprobantes informales COMPLETADOS (pagados al contado)
-    comprobantesInformales.forEach((comp) => {
-      const medio = comp.medioPago || 'EFECTIVO';
-      const monto = Number(comp.mtoImpVenta || 0);
-
-      if (mediosPago.hasOwnProperty(medio)) {
-        mediosPago[medio as keyof typeof mediosPago] += monto;
-      } else {
-        mediosPago.EFECTIVO += monto;
-      }
-    });
-
-    // Sumar comprobantes formales de contado
-    comprobantesFormales.forEach((comp) => {
-      const medio = comp.medioPago || 'EFECTIVO';
-      const monto = Number(comp.mtoImpVenta || 0);
-
-      if (mediosPago.hasOwnProperty(medio)) {
-        mediosPago[medio as keyof typeof mediosPago] += monto;
-      } else {
-        mediosPago.EFECTIVO += monto;
-      }
-    });
-
-    // Sumar SOLO pagos (no duplicar comprobantes ya contados)
-    pagos.forEach((pago) => {
-      const medio = pago.medioPago || 'EFECTIVO';
-      const monto = Number(pago.monto || 0);
-
-      if (mediosPago.hasOwnProperty(medio)) {
-        mediosPago[medio as keyof typeof mediosPago] += monto;
-      } else {
-        mediosPago.EFECTIVO += monto;
-      }
-    });
+    // Cada medio cae en su columna (Izipay → tarjeta, gift card aparte): un
+    // medio desconocido ya no se suma al efectivo.
+    const sumar = (medio: unknown, monto: unknown) => {
+      mediosPago[grupoCajaDeMedio(String(medio || 'EFECTIVO'))] += Number(monto || 0);
+    };
+    // Comprobantes informales COMPLETADOS (pagados al contado), formales de
+    // contado y SOLO los pagos (sin duplicar comprobantes ya contados).
+    comprobantesInformales.forEach((c) => sumar(c.medioPago, c.mtoImpVenta));
+    comprobantesFormales.forEach((c) => sumar(c.medioPago, c.mtoImpVenta));
+    pagos.forEach((p) => sumar(p.medioPago, p.monto));
 
     return mediosPago;
   }
@@ -250,6 +226,7 @@ export class ArqueoService {
         ingresosPorMedioPago.TRANSFERENCIA.toFixed(2),
       ),
       detalleTarjeta: Number(ingresosPorMedioPago.TARJETA.toFixed(2)),
+      detalleGiftCard: Number((ingresosPorMedioPago.GIFT_CARD ?? 0).toFixed(2)),
     };
   }
 

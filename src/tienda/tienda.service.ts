@@ -80,6 +80,8 @@ import { precioLineaTienda } from './precio-tienda';
 import { NOTA_CONVERTIDA } from '../comprobante/convertidos';
 import type { DisponibilidadCarritoDto } from './dto/disponibilidad-carrito.dto';
 import type { ValidarCuponTiendaDto } from './cupones/dto/cupon-tienda.dto';
+import { GiftCardNoValidaException, GiftCardsTiendaService } from './gift-cards/gift-cards-tienda.service';
+import { repartirGiftCards, sumaGiftCards } from './gift-cards/gift-card-tienda';
 import type { PromocionParaEvaluar } from './promociones/promocion-tienda';
 import {
   buscarDistritos,
@@ -100,6 +102,7 @@ import {
   MENSAJE_CUPON_NO_VALIDO,
   normalizarCodigoCupon,
   ordenarCupones,
+  redondear2,
 } from './cupones/cupon-tienda';
 import {
   CuponNoValidoException,
@@ -119,6 +122,7 @@ import {
   camposDisenoPermitidos,
   disenoSegunFunciones,
   funcionesDeEmpresa,
+  exigirFuncionPublica,
   funcionesDePlan,
   SELECT_FEATURES_PLAN,
 } from './funciones-tienda';
@@ -379,6 +383,15 @@ export class TiendaService {
       this.promocionesInstancia = new PromocionesTiendaService(this.prisma);
     }
     return this.promocionesInstancia;
+  }
+
+  // Gift cards (tienda/gift-cards), perezoso como los cupones.
+  private giftCardsInstancia?: GiftCardsTiendaService;
+  private get giftCards(): GiftCardsTiendaService {
+    if (!this.giftCardsInstancia) {
+      this.giftCardsInstancia = new GiftCardsTiendaService(this.prisma);
+    }
+    return this.giftCardsInstancia;
   }
 
   // ==================== STOCK DE LA TIENDA POR SEDE ====================
@@ -3049,11 +3062,32 @@ export class TiendaService {
       });
     }
     const igv = baseProductos - baseProductos / 1.18;
+
+    // Gift cards (tienda/gift-cards): son un medio de pago. Pagan parte o
+    // todo el pedido y la tarjeta, Mercado Pago o Yape cubren el resto. Se
+    // validan aquí y el saldo se descuenta justo antes de cobrar.
+    const codigosGift = dto.giftCardCodigos ?? [];
+    if (codigosGift.length && !funcionesDePlan(empresa.plan).giftCards) {
+      throw new GiftCardNoValidaException('Esta tienda no acepta gift cards.');
+    }
+    const giftCardsAplicadas = repartirGiftCards(
+      await this.giftCards.cargarParaPedido(empresa.id, codigosGift, ahora),
+      total,
+    );
+    const montoGiftCard = sumaGiftCards(giftCardsAplicadas);
+    const aCobrar = redondear2(Math.max(total - montoGiftCard, 0));
+    // Cubierto entero: no hay nada que cobrar por otro medio.
+    const medioPago = aCobrar <= 0 ? 'GIFT_CARD' : dto.medioPago;
+    if (medioPago === 'GIFT_CARD' && aCobrar > 0) {
+      throw new GiftCardNoValidaException('Tu gift card no cubre todo el pedido: elige cómo pagar el resto.');
+    }
+    // Lo pagado con gift card cuenta como pagado; el adelanto (o el cobro
+    // con tarjeta) es sobre lo que falta.
     const adelanto =
-      dto.medioPago === 'TARJETA'
-        ? total
-        : Math.max(Number(dto.adelanto ?? 0), 0);
-    const montoPagado = Math.min(adelanto, total);
+      medioPago === 'TARJETA'
+        ? aCobrar
+        : Math.min(Math.max(Number(dto.adelanto ?? 0), 0), aCobrar);
+    const montoPagado = Math.min(redondear2(montoGiftCard + adelanto), total);
     const saldoPendiente = Math.max(total - montoPagado, 0);
     const estadoEnvioInicial =
       tipoEntrega === 'ENVIO' ? 'POR_COORDINAR' : 'NO_APLICA';
@@ -3081,23 +3115,28 @@ export class TiendaService {
     // cobraría más de lo que el comprador vio (un precio que cambió con el
     // carrito abierto, una oferta que venció), no se cobra.
     if (
-      dto.medioPago === 'TARJETA' &&
+      medioPago === 'TARJETA' &&
       dto.total != null &&
       Number.isFinite(Number(dto.total)) &&
-      Math.round(total * 100) > Math.round(Number(dto.total) * 100)
+      Math.round(aCobrar * 100) > Math.round(Number(dto.total) * 100)
     ) {
       throw new BadRequestException(
-        `El total de tu pedido cambió a S/ ${total.toFixed(2)}. Revisa tu carrito antes de pagar.`,
+        `El total de tu pedido cambió a S/ ${aCobrar.toFixed(2)}. Revisa tu carrito antes de pagar.`,
       );
     }
 
-    let referenciaTarjeta: string | null = null;
-    if (dto.medioPago === 'TARJETA') {
-      if (!empresa.id) {
-        throw new BadRequestException(
-          'No se pudo identificar la empresa para cobro con tarjeta',
-        );
-      }
+    // El saldo se descuenta antes de cobrar: si otro pedido lo gastó mientras
+    // tanto, aquí se frena y no se cobra de menos. Si el cobro o el pedido
+    // fallan después, el saldo vuelve a la tarjeta.
+    const movimientosGift = await this.giftCards.canjear(empresa.id, giftCardsAplicadas, ahora);
+    const pedido = await (async () => {
+      let referenciaTarjeta: string | null = null;
+      if (medioPago === 'TARJETA') {
+        if (!empresa.id) {
+          throw new BadRequestException(
+            'No se pudo identificar la empresa para cobro con tarjeta',
+          );
+        }
       const culqiToken = (dto.culqiToken || '').trim();
       if (!culqiToken) {
         throw new BadRequestException('Falta el token de pago con tarjeta');
@@ -3128,7 +3167,7 @@ export class TiendaService {
       const charge = await this.crearCargoCulqi({
         token: culqiToken,
         email: emailPago,
-        amountInSoles: total,
+        amountInSoles: aCobrar,
         empresaNombre:
           empresaConPlan.nombreComercial ||
           empresaConPlan.razonSocial ||
@@ -3137,96 +3176,106 @@ export class TiendaService {
       });
 
       referenciaTarjeta = `culqi_charge:${charge.id}`;
-    }
+      }
 
-    // Crear pedido
-    const datosPedido: Prisma.PedidoTiendaUncheckedCreateInput = {
-      empresaId: empresa.id,
-      codigoSeguimiento,
-      clienteNombre: dto.clienteNombre,
-      clienteTelefono: dto.clienteTelefono,
-      clienteEmail: dto.clienteEmail,
-      clienteDireccion: dto.clienteDireccion,
-      clienteReferencia: dto.clienteReferencia,
-      ubigeoEnvio,
-      zonaEnvio: zonaEnvio?.nombre ?? null,
-      tipoEntrega,
-      costoEnvio,
-      subtotal,
-      igv,
-      total,
-      medioPago: dto.medioPago,
-      montoPagado,
-      saldoPendiente,
-      estadoEntrega: 'PENDIENTE',
-      estadoEnvio: estadoEnvioInicial,
-      agenciaEnvio: envioAgencia?.agenciaEnvio ?? agenciaEnvioInicial,
-      ...(envioAgencia
-        ? {
-            envioCourier: envioAgencia.envioCourier,
-            envioAgenciaId: envioAgencia.envioAgenciaId,
-            envioAgenciaNombre: envioAgencia.envioAgenciaNombre,
-            clienteDocumento: envioAgencia.clienteDocumento,
-          }
-        : {}),
-      vendedorNombre: 'Tienda online',
-      ...(opts.clienteTiendaId ? { clienteTiendaId: opts.clienteTiendaId } : {}),
-      sedeId: ctxStock.modo === 'TODAS' ? null : (ctxStock.sede?.id ?? null),
-      observaciones: dto.observaciones,
-      referenciaTransf: referenciaTarjeta || dto.referenciaTransf,
-      items: {
-        create: itemsData,
-      },
-      ...(cupones.length
-        ? {
-            cuponId: cupones[0].cuponId,
-            cuponCodigo: cupones.map((c) => c.codigo).join(' + '),
-            descuentoCupon,
-            cuponIds: cupones.map((c) => c.cuponId),
-            cuponesAplicados: cupones.map((c) => ({
-              cuponId: c.cuponId,
-              codigo: c.codigo,
-              tipo: c.tipo,
-              descuento: c.descuento,
-              envioGratis: c.envioGratis,
-            })),
-          }
-        : {}),
-      ...(descuentoPromociones > 0
-        ? {
-            descuentoPromociones,
-            promocionesAplicadas: desgloseParaPedido(
-              promosAplicadas,
-              itemsData.map((i) => i.productoId),
-            ),
-            promocionIds: promosAplicadas.map((a) => a.promocionId),
-          }
-        : {}),
-    };
-    const incluirItems = {
-      items: {
-        include: {
-          producto: {
-            select: {
-              descripcion: true,
-              imagenUrl: true,
+      // Crear pedido
+      const datosPedido: Prisma.PedidoTiendaUncheckedCreateInput = {
+        empresaId: empresa.id,
+        codigoSeguimiento,
+        clienteNombre: dto.clienteNombre,
+        clienteTelefono: dto.clienteTelefono,
+        clienteEmail: dto.clienteEmail,
+        clienteDireccion: dto.clienteDireccion,
+        clienteReferencia: dto.clienteReferencia,
+        ubigeoEnvio,
+        zonaEnvio: zonaEnvio?.nombre ?? null,
+        tipoEntrega,
+        costoEnvio,
+        subtotal,
+        igv,
+        total,
+        medioPago,
+        montoPagado,
+        saldoPendiente,
+        ...(montoGiftCard > 0 ? { montoGiftCard, giftCardsAplicadas: giftCardsAplicadas as unknown as Prisma.InputJsonValue } : {}),
+        estadoEntrega: 'PENDIENTE',
+        estadoEnvio: estadoEnvioInicial,
+        agenciaEnvio: envioAgencia?.agenciaEnvio ?? agenciaEnvioInicial,
+        ...(envioAgencia
+          ? {
+              envioCourier: envioAgencia.envioCourier,
+              envioAgenciaId: envioAgencia.envioAgenciaId,
+              envioAgenciaNombre: envioAgencia.envioAgenciaNombre,
+              clienteDocumento: envioAgencia.clienteDocumento,
+            }
+          : {}),
+        vendedorNombre: 'Tienda online',
+        ...(opts.clienteTiendaId ? { clienteTiendaId: opts.clienteTiendaId } : {}),
+        sedeId: ctxStock.modo === 'TODAS' ? null : (ctxStock.sede?.id ?? null),
+        observaciones: dto.observaciones,
+        referenciaTransf: referenciaTarjeta || dto.referenciaTransf,
+        items: {
+          create: itemsData,
+        },
+        ...(cupones.length
+          ? {
+              cuponId: cupones[0].cuponId,
+              cuponCodigo: cupones.map((c) => c.codigo).join(' + '),
+              descuentoCupon,
+              cuponIds: cupones.map((c) => c.cuponId),
+              cuponesAplicados: cupones.map((c) => ({
+                cuponId: c.cuponId,
+                codigo: c.codigo,
+                tipo: c.tipo,
+                descuento: c.descuento,
+                envioGratis: c.envioGratis,
+              })),
+            }
+          : {}),
+        ...(descuentoPromociones > 0
+          ? {
+              descuentoPromociones,
+              promocionesAplicadas: desgloseParaPedido(
+                promosAplicadas,
+                itemsData.map((i) => i.productoId),
+              ),
+              promocionIds: promosAplicadas.map((a) => a.promocionId),
+            }
+          : {}),
+      };
+      const incluirItems = {
+        items: {
+          include: {
+            producto: {
+              select: {
+                descripcion: true,
+                imagenUrl: true,
+              },
             },
           },
         },
-      },
-    } satisfies Prisma.PedidoTiendaInclude;
-    // Con cupón o con promos de usos limitados, el pedido entra en una
-    // transacción que bloquea esas filas y recuenta sus usos.
-    const promosConTope = descuentoPromociones > 0
-      ? promosAplicadas.filter((a) => cotizado.conTope.has(a.promocionId))
-      : [];
-    const pedido = cupones.length || promosConTope.length
-      ? await this.crearPedidoConDescuentos(empresa.id, datosPedido, incluirItems, cupones, promosConTope, {
-          celular: dto.clienteTelefono,
-          documento: dto.clienteDocumento,
-          yaCobrado: referenciaTarjeta != null,
-        })
-      : await this.prisma.pedidoTienda.create({ data: datosPedido, include: incluirItems });
+      } satisfies Prisma.PedidoTiendaInclude;
+      // Con cupón o con promos de usos limitados, el pedido entra en una
+      // transacción que bloquea esas filas y recuenta sus usos.
+      const promosConTope = descuentoPromociones > 0
+        ? promosAplicadas.filter((a) => cotizado.conTope.has(a.promocionId))
+        : [];
+      return cupones.length || promosConTope.length
+        ? await this.crearPedidoConDescuentos(empresa.id, datosPedido, incluirItems, cupones, promosConTope, {
+            celular: dto.clienteTelefono,
+            documento: dto.clienteDocumento,
+            yaCobrado: referenciaTarjeta != null,
+          })
+        : await this.prisma.pedidoTienda.create({ data: datosPedido, include: incluirItems });
+    })().catch(async (e) => {
+      await this.giftCards.deshacerCanje(giftCardsAplicadas).catch((err) =>
+        this.logger.error(`No se pudo devolver el saldo de gift card (empresa ${empresa.id}): ${err?.message ?? err}`),
+      );
+      throw e;
+    });
+    await this.giftCards.ligarAlPedido(movimientosGift, pedido.id).catch((err) =>
+      this.logger.error(`Canje de gift card sin ligar al pedido ${pedido.id}: ${err?.message ?? err}`),
+    );
 
     // Crear registro inicial en historial de estados
     await this.prisma.historialEstadoPedido.create({
@@ -3912,6 +3961,18 @@ export class TiendaService {
     return Math.round(montoSoles * 100);
   }
 
+  /** Empresa dueña de la tienda pública, por su slug. */
+  /** "Usar gift card" del checkout: saldo y vencimiento (o por qué no sirve). */
+  async consultarGiftCardPublico(slug: string, codigo: string) {
+    const empresa = await this.prisma.empresa.findUnique({
+      where: { slugTienda: slug },
+      select: { id: true, plan: { select: { tieneTienda: true, ...SELECT_FEATURES_PLAN } } },
+    });
+    if (!empresa?.plan?.tieneTienda) throw new NotFoundException('Tienda no encontrada');
+    exigirFuncionPublica(funcionesDePlan(empresa.plan), 'giftCards');
+    return this.giftCards.consultarPublico(empresa.id, codigo);
+  }
+
   async obtenerEmpresaIdPorSlug(slug: string): Promise<number> {
     const empresa = await this.prisma.empresa.findFirst({
       where: { slugTienda: slug },
@@ -4233,8 +4294,21 @@ export class TiendaService {
         },
       }),
     ] as const;
-    const [pedidoActualizado] = reactivaCupon || promosDelPedido.length
+    // Gift cards: cancelar devuelve a cada tarjeta lo que pagó; reactivar lo
+    // vuelve a cobrar (si ya no alcanza, no se reactiva).
+    const cancela = estadoAnterior !== 'CANCELADO' && estadoNuevo === 'CANCELADO';
+    const mueveGiftCards = Number(pedido.montoGiftCard ?? 0) > 0 && (cancela || reactiva);
+    const [pedidoActualizado] = reactivaCupon || promosDelPedido.length || mueveGiftCards
       ? await this.prisma.$transaction(async (tx) => {
+          if (mueveGiftCards && cancela) {
+            await this.giftCards.devolverDePedido(tx, pedidoId, dto.usuarioConfirma);
+          }
+          if (mueveGiftCards && reactiva) {
+            const sinSaldo = await this.giftCards.motivoParaReactivar(tx, pedido, dto.usuarioConfirma);
+            if (sinSaldo) {
+              throw new BadRequestException(`No se puede reactivar el pedido: ${sinSaldo}.`);
+            }
+          }
           let motivo: string | null = null;
           for (const cuponId of cuponesDelPedido) {
             motivo = await this.cupones.motivoParaReactivar(tx, empresaId, {
@@ -4789,6 +4863,7 @@ export class TiendaService {
         cuponCodigo: true,
         cupon: { select: { tipo: true } },
         descuentoPromociones: true,
+        montoGiftCard: true,
         promocionesAplicadas: true,
         numeroTracking: true,
         agenciaEnvio: true,

@@ -429,6 +429,7 @@ model Empresa {
   /// pedir delivery (sí recojo o agencia). false = fuera de zona paga el costo fijo.
   envioSoloZonas                Boolean                       @default(false)
   cuponesTienda                 CuponTienda[]
+  giftCardsTienda               GiftCardTienda[]
   promocionesTienda             PromocionTienda[]
   sireClientSecret        String?
   sireUsuarioSol          String?
@@ -1561,6 +1562,14 @@ model PedidoTienda {
   cuponIds         Int[] @default([])
   cuponesAplicados Json?
 
+  /// Gift cards (tienda/gift-cards): son un MEDIO DE PAGO, no un descuento.
+  /// `total` sigue siendo el de la venta (el comprobante sale por ese monto) y
+  /// `montoGiftCard` es la parte que pagaron las tarjetas: entra en
+  /// `montoPagado` y la tarjeta o Mercado Pago cobran solo el resto.
+  /// `giftCardsAplicadas` = [{ giftCardId, codigo (últimos 4), monto }].
+  montoGiftCard      Decimal @default(0) @db.Decimal(10, 2)
+  giftCardsAplicadas Json?
+
   /// Cuenta del comprador con la que se hizo el pedido (tienda/retencion).
   /// Null = invitado. "Mis pedidos" también muestra los pedidos con su
   /// celular o correo verificados, aunque se hayan hecho sin cuenta.
@@ -2272,6 +2281,8 @@ enum MedioPagoTienda {
   EFECTIVO
   TRANSFERENCIA
   TARJETA
+  /// Todo el pedido se pagó con gift cards (no queda nada por cobrar).
+  GIFT_CARD
 }
 
 enum TipoEntrega {
@@ -4259,4 +4270,58 @@ model ConfigRetencionTienda {
   /// Cupón que va en el recordatorio (opcional; debe estar activo y vigente).
   carritoCuponId        Int?
   actualizadoEn         DateTime @updatedAt
+}
+
+/// Gift card de la tienda (tienda/gift-cards). Saldo en soles que el
+/// comprador usa como medio de pago en el checkout, en una o varias compras.
+/// `saldo` es la foto actual; la historia está en MovimientoGiftCard.
+model GiftCardTienda {
+  id                  Int                  @id @default(autoincrement())
+  empresaId           Int
+  empresa             Empresa              @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  /// Normalizado: mayúsculas, sin guiones ni espacios. Único por empresa.
+  codigo              String
+  montoInicial        Decimal              @db.Decimal(10, 2)
+  saldo               Decimal              @db.Decimal(10, 2)
+  /// Vence a las 23:59:59.999 de Lima de ese día. Null = no vence.
+  fechaVence          DateTime?
+  activo              Boolean              @default(true)
+  destinatarioNombre  String?
+  destinatarioCelular String?
+  destinatarioEmail   String?
+  /// Mensaje para quien la recibe (va en el texto para enviarla).
+  mensaje             String?
+  notaInterna         String?
+  creadoPorId         Int?
+  creadoEn            DateTime             @default(now())
+  actualizadoEn       DateTime             @updatedAt
+  movimientos         MovimientoGiftCard[]
+
+  @@unique([empresaId, codigo])
+  @@index([empresaId, activo])
+}
+
+enum TipoMovimientoGiftCard {
+  EMISION
+  CANJE
+  DEVOLUCION
+  AJUSTE
+}
+
+/// Cada cambio de saldo. `monto` con signo: canje negativo, devolución y
+/// emisión positivos. La suma de los movimientos es el saldo.
+model MovimientoGiftCard {
+  id           Int                    @id @default(autoincrement())
+  giftCardId   Int
+  giftCard     GiftCardTienda         @relation(fields: [giftCardId], references: [id], onDelete: Cascade)
+  tipo         TipoMovimientoGiftCard
+  monto        Decimal                @db.Decimal(10, 2)
+  saldoDespues Decimal                @db.Decimal(10, 2)
+  pedidoId     Int?
+  usuarioId    Int?
+  nota         String?
+  creadoEn     DateTime               @default(now())
+
+  @@index([giftCardId])
+  @@index([pedidoId])
 }

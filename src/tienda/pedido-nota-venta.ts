@@ -7,6 +7,8 @@
  * `PedidoNotaVentaService` las aplica.
  */
 
+import { MEDIO_GIFT_CARD } from '../common/utils/medios-pago';
+
 export type MedioPagoNv = 'EFECTIVO' | 'YAPE' | 'PLIN' | 'TRANSFERENCIA' | 'TARJETA';
 export const MEDIOS_PAGO_NV: MedioPagoNv[] = ['EFECTIVO', 'YAPE', 'PLIN', 'TRANSFERENCIA', 'TARJETA'];
 
@@ -137,6 +139,28 @@ export function cobroDeNotaVenta(total: number, adelanto: number, medio: MedioPa
   if (a >= t - 0.009) return { formaPagoTipo: 'CONTADO', medioPago: medio, porCobrar: 0, adelanto: t };
   if (a > 0) return { formaPagoTipo: 'CREDITO', adelanto: a, medioPago: medio, porCobrar: r2(t - a) };
   return { formaPagoTipo: 'CREDITO', porCobrar: t, adelanto: 0 };
+}
+
+/**
+ * Pedido pagado en parte (o del todo) con gift card: la nota sale con el pago
+ * partido. `adelanto` es lo que se cobra ahora del resto, con `medio`. Nunca
+ * pasa de lo que falta. null si el pedido no usó gift card.
+ */
+export function pagoConGiftCard(total: number, montoGiftCard: number, adelanto: number, medio: MedioPagoNv) {
+  const t = r2(total);
+  const gift = Math.min(t, r2(Math.max(0, montoGiftCard)));
+  if (!(gift > 0)) return null;
+  const resto = Math.min(r2(t - gift), r2(Math.max(0, adelanto)));
+  const pagado = r2(gift + resto);
+  const splitPayments = [
+    { method: MEDIO_GIFT_CARD, amount: gift },
+    ...(resto > 0 ? [{ method: medio, amount: resto }] : []),
+  ];
+  const cobro =
+    pagado >= t - 0.009
+      ? ({ formaPagoTipo: 'CONTADO', medioPago: 'MIXTO', porCobrar: 0, adelanto: t } as const)
+      : ({ formaPagoTipo: 'CREDITO', medioPago: 'MIXTO', porCobrar: r2(t - pagado), adelanto: pagado } as const);
+  return { cobro, paymentDetails: { mode: 'MIXTO', splitPayments } };
 }
 
 /** Courier del despacho: el de la agencia elegida en el checkout o el que se le puso al pedido. */

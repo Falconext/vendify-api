@@ -7,6 +7,7 @@ import { MENSAJES_STOCK_TIENDA } from './stock-tienda';
 import {
   cobroDeNotaVenta,
   hoyLima,
+  pagoConGiftCard,
   lineasDeNotaVenta,
   MEDIOS_PAGO_NV,
   textoCuponDelPedido,
@@ -81,7 +82,12 @@ export class PedidoNotaVentaService {
     }
 
     const total = Number(pedido.total);
-    const cobro = cobroDeNotaVenta(total, adelanto, medio);
+    // Gift cards (tienda/gift-cards): esa parte ya está pagada. El adelanto que
+    // se registra aquí es sobre lo que falta, y la nota lleva el pago partido
+    // ("GIFT CARD" + el medio del resto) para que la caja no lo cuente como
+    // efectivo.
+    const pagoGiftCard = pagoConGiftCard(total, Number(pedido.montoGiftCard ?? 0), adelanto, medio);
+    const cobro = pagoGiftCard?.cobro ?? cobroDeNotaVenta(total, adelanto, medio);
     const clienteId = await this.clienteDelPedido(empresaId, pedido);
     const esEnvio = pedido.tipoEntrega === 'ENVIO';
     const doc = String(pedido.clienteDocumento ?? '').replace(/\D/g, '');
@@ -98,6 +104,7 @@ export class PedidoNotaVentaService {
         ...(cobro.formaPagoTipo === 'CREDITO' && cobro.adelanto > 0
           ? { adelanto: cobro.adelanto, medioPago: cobro.medioPago }
           : {}),
+        ...(pagoGiftCard ? { paymentDetails: pagoGiftCard.paymentDetails } : {}),
         ...(clienteId ? { clienteId } : { clienteName: 'CLIENTES VARIOS' }),
         observaciones: [
           `Pedido tienda: ${pedido.codigoSeguimiento}`,
@@ -111,6 +118,7 @@ export class PedidoNotaVentaService {
           // dicho de dónde salió.
           textoPromocionesDelPedido(pedido),
           textoCuponDelPedido(pedido),
+          pagoGiftCard ? `Pagado con gift card: S/ ${Number(pedido.montoGiftCard).toFixed(2)}` : '',
         ]
           .filter(Boolean)
           .join('\n'),

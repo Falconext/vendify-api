@@ -15,6 +15,7 @@ import { TiendaService } from './tienda.service';
 import { CrearPedidoDto } from './dto/crear-pedido.dto';
 import { DisponibilidadCarritoDto } from './dto/disponibilidad-carrito.dto';
 import { ValidarCuponTiendaDto } from './cupones/dto/cupon-tienda.dto';
+import { ConsultarGiftCardDto } from './gift-cards/dto/gift-card-tienda.dto';
 import { CotizarCarritoTiendaDto } from './promociones/dto/promocion-tienda.dto';
 import { ModificadoresService } from '../modificadores/modificadores.service';
 import { CuentaClienteService } from './retencion/cuenta-cliente.service';
@@ -252,6 +253,23 @@ export class TiendaPublicController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const r = await this.tiendaService.validarCuponPublico(slug, dto);
+    if (!r.valido) res.locals.cuponRechazado = true;
+    return r;
+  }
+
+  /**
+   * "Usar gift card" del checkout: saldo y vencimiento. Como el cupón,
+   * responde 200 aunque no sirva y el intento fallido cuenta para el límite
+   * por IP (rate-limit.middleware).
+   */
+  @Post(':slug/gift-card/consultar')
+  @HttpCode(200)
+  async consultarGiftCard(
+    @Param('slug') slug: string,
+    @Body() dto: ConsultarGiftCardDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const r = await this.tiendaService.consultarGiftCardPublico(slug, dto.codigo);
     if (!r.valido) res.locals.cuponRechazado = true;
     return r;
   }

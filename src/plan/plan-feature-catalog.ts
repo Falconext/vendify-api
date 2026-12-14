@@ -39,7 +39,8 @@ export type PlanFeatureKey =
   | 'tienePromocionesTienda'
   | 'tieneCuponesAvanzados'
   | 'tieneRetencionTienda'
-  | 'tienePortadaConfigurable';
+  | 'tienePortadaConfigurable'
+  | 'tieneGiftCardsTienda';
 
 
 export interface PlanFeatureCatalogItem {
@@ -275,6 +276,15 @@ export const PLAN_FEATURE_CATALOG: PlanFeatureCatalogItem[] = [
       'Pestaña Secciones del editor en vivo: reordenar y ocultar los bloques de la portada. Sin la función, la portada se ve en el orden de la plantilla.',
     group: 'tienda',
     icon: 'solar:widget-5-bold-duotone',
+    dependsOn: 'tieneTienda',
+  },
+  {
+    key: 'tieneGiftCardsTienda',
+    label: 'Gift cards',
+    description:
+      'Tarjetas de regalo con saldo: el negocio las emite y las envía por WhatsApp, y el comprador las usa como medio de pago en el checkout (en una o varias compras). Si el pedido se cancela, el saldo vuelve a la tarjeta.',
+    group: 'tienda',
+    icon: 'solar:gift-bold-duotone',
     dependsOn: 'tieneTienda',
   },
 ];

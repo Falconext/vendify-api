@@ -31,6 +31,7 @@ export const CLAVE_FUNCION_TIENDA = {
   cuponesAvanzados: 'tieneCuponesAvanzados',
   retencion: 'tieneRetencionTienda',
   portadaConfigurable: 'tienePortadaConfigurable',
+  giftCards: 'tieneGiftCardsTienda',
 } as const satisfies Record<string, PlanFeatureKey>;
 
 export type FuncionTienda = keyof typeof CLAVE_FUNCION_TIENDA;
@@ -41,6 +42,7 @@ const NOMBRE_FUNCION: Record<FuncionTienda, string> = {
   cuponesAvanzados: 'cupones avanzados (lotes, dos cupones por pedido y reportes)',
   retencion: 'retención de clientes (cuenta del comprador, carritos abandonados y popup de bienvenida)',
   portadaConfigurable: 'portada configurable',
+  giftCards: 'gift cards',
 };
 
 /** Mensaje del 403 del panel cuando el plan no trae la función. */
@@ -55,15 +57,17 @@ export const SIN_FUNCIONES: Readonly<FuncionesTienda> = Object.freeze({
   cuponesAvanzados: false,
   retencion: false,
   portadaConfigurable: false,
+  giftCards: false,
 });
 
-/** Las cuatro funciones del plan (sin plan, todas apagadas). */
+/** Las funciones del plan (sin plan, todas apagadas). */
 export function funcionesDePlan(plan: PlanConFeatures): FuncionesTienda {
   return {
     promociones: planTieneFeature(plan, CLAVE_FUNCION_TIENDA.promociones),
     cuponesAvanzados: planTieneFeature(plan, CLAVE_FUNCION_TIENDA.cuponesAvanzados),
     retencion: planTieneFeature(plan, CLAVE_FUNCION_TIENDA.retencion),
     portadaConfigurable: planTieneFeature(plan, CLAVE_FUNCION_TIENDA.portadaConfigurable),
+    giftCards: planTieneFeature(plan, CLAVE_FUNCION_TIENDA.giftCards),
   };
 }
 

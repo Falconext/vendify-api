@@ -54,6 +54,8 @@ export enum MedioPagoTienda {
   EFECTIVO = 'EFECTIVO',
   TRANSFERENCIA = 'TRANSFERENCIA',
   TARJETA = 'TARJETA',
+  /** Solo cuando las gift cards cubren todo el pedido. */
+  GIFT_CARD = 'GIFT_CARD',
 }
 
 export enum TipoEntrega {
@@ -192,4 +194,15 @@ export class CrearPedidoDto {
   @IsOptional()
   @Matches(/^\d{6}$/, { message: 'El distrito de entrega no es válido.' })
   ubigeoEnvio?: string;
+
+  /**
+   * Gift cards con las que paga (tienda/gift-cards): son un medio de pago, el
+   * servidor revalida el saldo y la tarjeta o Mercado Pago cobran el resto.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(3, { message: 'Puedes usar hasta 3 gift cards por pedido' })
+  @IsString({ each: true })
+  @MaxLength(40, { each: true })
+  giftCardCodigos?: string[];
 }

@@ -1234,6 +1234,7 @@ export class CajaService {
       PLIN: 0,
       TRANSFERENCIA: 0,
       TARJETA: 0,
+      GIFT_CARD: 0,
     };
 
     [...comprobantesInformales, ...comprobantesFormales].forEach((comp) => {
@@ -1265,8 +1266,10 @@ export class CajaService {
       mediosPago[medio as keyof typeof mediosPago] += monto;
     });
 
-    const totalIngresos = Object.values(mediosPago).reduce(
-      (sum, val) => sum + val,
+    // Lo pagado con gift card no entró hoy a la caja (entró al vender la
+    // tarjeta): se muestra aparte y no suma a lo esperado en el cierre.
+    const totalIngresos = Object.entries(mediosPago).reduce(
+      (sum, [medio, val]) => (medio === 'GIFT_CARD' ? sum : sum + val),
       0,
     );
 
