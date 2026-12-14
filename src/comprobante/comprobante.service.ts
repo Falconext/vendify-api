@@ -1709,17 +1709,28 @@ export class ComprobanteService {
       tipoAfectado && corr && Number(corr) > 0
         ? await this.prisma.comprobante.findFirst({
             where: { empresaId, tipoDoc: tipoAfectado, serie, correlativo: Number(corr) },
-            select: { estadoEnvioSunat: true, clienteId: true, mtoImpVenta: true },
+            select: {
+              estadoEnvioSunat: true,
+              clienteId: true,
+              mtoImpVenta: true,
+              detalles: { select: { tipAfeIgv: true } },
+            },
           })
         : null;
     const problemas = problemasNotaDebito({
+      motivoCodigo: motivo?.codigo ?? null,
       motivoTipo: motivo?.tipo ?? null,
       afectado: afectado
         ? {
             estadoEnvioSunat: String(afectado.estadoEnvioSunat),
             clienteId: afectado.clienteId,
             mtoImpVenta: Number(afectado.mtoImpVenta),
-            detalles: [],
+            detalles: afectado.detalles.map((d) => ({
+              productoId: null,
+              cantidad: 0,
+              mtoPrecioUnitario: 0,
+              tipAfeIgv: Number(d.tipAfeIgv),
+            })),
           }
         : null,
       clienteId,
@@ -5122,6 +5133,7 @@ export class ComprobanteService {
       tipoOperacionId,
       motivoId,
       montoDescuentoGlobal,
+      cuotas,
     } = input;
 
     // 1) Validaciones iniciales
@@ -5227,21 +5239,33 @@ export class ComprobanteService {
         detalles: { select: { productoId: true, cantidad: true } },
       },
     });
+    const cuotasNota13 =
+      motivoNota.codigo === '13'
+        ? (Array.isArray(cuotas) ? cuotas : []).map((c: any) => ({
+            monto: this.round2(Number(c?.monto) || 0),
+            fechaVencimiento: String(c?.fechaVencimiento || '').substring(0, 10),
+          }))
+        : undefined;
     const problemas = problemasNotaCredito({
       motivoCodigo: motivoNota.codigo,
       afectado: {
         estadoEnvioSunat: String(afectado.estadoEnvioSunat),
         clienteId: afectado.clienteId,
         mtoImpVenta: Number(afectado.mtoImpVenta),
+        tipoDoc: afectado.tipoDoc,
+        formaPagoTipo: afectado.formaPagoTipo,
         detalles: afectado.detalles.map((d) => ({
           productoId: d.productoId,
           cantidad: Number(d.cantidad),
           mtoPrecioUnitario: Number(d.mtoPrecioUnitario),
+          tipAfeIgv: Number(d.tipAfeIgv),
         })),
       },
       clienteId: finalClienteId,
       detalles: Array.isArray(detalles) ? detalles : [],
       montoDescuentoGlobal,
+      cuotas: cuotasNota13,
+      fechaEmision: String(fechaEmision || '').substring(0, 10),
       previas: previas.map((n) => ({
         motivoCodigo: n.motivo?.codigo ?? '',
         total: Number(n.mtoImpVenta),
@@ -5345,8 +5369,8 @@ export class ComprobanteService {
       totalIGV = this.round2(detalleFinal.reduce((sum, d) => sum + Number(d.igv), 0));
     }
 
-    // --- Motivo 04 = Descuento global
-    if (motivoNota.codigo === '04') {
+    // --- Motivo 04 = Descuento global / 10 = Otros conceptos (un monto suelto)
+    if (['04', '10'].includes(motivoNota.codigo)) {
       // Un documento sin líneas gravadas (Ley de Amazonía, exonerado,
       // inafecto) se descuenta sin IGV y con su propia afectación: antes la
       // nota salía gravada al 18% sobre una venta que nunca tuvo IGV.
@@ -5377,7 +5401,10 @@ export class ComprobanteService {
       detalleFinal.push({
         productoId: placeholder.id,
         unidad: 'NIU',
-        descripcion: placeholder.descripcion,
+        descripcion:
+          motivoNota.codigo === '10'
+            ? String(detalles?.[0]?.descripcion || '').trim() || 'Otros conceptos'
+            : placeholder.descripcion,
         cantidad: 1,
         mtoValorUnitario: baseFinal,
         mtoBaseIgv: baseFinal,
@@ -5393,11 +5420,12 @@ export class ComprobanteService {
       totalIGV = igvFinal;
     }
 
-    // --- Motivo 05 = Descuento por ítem
-    if (motivoNota.codigo === '05') {
+    // --- Motivo 05 = Descuento por ítem, 09 = Disminución en el valor y
+    // 11 = Ajustes de exportación: un monto por unidad sobre ítems vendidos.
+    if (['05', '09', '11'].includes(motivoNota.codigo)) {
       if (!Array.isArray(detalles) || detalles.length === 0) {
         throw new BadRequestException(
-          'Debe indicar al menos un ítem para descuento por ítem',
+          `Debe indicar al menos un ítem para "${motivoNota.descripcion}"`,
         );
       }
 
@@ -5446,11 +5474,12 @@ export class ComprobanteService {
       }
     }
 
-    // --- Motivo 07 = Devolución por ítem
-    if (motivoNota.codigo === '07') {
+    // --- Motivo 07 = Devolución por ítem / 08 = Bonificación: unidades al
+    // precio de venta. La bonificación no devuelve mercadería al stock.
+    if (['07', '08'].includes(motivoNota.codigo)) {
       if (!Array.isArray(detalles) || detalles.length === 0) {
         throw new BadRequestException(
-          'Debe indicar al menos un ítem para devolución por ítem',
+          `Debe indicar al menos un ítem para "${motivoNota.descripcion}"`,
         );
       }
 
@@ -5501,6 +5530,38 @@ export class ComprobanteService {
       totalIGV = this.round2(totalIgv);
     }
 
+    // --- Motivo 13 = Corrección del monto pendiente y/o de las fechas de pago
+    // de una factura a crédito. SUNAT la pide en 0 (3315) con el cronograma
+    // nuevo en cac:PaymentTerms; la línea va en 0 y solo identifica el ajuste.
+    if (motivoNota.codigo === '13') {
+      const orig = afectado.detalles[0];
+      detalleFinal.push({
+        productoId: orig?.productoId ?? null,
+        unidad: orig?.unidad || 'NIU',
+        descripcion: 'Corrección del monto pendiente y/o fechas de pago',
+        cantidad: 1,
+        mtoValorUnitario: 0,
+        mtoValorVenta: 0,
+        mtoBaseIgv: 0,
+        porcentajeIgv: Number(orig?.porcentajeIgv ?? 18),
+        igv: 0,
+        tipAfeIgv: orig?.tipAfeIgv ?? 10,
+        totalImpuestos: 0,
+        mtoPrecioUnitario: 0,
+      });
+      mtoOperGravadas = 0;
+      totalIGV = 0;
+    }
+
+    // Un motivo sin rama (p. ej. 12, IVAP, que no se maneja) no arma líneas:
+    // sin esta guarda la nota se creaba sin detalle, consumía el correlativo y
+    // SUNAT la rechazaba después.
+    if (detalleFinal.length === 0) {
+      throw new BadRequestException(
+        `El motivo ${motivoNota.codigo} - ${motivoNota.descripcion} no generó líneas para la nota de crédito. No se emitió nada.`,
+      );
+    }
+
     // 7) Totales por balde de operación, recalculados desde las líneas de la nota.
     //
     // Antes la cabecera arrancaba de los totales del comprobante afectado y solo se
@@ -5508,12 +5569,6 @@ export class ComprobanteService {
     // exoneradas, inafectas o de exportación quedaba con esos importes en cero: el
     // XML salía con la cabecera en 0 y las líneas con monto, y SUNAT no puede cuadrar
     // el documento. Las líneas son la única fuente fiable de los baldes.
-    if (detalleFinal.length === 0) {
-      throw new BadRequestException(
-        `El motivo ${motivoNota.codigo} - ${motivoNota.descripcion} no generó líneas para la nota de crédito. No se emitió nada.`,
-      );
-    }
-
     let baseGravada = 0;
     let baseExonerada = 0;
     let baseInafecta = 0;
@@ -5616,6 +5671,10 @@ export class ComprobanteService {
         valorVenta,
         mtoDescuentoGlobal:
           motivoNota.codigo === '04' ? montoDescuentoGlobal : undefined,
+        // Motivo 13: el cronograma nuevo viaja en la nota (PaymentTerms).
+        ...(motivoNota.codigo === '13'
+          ? { formaPagoTipo: 'Credito', cuotas: cuotasNota13 }
+          : {}),
         totalImpuestos: totalIGV,
         subTotal,
         mtoImpVenta,

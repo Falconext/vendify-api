@@ -1277,6 +1277,37 @@ export class EnviarSunatService {
         };
       }
 
+      // NC motivo 13: el cronograma nuevo de la factura a crédito. SUNAT pide
+      // FormaPago "Credito" con el monto pendiente (la suma de las cuotas) y una
+      // "CuotaNNN" por cuota (3257, 3249, 3251-3256); la nota va en 0 (3315).
+      if (comp.tipoDoc === '07' && comp.motivo?.codigo === '13') {
+        const cuotas13 = Array.isArray(comp.cuotas) ? (comp.cuotas as any[]) : [];
+        const montoPendiente = Number(
+          cuotas13.reduce((s, c) => s + Number(c?.monto || 0), 0).toFixed(2),
+        );
+        payload.documentBody['cac:PaymentTerms'] = [
+          {
+            'cbc:ID': { _text: 'FormaPago' },
+            'cbc:PaymentMeansID': { _text: 'Credito' },
+            'cbc:Amount': {
+              _attributes: { currencyID: comp.tipoMoneda },
+              _text: montoPendiente,
+            },
+          },
+          ...cuotas13.map((c: any, i: number) => ({
+            'cbc:ID': { _text: 'FormaPago' },
+            'cbc:PaymentMeansID': { _text: `Cuota${String(i + 1).padStart(3, '0')}` },
+            'cbc:Amount': {
+              _attributes: { currencyID: comp.tipoMoneda },
+              _text: Number(Number(c?.monto || 0).toFixed(2)),
+            },
+            'cbc:PaymentDueDate': {
+              _text: String(c?.fechaVencimiento || '').substring(0, 10),
+            },
+          })),
+        ];
+      }
+
       if (comp.tipoDoc === '07') {
         delete payload.documentBody['cbc:InvoiceTypeCode'];
         payload.documentBody['cbc:CreditNoteTypeCode'] = {
@@ -1548,6 +1579,8 @@ export class EnviarSunatService {
           'cac:Signature': cn['cac:Signature'],
           'cac:AccountingSupplierParty': cn['cac:AccountingSupplierParty'],
           'cac:AccountingCustomerParty': cn['cac:AccountingCustomerParty'],
+          // Solo la trae el motivo 13 (cronograma nuevo); va antes de AllowanceCharge.
+          'cac:PaymentTerms': cn['cac:PaymentTerms'],
           'cac:AllowanceCharge': cn['cac:AllowanceCharge'],
           'cac:TaxTotal': cn['cac:TaxTotal'],
           'cac:LegalMonetaryTotal': cn['cac:LegalMonetaryTotal'],
