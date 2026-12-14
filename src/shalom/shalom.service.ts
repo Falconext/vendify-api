@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { MENSAJE_SIN_GUIA_SHALOM, nroOrdenShalomValido } from './nro-orden-shalom';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   ShalomAgencia,
@@ -554,6 +555,11 @@ export class ShalomService {
     empresaId?: number,
     refresh = false,
   ): Promise<any> {
+    // Un N° de orden que no es de Shalom ("123") no se rastrea: Shalom
+    // respondía en inglés y el negocio no entendía qué pasaba.
+    if (!nroOrdenShalomValido(orderNumber)) {
+      throw new BadRequestException(MENSAJE_SIN_GUIA_SHALOM);
+    }
     const envio = await this.buscarEnvio(orderNumber, orderCode, empresaId);
 
     if (!refresh && envio?.shalomTrackingJson && envio.shalomSyncAt) {
@@ -1040,7 +1046,8 @@ export class ShalomService {
         'Este comprobante no tiene un despacho registrado.',
       );
     }
-    if (envio.nroOrden && envio.claveOrden && !dto.forzar) {
+    // Un N° de orden escrito a mano que no es de Shalom no cuenta como guía.
+    if (envio.nroOrden && nroOrdenShalomValido(envio.nroOrden) && envio.claveOrden && !dto.forzar) {
       throw new BadRequestException(
         `Este despacho ya tiene la guía ${envio.nroOrden} registrada.`,
       );

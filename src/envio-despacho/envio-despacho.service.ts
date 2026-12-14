@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
+import { errorNroOrdenShalom } from '../shalom/nro-orden-shalom';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateEnvioDespachoDto,
@@ -194,6 +195,8 @@ export class EnvioDespachoService {
       throw new BadRequestException(
         'Este comprobante ya tiene un seguimiento de despacho.',
       );
+    const errorOrden = errorNroOrdenShalom(dto.transportista, dto.nroOrden);
+    if (errorOrden) throw new BadRequestException(errorOrden);
     // Ya viaja en el paquete de otra nota: un segundo despacho sería un
     // segundo envío (y una segunda guía de courier) por la misma mercadería.
     const agrupada = await this.prisma.envioDespachoNota.findUnique({
@@ -372,6 +375,13 @@ export class EnvioDespachoService {
       throw new NotFoundException(
         'No existe seguimiento de despacho para este comprobante.',
       );
+
+    // Solo se valida el N° de orden que cambia: uno viejo mal escrito no debe
+    // impedir editar otra cosa del despacho.
+    if (dto.nroOrden !== undefined && String(dto.nroOrden ?? '').trim() !== String(envio.nroOrden ?? '').trim()) {
+      const errorOrden = errorNroOrdenShalom(dto.transportista ?? envio.transportista, dto.nroOrden);
+      if (errorOrden) throw new BadRequestException(errorOrden);
+    }
 
     let historial: any[] = Array.isArray(envio.historial)
       ? (envio.historial as any[])
