@@ -747,7 +747,10 @@ export class ShalomService {
     return {
       // El frontend usa esto para mostrar u ocultar toda la sección.
       habilitadoPorPlan: planPermiteShalomPro(empresa.plan),
-      conectada: Boolean(empresa.shalomInstanceId),
+      // Con Mathyu las guías salen solo con el correo y la contraseña.
+      conectada:
+        Boolean(empresa.shalomInstanceId) ||
+        Boolean(this.lat.mathyuCliente?.activo && this.credencialesPro(empresa)),
       instanceId: empresa.shalomInstanceId,
       nombre: empresa.shalomInstanceNombre,
       estado: empresa.shalomInstanceEstado,
@@ -808,29 +811,44 @@ export class ShalomService {
       `Empresa ${empresaId}`;
 
     try {
-      // Si la empresa YA tiene instancia, reconectar = volver a loguear esa misma.
-      // Crear otra consumiría un cupo del plan del proveedor (que los cuenta por
-      // key, no por empresa) y devolvería 403 "Has alcanzado el límite",
-      // marcando como ERROR una conexión que en realidad seguía sana.
+      // Las guías salen por Mathyu, que solo necesita el correo y la
+      // contraseña: se comprueban ahí. Si Mathyu las acepta, la instancia de
+      // .lat queda de respaldo y su falla ya no impide guardar la cuenta.
+      // Antes un login fallido en .lat (p. ej. al cambiar a la cuenta de otra
+      // persona) no guardaba nada y decía "La API key de Shalom no es válida"
+      // (Aroma 360 / Nexora, 25-11).
+      const validadaEnMathyu = await this.validarCuentaEnMathyu(username, password);
+
       let instanceId = empresa.shalomInstanceId ?? null;
-      if (!instanceId) {
-        const respuesta = await this.lat.crearInstancia({
-          name: nombre,
-          username,
-          password,
-        });
-        instanceId = this.extraerInstanceId(respuesta);
-      }
-      if (!instanceId) {
-        throw new BadRequestException(
-          'Shalom no devolvió el identificador de la instancia. Intenta de nuevo.',
+      try {
+        // Si la empresa YA tiene instancia, reconectar = volver a loguear esa misma.
+        // Crear otra consumiría un cupo del plan del proveedor (que los cuenta por
+        // key, no por empresa) y devolvería 403 "Has alcanzado el límite",
+        // marcando como ERROR una conexión que en realidad seguía sana.
+        if (!instanceId) {
+          const respuesta = await this.lat.crearInstancia({
+            name: nombre,
+            username,
+            password,
+          });
+          instanceId = this.extraerInstanceId(respuesta);
+        }
+        if (!instanceId) {
+          throw new BadRequestException(
+            'Shalom no devolvió el identificador de la instancia. Intenta de nuevo.',
+          );
+        }
+        // Crear la instancia NO abre la sesión: el proveedor la devuelve con
+        // isLoggedIn=false y username=null hasta que se llama /instances/login.
+        // Sin esto la empresa quedaba "Conectada" en el panel pero sin sesión real,
+        // y el primer intento de guía fallaba.
+        await this.lat.loginInstancia(instanceId, username, password);
+      } catch (errorLat: any) {
+        if (!validadaEnMathyu) throw errorLat;
+        this.logger.warn(
+          `Empresa ${empresaId}: .lat no abrió la cuenta Shalom Pro (${errorLat?.message}); queda conectada por Mathyu.`,
         );
       }
-      // Crear la instancia NO abre la sesión: el proveedor la devuelve con
-      // isLoggedIn=false y username=null hasta que se llama /instances/login.
-      // Sin esto la empresa quedaba "Conectada" en el panel pero sin sesión real,
-      // y el primer intento de guía fallaba.
-      await this.lat.loginInstancia(instanceId, username, password);
 
       await this.prisma.empresa.update({
         where: { id: empresaId },
@@ -866,6 +884,28 @@ export class ShalomService {
         })
         .catch(() => undefined);
       throw error;
+    }
+  }
+
+  /**
+   * Conecta la cuenta en Mathyu para comprobarla. true = aceptada; false =
+   * Mathyu apagado o caído (se sigue solo con .lat). Un rechazo del courier se
+   * le muestra al negocio tal cual: es su correo o su contraseña.
+   */
+  private async validarCuentaEnMathyu(email: string, password: string): Promise<boolean> {
+    const mathyu = this.lat.mathyuCliente;
+    if (!mathyu?.activo) return false;
+    try {
+      await mathyu.conectarCuentaShalom({ email, password });
+      return true;
+    } catch (e: any) {
+      if (e?.mathyuStatus != null && !e?.courierCaido) {
+        throw new BadRequestException(
+          'Shalom no aceptó ese correo y contraseña. Revisa que entren en pro.shalom.pe e intenta de nuevo.',
+        );
+      }
+      this.logger.warn(`Mathyu no respondió al conectar la cuenta Shalom Pro (${e?.message}); se intenta con .lat`);
+      return false;
     }
   }
 

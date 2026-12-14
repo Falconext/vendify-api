@@ -721,3 +721,51 @@ describe('rótulo: la clave de retiro solo si la empresa lo pide (24-10)', () =>
     expect((await armar(true, 'OLVA').datosRotulo(1, 2)).claveEnvio).toBeNull();
   });
 });
+
+describe('ShalomService · conectar la cuenta Shalom Pro con Mathyu', () => {
+  const empresa = {
+    id: 100,
+    nombreComercial: 'Nexora',
+    razonSocial: 'Nexora EIRL',
+    shalomEmail: 'antes@correo.com',
+    shalomPassword: 'vieja',
+    shalomInstanceId: 'inst-1',
+    plan: { nombre: 'CORPORATIVO', features: [{ featureKey: 'tieneShalomGuias', enabled: true }] },
+  };
+  const build = (mathyu: any) => {
+    const lat: any = {
+      mathyuCliente: mathyu,
+      crearInstancia: jest.fn(),
+      loginInstancia: jest.fn().mockRejectedValue(new BadRequestException('La API key de Shalom no es válida o no está configurada. Contacta al administrador.')),
+    };
+    const prisma: any = { empresa: { findUnique: jest.fn().mockResolvedValue(empresa), update: jest.fn().mockResolvedValue({}) } };
+    return { svc: new ShalomService(prisma, lat), lat, prisma };
+  };
+
+  it('guarda la cuenta nueva si Mathyu la acepta, aunque .lat falle', async () => {
+    const mathyu = { activo: true, conectarCuentaShalom: jest.fn().mockResolvedValue(undefined) };
+    const { svc, prisma } = build(mathyu);
+    await svc.conectarInstancia(100, { username: 'hermano@correo.com', password: 'nueva' } as any);
+    expect(mathyu.conectarCuentaShalom).toHaveBeenCalledWith({ email: 'hermano@correo.com', password: 'nueva' });
+    const data = prisma.empresa.update.mock.calls[0][0].data;
+    expect(data).toMatchObject({ shalomEmail: 'hermano@correo.com', shalomPassword: 'nueva', shalomInstanceEstado: 'CONECTADA' });
+  });
+
+  it('si Shalom rechaza el correo o la contraseña lo dice así, sin hablar de API key', async () => {
+    const err: any = new Error('Credenciales inválidas');
+    err.mathyuStatus = 401;
+    err.courierCaido = false;
+    const { svc, prisma, lat } = build({ activo: true, conectarCuentaShalom: jest.fn().mockRejectedValue(err) });
+    await expect(svc.conectarInstancia(100, { username: 'x@y.com', password: 'mal' } as any)).rejects.toThrow(/no aceptó ese correo y contraseña/);
+    expect(lat.loginInstancia).not.toHaveBeenCalled();
+    expect(prisma.empresa.update.mock.calls[0][0].data.shalomEmail).toBeUndefined();
+  });
+
+  it('con Mathyu caído sigue dependiendo de .lat como antes', async () => {
+    const err: any = new Error('Mathyu respondió 503');
+    err.mathyuStatus = 503;
+    err.courierCaido = true;
+    const { svc } = build({ activo: true, conectarCuentaShalom: jest.fn().mockRejectedValue(err) });
+    await expect(svc.conectarInstancia(100, { username: 'x@y.com', password: 'p' } as any)).rejects.toThrow(/API key/);
+  });
+});

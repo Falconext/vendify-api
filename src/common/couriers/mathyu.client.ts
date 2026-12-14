@@ -294,6 +294,14 @@ export class MathyuClient {
     return turno;
   }
 
+  /**
+   * Conecta la cuenta Shalom Pro en Mathyu sin hacer nada más: sirve para
+   * comprobar el correo y la contraseña al guardarlos en Configuración.
+   */
+  conectarCuentaShalom(creds: CredencialesPro): Promise<void> {
+    return this.conCuenta(creds, async () => undefined);
+  }
+
   /** Crea una guía real en la cuenta Shalom Pro del negocio. */
   crearGuiaShalom(creds: CredencialesPro, input: GuiaShalomInput): Promise<GuiaShalomCreada> {
     return this.conCuenta(creds, () =>
