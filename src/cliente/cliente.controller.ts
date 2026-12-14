@@ -26,6 +26,7 @@ import type { Response } from 'express';
 import { CreateClienteDto } from './dto/create-cliente.dto';
 import { ListClienteDto } from './dto/list-cliente.dto';
 import { UpdateClienteDto } from './dto/update-cliente.dto';
+import { CrearDireccionClienteDto } from './dto/direccion-cliente.dto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { excelUploadOptions } from '../common/utils/multer.config';
 import { Auditar } from '../auditoria/auditar.decorator';
@@ -139,6 +140,36 @@ export class ClienteController {
       };
     }
     return this.service.cargaMasiva(file.buffer, user.empresaId, persona);
+  }
+
+  // Por documento (la guía del celular busca al destinatario por DNI/RUC).
+  @Get('direcciones/por-documento/:nroDoc')
+  @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
+  direccionesPorDocumento(@Param('nroDoc') nroDoc: string, @User() user: any) {
+    return this.service.listarDireccionesPorDocumento(nroDoc, user.empresaId);
+  }
+
+  // Direcciones adicionales: la fiscal + otras guardadas (guía de remisión).
+  @Get(':id/direcciones')
+  @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
+  listarDirecciones(@Param('id', ParseIntPipe) id: number, @User() user: any) {
+    return this.service.listarDirecciones(id, user.empresaId);
+  }
+
+  @Post(':id/direcciones')
+  @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
+  agregarDireccion(@Param('id', ParseIntPipe) id: number, @User() user: any, @Body() dto: CrearDireccionClienteDto) {
+    return this.service.agregarDireccion(id, user.empresaId, dto);
+  }
+
+  @Delete(':id/direcciones/:direccionId')
+  @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
+  eliminarDireccion(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('direccionId', ParseIntPipe) direccionId: number,
+    @User() user: any,
+  ) {
+    return this.service.eliminarDireccion(id, user.empresaId, direccionId);
   }
 
   // Rutas con parámetros dinámicos al final

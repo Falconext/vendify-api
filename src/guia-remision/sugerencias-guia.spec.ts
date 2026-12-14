@@ -107,3 +107,25 @@ describe('Sugerencias de guías anteriores (GONBAQUI 16-11)', () => {
     });
   });
 });
+
+import { armarLlegadas } from './sugerencias-guia';
+
+describe('armarLlegadas', () => {
+  const g = (dir: string, ub: string, doc: string, cod = '') => ({
+    sedeId: 1, transportistaRuc: null, transportistaRazonSocial: null, transportistaMTC: null,
+    partidaDireccion: 'X', partidaUbigeo: '150101', partidaCodigoEstablecimiento: null,
+    llegadaDireccion: dir, llegadaUbigeo: ub, llegadaCodigoEstablecimiento: cod, destinatarioNumDoc: doc,
+  });
+  it('agrupa por dirección y ubigeo, junta los destinatarios y ordena por uso', () => {
+    const r = armarLlegadas([
+      g('Colegio Sr de los Milagros', '110201', '20111111111'),
+      g('Av. Lima 1', '150101', '40420741'),
+      g('COLEGIO  SR DE LOS MILAGROS', '110201', '20222222222'),
+      g('Sin ubigeo', '', '1'),
+    ] as any);
+    expect(r.map((x) => [x.direccion, x.veces, x.destinatarios])).toEqual([
+      ['Colegio Sr de los Milagros', 2, ['20111111111', '20222222222']],
+      ['Av. Lima 1', 1, ['40420741']],
+    ]);
+  });
+});

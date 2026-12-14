@@ -304,6 +304,68 @@ export class ClienteService {
     return cliente;
   }
 
+  // ─── Direcciones adicionales (22-11) ──────────────────────────────────────
+  // La principal es la fiscal (Cliente.direccion/ubigeo, la que da SUNAT); estas
+  // son otras (almacén, obra, sucursal) para la guía de remisión.
+
+  /** Principal + adicionales, en ese orden. */
+  async listarDirecciones(clienteId: number, empresaId: number) {
+    const cliente = await this.prisma.cliente.findFirst({
+      where: { id: clienteId, empresaId },
+      select: {
+        direccion: true,
+        ubigeo: true,
+        direccionesAdicionales: { orderBy: { id: 'asc' }, select: { id: true, etiqueta: true, direccion: true, ubigeo: true } },
+      },
+    });
+    if (!cliente) throw new NotFoundException('Cliente no encontrado');
+    const principal = String(cliente.direccion ?? '').trim()
+      ? [{ id: null, etiqueta: 'Fiscal (SUNAT)', direccion: cliente.direccion!, ubigeo: cliente.ubigeo ?? null, principal: true }]
+      : [];
+    return [...principal, ...cliente.direccionesAdicionales.map((d) => ({ ...d, principal: false }))];
+  }
+
+  /**
+   * Las mismas direcciones buscando el cliente por documento: la guía del
+   * celular identifica al destinatario por DNI/RUC, no por id. Sin cliente, [].
+   */
+  async listarDireccionesPorDocumento(nroDoc: string, empresaId: number) {
+    const doc = String(nroDoc ?? '').trim();
+    if (!doc) return [];
+    const cliente = await this.prisma.cliente.findFirst({
+      where: { empresaId, nroDoc: doc, estado: 'ACTIVO' },
+      orderBy: { id: 'asc' },
+      select: { id: true },
+    });
+    return cliente ? this.listarDirecciones(cliente.id, empresaId) : [];
+  }
+
+  async agregarDireccion(
+    clienteId: number,
+    empresaId: number,
+    dto: { etiqueta?: string; direccion: string; ubigeo?: string },
+  ) {
+    const cliente = await this.prisma.cliente.findFirst({ where: { id: clienteId, empresaId }, select: { id: true } });
+    if (!cliente) throw new NotFoundException('Cliente no encontrado');
+    const total = await this.prisma.clienteDireccion.count({ where: { clienteId } });
+    if (total >= 30) throw new BadRequestException('Este cliente ya tiene 30 direcciones guardadas.');
+    const repetida = await this.prisma.clienteDireccion.findFirst({
+      where: { clienteId, direccion: { equals: dto.direccion.trim(), mode: 'insensitive' }, ubigeo: dto.ubigeo ?? null },
+      select: { id: true },
+    });
+    if (repetida) throw new BadRequestException('Esa dirección ya está guardada.');
+    return this.prisma.clienteDireccion.create({
+      data: { clienteId, empresaId, etiqueta: dto.etiqueta ?? null, direccion: dto.direccion.trim(), ubigeo: dto.ubigeo ?? null },
+      select: { id: true, etiqueta: true, direccion: true, ubigeo: true },
+    });
+  }
+
+  async eliminarDireccion(clienteId: number, empresaId: number, direccionId: number) {
+    const r = await this.prisma.clienteDireccion.deleteMany({ where: { id: direccionId, clienteId, empresaId } });
+    if (!r.count) throw new NotFoundException('Dirección no encontrada');
+    return { ok: true };
+  }
+
   async actualizar(data: {
     id: number;
     empresaId: number;

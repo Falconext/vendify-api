@@ -941,6 +941,8 @@ model Cliente {
   productoReviews       ProductoReview[]
   detallesComosPaciente DetalleComprobante[] @relation("PacienteDetalle")
   vehiculos             Vehiculo[]
+  /// Otras direcciones (almacén, obra, sucursal…). La principal es `direccion`, la de SUNAT.
+  direccionesAdicionales ClienteDireccion[]
 
   // Lookup por documento en cada emisión de comprobante/compra (dedup de cliente/proveedor)
   @@index([empresaId, nroDoc])
@@ -3761,4 +3763,21 @@ model EquipoConocido {
   ultimoUso   DateTime @default(now())
 
   @@unique([usuarioId, huella])
+}
+
+/// Direcciones adicionales de un cliente o proveedor (22-11). La fiscal, la que
+/// da SUNAT, sigue en Cliente.direccion/ubigeo; estas se eligen como punto de
+/// llegada de la guía de remisión.
+model ClienteDireccion {
+  id        Int      @id @default(autoincrement())
+  clienteId Int
+  empresaId Int
+  etiqueta  String?
+  direccion String
+  ubigeo    String?
+  creadoEn  DateTime @default(now())
+  cliente   Cliente  @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+
+  @@index([clienteId])
+  @@index([empresaId])
 }

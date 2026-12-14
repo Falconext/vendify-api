@@ -14,6 +14,10 @@ type GuiaPrevia = {
   partidaDireccion: string;
   partidaUbigeo: string;
   partidaCodigoEstablecimiento: string | null;
+  llegadaDireccion?: string | null;
+  llegadaUbigeo?: string | null;
+  llegadaCodigoEstablecimiento?: string | null;
+  destinatarioNumDoc?: string | null;
   vehiculoPlaca?: string | null;
   vehiculoAutorizacion?: string | null;
   vehiculoNroAutorizacion?: string | null;
@@ -206,6 +210,49 @@ export function armarSugerencias(guias: GuiaPrevia[], sedeId?: number | null, fl
   return {
     transportistas: transportistas.slice(0, MAX),
     partidas: partidas.slice(0, MAX),
+    llegadas: armarLlegadas(guias),
     ...armarFlota(guias, flota),
   };
+}
+
+/**
+ * Puntos de llegada ya usados, para elegirlos en vez de escribirlos (pedido
+ * 22-11: el mismo destino, p. ej. "COLEGIO SR DE LOS MILAGROS", se repite).
+ * Cada uno lleva los documentos de los destinatarios que lo usaron: el
+ * formulario muestra primero los del destinatario elegido.
+ */
+export function armarLlegadas(guias: GuiaPrevia[]) {
+  const llegadas: {
+    direccion: string;
+    ubigeo: string;
+    codigoEstablecimiento: string;
+    destinatarios: string[];
+    veces: number;
+  }[] = [];
+  const vistas = new Map<string, (typeof llegadas)[number]>();
+  for (const g of guias) {
+    const direccion = texto(g.llegadaDireccion);
+    const ubigeo = texto(g.llegadaUbigeo);
+    if (!direccion || !/^\d{6}$/.test(ubigeo)) continue;
+    const doc = texto(g.destinatarioNumDoc);
+    const clave = `${ubigeo}|${normalizar(direccion)}`;
+    const previa = vistas.get(clave);
+    if (previa) {
+      previa.veces += 1;
+      if (doc && !previa.destinatarios.includes(doc)) previa.destinatarios.push(doc);
+      continue;
+    }
+    const l = {
+      direccion,
+      ubigeo,
+      codigoEstablecimiento: texto(g.llegadaCodigoEstablecimiento),
+      destinatarios: doc ? [doc] : [],
+      veces: 1,
+    };
+    vistas.set(clave, l);
+    llegadas.push(l);
+  }
+  // La más usada primero; a igual uso, la más reciente (las guías vienen de la más nueva).
+  llegadas.sort((a, b) => b.veces - a.veces);
+  return llegadas.slice(0, MAX);
 }
