@@ -40,6 +40,7 @@ import {
   motivoDelConcepto,
 } from '../producto/motivo-ajuste-stock';
 import { filtroPorCategoria } from '../producto/categorias-extra.util';
+import { exigirSinVariantes } from './modelo-con-variantes';
 import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
 import { normalizarCriterio } from '../finanzas/igv-ventas';
 import { ciudadConstancia } from '../common/utils/lugar-fecha-constancia';
@@ -707,6 +708,15 @@ export class KardexService {
     if (!producto) {
       throw new NotFoundException('Producto no encontrado');
     }
+
+    // Un ajuste sobre el modelo se perdería igual que un traslado: su stock
+    // es la suma de sus variantes y se recalcula con el próximo movimiento.
+    await exigirSinVariantes(
+      this.prisma,
+      empresaId,
+      [ajusteDto.productoId],
+      'ajustas',
+    );
 
     let cantidad: number;
     let nuevoStock: number;
@@ -1828,6 +1838,16 @@ export class KardexService {
       movSalida: MovimientoKardex;
       movIngreso: MovimientoKardex;
     }> = [];
+
+    // Se traslada la talla o el color, nunca el modelo: el stock del modelo se
+    // recalcula desde sus variantes y lo trasladado se perdía en la próxima
+    // venta (ver modelo-con-variantes.ts).
+    await exigirSinVariantes(
+      tx,
+      empresaId,
+      items.map((i) => i.productoId),
+      'trasladas',
+    );
 
     for (const item of items) {
       // 1. Obtener stock en sede origen
