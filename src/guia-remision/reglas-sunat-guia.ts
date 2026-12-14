@@ -55,6 +55,8 @@ const limpio = (v?: string | null) => String(v ?? '').trim();
  */
 const MOTIVOS_ADUANA = ['08', '09', '19'];
 const DOCS_ADUANA = ['50', '52'];
+/** Documentos con los que la GRE-T acepta "traslado total" (validador SUNAT). */
+const DOCS_TRASLADO_TOTAL_GRET = ['01', '03', '04', '12', '48', '50', '52'];
 
 const tieneDocAduana = (g: GuiaParaReglas) =>
   (Array.isArray(g.documentosRelacionados) ? (g.documentosRelacionados as any[]) : []).some(
@@ -73,8 +75,11 @@ function faltantesGuiaTransportista(g: GuiaParaReglas): string[] {
   } else if (g.pagadorFlete === 'SUBCONTRATADOR') {
     f.push('marcar "Transporte subcontratado": el flete solo lo paga un subcontratador si el traslado es subcontratado');
   }
-  if (g.trasladoTotal && !tieneDocAduana(g))
-    f.push('la DAM o la Declaración Simplificada en Documentos relacionados (marcaste "Traslado total")');
+  // En la GRE-T "traslado total" es llevar todo lo del documento relacionado
+  // (factura, boleta, liquidación, ticket, DAM o DS): sin él no hay de qué.
+  const docs = Array.isArray(g.documentosRelacionados) ? (g.documentosRelacionados as any[]) : [];
+  if (g.trasladoTotal && !docs.some((d) => DOCS_TRASLADO_TOTAL_GRET.includes(limpio(d?.tipo)) && limpio(d?.numero)))
+    f.push('el comprobante, la DAM o la DS en Documentos relacionados (marcaste "Traslado total")');
   return f;
 }
 

@@ -443,8 +443,8 @@ export class SunatGuiaService {
     const destinatarioNumDoc = greTRemitenteDistinto
       ? String(guia.destinatarioNumDoc || '').trim()
       : '';
-    // La empresa que subcontrata el traslado. Con pagador "Subcontratador" va
-    // también como quien paga el servicio (así sale en GRE-T aceptadas por SUNAT).
+    // La empresa que subcontrata el traslado. cac:OriginatorCustomerParty no va:
+    // SUNAT lo pide solo cuando paga un tercero (PagadorFlete_Tercero).
     const subcontratador =
       guia.transporteSubcontratado && String(guia.subcontratadorNumDoc || '').trim()
         ? this.buildPartyCac(
@@ -472,10 +472,6 @@ export class SunatGuiaService {
             guia.destinatarioRazonSocial,
           )
         : this.buildPartyCac('6', carrierRuc, carrierRazonSocial),
-      // Quien paga el servicio: solo cuando no es el remitente.
-      ...(subcontratador && guia.pagadorFlete === 'SUBCONTRATADOR'
-        ? { 'cac:OriginatorCustomerParty': subcontratador }
-        : {}),
       'cac:Shipment': {
         'cbc:ID': { _text: 'SUNAT_Envio' },
         'cbc:GrossWeightMeasure': {
@@ -839,6 +835,9 @@ export class SunatGuiaService {
   /**
    * Indicadores de la GRE-T. No llevan M1/L ni "datos del transportista" (son
    * de la guía de remitente) y suman subcontratación y pagador del flete.
+   * Los nombres salen del validador de SUNAT (ValidaExprRegGreTransportista):
+   * "Trasporte" sin n, y traslado total sin el "DAMoDS" de la GRE remitente.
+   * Con los nombres de la GRE remitente SUNAT rechaza con 3388.
    */
   private buildSpecialInstructionsTransportista(guia: any): Array<{ _text: string }> {
     const si: Array<{ _text: string }> = [];
@@ -849,9 +848,9 @@ export class SunatGuiaService {
     if (guia.retornoEnvasesVacios)
       si.push({ _text: 'SUNAT_Envio_IndicadorRetornoVehiculoEnvaseVacio' });
     if (guia.trasladoTotal)
-      si.push({ _text: 'SUNAT_Envio_IndicadorTrasladoTotalDAMoDS' });
+      si.push({ _text: 'SUNAT_Envio_IndicadorTrasladoTotal' });
     if (guia.transporteSubcontratado)
-      si.push({ _text: 'SUNAT_Envio_IndicadorTransporteSubcontratado' });
+      si.push({ _text: 'SUNAT_Envio_IndicadorTrasporteSubcontratado' });
     if (guia.pagadorFlete === 'SUBCONTRATADOR')
       si.push({ _text: 'SUNAT_Envio_IndicadorPagadorFlete_Subcontratador' });
     else if (guia.pagadorFlete === 'REMITENTE')

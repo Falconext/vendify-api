@@ -137,7 +137,27 @@ describe('faltantesGuiaSunat', () => {
   it('GRE-T: flete del subcontratador sin subcontratación y traslado total sin DAM', () => {
     const f = faltantesGuiaSunat({ tipoGuia: 'TRANSPORTISTA', pagadorFlete: 'SUBCONTRATADOR', trasladoTotal: true });
     expect(f.join()).toMatch(/Transporte subcontratado/);
-    expect(f.join()).toMatch(/DAM/);
+    expect(f.join()).toMatch(/el comprobante, la DAM o la DS/);
+    // Con la factura relacionada ya puede ir como traslado total.
+    expect(
+      faltantesGuiaSunat({
+        tipoGuia: 'TRANSPORTISTA',
+        trasladoTotal: true,
+        documentosRelacionados: [{ tipo: '01', numero: 'F001-1' }],
+      }),
+    ).toEqual([]);
+  });
+
+  it('GRE-T: traslado total usa el nombre de la GRE-T, no el DAMoDS del remitente', () => {
+    const xml = buildUblXml(
+      'DespatchAdvice',
+      (service as any).buildSunatDocument(
+        base({ tipoGuia: 'TRANSPORTISTA', modoTransporte: '02', trasladoTotal: true, ...conductor }),
+        '31',
+      ),
+    );
+    expect(xml).toContain('<cbc:SpecialInstructions>SUNAT_Envio_IndicadorTrasladoTotal</cbc:SpecialInstructions>');
+    expect(xml).not.toContain('DAMoDS');
   });
 });
 
@@ -197,10 +217,11 @@ describe('XML de la GRE remitente · indicadores', () => {
     );
     expect(xml).toContain('SUNAT_Envio_IndicadorTransbordoProgramado');
     expect(xml).toContain('SUNAT_Envio_IndicadorRetornoVehiculoVacio');
-    expect(xml).toContain('SUNAT_Envio_IndicadorTransporteSubcontratado');
+    expect(xml).toContain('SUNAT_Envio_IndicadorTrasporteSubcontratado');
     expect(xml).toContain('SUNAT_Envio_IndicadorPagadorFlete_Subcontratador');
     expect(xml).toMatch(/<cac:DeliveryCustomerParty><cac:Party><cac:PartyIdentification><cbc:ID schemeID="6">20100070970</);
-    expect(xml).toMatch(/<cac:OriginatorCustomerParty><cac:Party><cac:PartyIdentification><cbc:ID schemeID="6">20100039207</);
+    // Solo cuando paga un tercero.
+    expect(xml).not.toContain('<cac:OriginatorCustomerParty>');
     expect(xml).toMatch(/<cac:Consignment><cbc:ID>SUNAT_Envio<\/cbc:ID><cac:LogisticsOperatorParty><cac:PartyIdentification><cbc:ID schemeID="6">20100039207</);
     // Orden del esquema: indicadores y Consignment antes de ShipmentStage.
     expect(xml.indexOf('IndicadorTransbordo')).toBeLessThan(xml.indexOf('<cac:Consignment>'));
@@ -213,6 +234,7 @@ describe('XML de la GRE remitente · indicadores', () => {
       (service as any).buildSunatDocument(base({ tipoGuia: 'TRANSPORTISTA', modoTransporte: '02', ...conductor }), '31'),
     );
     expect(xml).not.toContain('Subcontratado');
+    expect(xml).not.toContain('PagadorFlete');
     expect(xml).not.toContain('<cac:OriginatorCustomerParty>');
     expect(xml).not.toContain('<cac:Consignment>');
   });
