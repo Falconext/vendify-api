@@ -523,6 +523,7 @@ const CAMPOS_TIENDA = [
 ] as const;
 
 const NOMBRES_CONFIG: Record<string, string> = {
+  creditoNotasSinVencimiento: 'notas al crédito sin fecha de vencimiento',
   nombreComercial: 'nombre comercial',
   direccion: 'dirección',
   yapeNumero: 'número de Yape',

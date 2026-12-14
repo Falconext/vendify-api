@@ -497,6 +497,7 @@ export class AuthService {
             boletaFormatoConfig: true,
             mostrarQrSunat: true,
             mostrarMarcaSistema: true,
+            creditoNotasSinVencimiento: true,
             // Usuario principal: el panel limita también a los demás admins.
             usuarioPrincipalId: true,
             mostrarUsuarioPdf: true,
@@ -739,6 +740,7 @@ export class AuthService {
             boletaFormatoConfig: true,
             mostrarQrSunat: true,
             mostrarMarcaSistema: true,
+            creditoNotasSinVencimiento: true,
             // Usuario principal: el panel limita también a los demás admins.
             usuarioPrincipalId: true,
             mostrarUsuarioPdf: true,

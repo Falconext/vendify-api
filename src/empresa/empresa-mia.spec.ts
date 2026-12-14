@@ -201,3 +201,12 @@ describe('empresaSinSecretos', () => {
     ).toBe(true);
   });
 });
+
+describe('Notas al crédito sin fecha de vencimiento (PF 10-12)', () => {
+  it('el administrador la prende', () => {
+    expect(camposDeMiEmpresa({ creditoNotasSinVencimiento: true }, 'ADMIN_EMPRESA')).toEqual({ creditoNotasSinVencimiento: true });
+  });
+  it('el asesor no la cambia', () => {
+    expect(() => camposDeMiEmpresa({ creditoNotasSinVencimiento: true }, 'USUARIO_EMPRESA')).toThrow(ForbiddenException);
+  });
+});

@@ -75,6 +75,7 @@ const CAMPOS_SOLO_ADMIN = [
   'requiereCajaParaEmitir',
   'cajaPrellenarMontosCierre',
   'posExigirCpeMedioPago',
+  'creditoNotasSinVencimiento',
   'mediosPagoExtra',
   'offlineHabilitado',
   'mayoristaMezclaActivo',
