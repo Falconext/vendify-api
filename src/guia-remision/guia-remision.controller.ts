@@ -144,6 +144,12 @@ export class GuiaRemisionController {
     return this.guiaRemisionService.remove(id, empresaId, sedeId, req.user.id);
   }
 
+  /** Dar de baja con motivo (retorno, error…): el stock que movió la guía vuelve. */
+  @Post(':id/baja')
+  darDeBaja(@Param('id', ParseIntPipe) id: number, @Body() body: { motivo?: string }, @Request() req) {
+    return this.guiaRemisionService.darDeBaja(id, body?.motivo, req.user.empresaId, req.user.sedeId, req.user.id);
+  }
+
   @Post(':id/enviar-sunat')
   enviarSunat(@Param('id', ParseIntPipe) id: number, @Request() req) {
     const empresaId = req.user.empresaId;

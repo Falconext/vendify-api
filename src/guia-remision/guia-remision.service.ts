@@ -22,6 +22,8 @@ import { PdfGeneratorService } from '../comprobante/pdf-generator.service';
 import { generarQrGreDataUrl } from './qr-guia.util';
 import * as XLSX from 'xlsx';
 import { KardexService } from '../kardex/kardex.service';
+import { ComprobanteService } from '../comprobante/comprobante.service';
+import { debeDescontarDesdeOrigen, motivoDeBaja } from './stock-desde-nota';
 import { bultosSugeridos, pesoSugeridoKg } from './peso-desde-items';
 import { armarSugerencias } from './sugerencias-guia';
 import {
@@ -43,6 +45,7 @@ export class GuiaRemisionService {
     private sunatGuiaService: SunatGuiaService,
     private pdfGeneratorService: PdfGeneratorService,
     private kardexService: KardexService,
+    private comprobanteService: ComprobanteService,
   ) {}
 
   async create(
@@ -52,7 +55,18 @@ export class GuiaRemisionService {
     sedeId?: number,
   ) {
     const guia = await this.crearGuia(createDto, empresaId, usuarioId, sedeId);
-    if (!esTrasladoEntreSedes(guia)) return guia;
+    if (!esTrasladoEntreSedes(guia)) {
+      // Desde una nota de pedido que no descontó: el stock sale con la guía. Si
+      // no alcanza, la guía no queda creada (igual que el traslado).
+      try {
+        const descontado = await this.descontarDesdeOrigen(guia as any, empresaId, usuarioId);
+        return descontado ? { ...guia, stockDescontado: true } : guia;
+      } catch (e) {
+        await this.prisma.detalleGuiaRemision.deleteMany({ where: { guiaRemisionId: guia.id } }).catch(() => undefined);
+        await this.prisma.guiaRemision.delete({ where: { id: guia.id } }).catch(() => undefined);
+        throw e;
+      }
+    }
     // La guía y el traslado van juntos: si el stock no se puede mover (otro
     // usuario vendió lo último mientras tanto), la guía no queda creada.
     try {
@@ -239,6 +253,113 @@ export class GuiaRemisionService {
    * y distintas, destino permitido para el usuario, ítems del catálogo, sin
    * productos padre (el stock vive en cada talla/color) y stock suficiente.
    */
+  /** Origen de la guía, solo si es de esta empresa (el id llega del cliente). */
+  private async origenDeGuia(comprobanteOrigenId: number | null | undefined, empresaId: number) {
+    if (!comprobanteOrigenId) return null;
+    return this.prisma.comprobante.findFirst({
+      where: { id: Number(comprobanteOrigenId), empresaId },
+      select: { id: true, tipoDoc: true, serie: true, correlativo: true, sedeId: true, estadoEnvioSunat: true },
+    });
+  }
+
+  /**
+   * Guía desde una nota de pedido que no descontó (PUNTO FERRETERO 19-11): el
+   * stock sale con la guía, a nombre de la nota, y así la boleta o factura que
+   * se le haga después ya no lo descuenta otra vez. Devuelve si descontó.
+   */
+  private async descontarDesdeOrigen(
+    guia: { id: number; serie: string; correlativo: number; sedeId?: number | null; comprobanteOrigenId?: number | null; stockDescontado?: boolean; bajaEn?: Date | null; detalles?: any[] },
+    empresaId: number,
+    usuarioId?: number,
+  ): Promise<boolean> {
+    if (guia.stockDescontado || guia.bajaEn) return false;
+    const origen = await this.origenDeGuia(guia.comprobanteOrigenId, empresaId);
+    if (!origen) return false;
+    const fuera = await this.comprobanteService.stockFueraDeNota(origen.id, empresaId);
+    if (!debeDescontarDesdeOrigen(origen, fuera)) return false;
+    const detalles = guia.detalles ?? (await this.prisma.detalleGuiaRemision.findMany({ where: { guiaRemisionId: guia.id } }));
+    await this.comprobanteService.descontarStockPorGuia({
+      notaId: origen.id,
+      empresaId,
+      sedeId: origen.sedeId ?? guia.sedeId ?? undefined,
+      usuarioId,
+      detalles,
+      concepto: `Guía de remisión ${guia.serie}-${guia.correlativo} (${origen.serie}-${origen.correlativo})`,
+    });
+    await this.prisma.guiaRemision.update({ where: { id: guia.id }, data: { stockDescontado: true } });
+    return true;
+  }
+
+  /** Devuelve lo que la guía descontó a nombre de su nota de pedido. */
+  private async devolverDesdeOrigen(
+    guia: { id: number; serie: string; correlativo: number; comprobanteOrigenId?: number | null; stockDescontado?: boolean },
+    detalles: any[],
+    empresaId: number,
+    usuarioId: number | undefined,
+    concepto: string,
+  ) {
+    if (!guia.stockDescontado || !guia.comprobanteOrigenId) return;
+    await this.comprobanteService.devolverStockPorGuia({
+      notaId: Number(guia.comprobanteOrigenId),
+      empresaId,
+      usuarioId,
+      detalles,
+      concepto,
+    });
+  }
+
+  /**
+   * Dar de baja una guía (retorno, error, cliente no recibió): queda anotada en
+   * Krezka con su motivo y el stock que movió vuelve. SUNAT no anula una guía
+   * aceptada, así que ante SUNAT no cambia.
+   */
+  async darDeBaja(id: number, motivo: unknown, empresaId: number, sedeId?: number, usuarioId?: number) {
+    const texto = motivoDeBaja(motivo);
+    const guia = await this.findOne(id, empresaId, sedeId);
+    if ((guia as any).bajaEn) {
+      throw new BadRequestException('Esta guía ya está dada de baja.');
+    }
+    const quien = usuarioId ?? (guia as any).usuarioId;
+    const numero = `${guia.serie}-${guia.correlativo}`;
+    if ((guia as any).stockTrasladado) {
+      await this.prisma.$transaction(async (tx) => {
+        await this.moverStockDeGuia(tx, guia as any, empresaId, quien, { revertir: true });
+      });
+    }
+    await this.devolverDesdeOrigen(guia as any, (guia as any).detalles ?? [], empresaId, quien,
+      `Baja de guía ${numero}: ${texto}`);
+    // La nota ya se facturó: el stock vuelve con la baja, pero la boleta sigue
+    // vigente; si la mercadería regresó, falta la nota de crédito por el dinero.
+    const facturada = (guia as any).stockDescontado && (guia as any).comprobanteOrigenId
+      ? await this.prisma.comprobante.findFirst({
+          where: {
+            empresaId,
+            comprobanteOrigenId: Number((guia as any).comprobanteOrigenId),
+            tipoDoc: { in: ['01', '03'] },
+            estadoEnvioSunat: { not: 'ANULADO' },
+          },
+          select: { serie: true, correlativo: true },
+        })
+      : null;
+    const actualizada = await this.prisma.guiaRemision.update({
+      where: { id },
+      data: {
+        bajaEn: new Date(),
+        bajaMotivo: texto,
+        bajaUsuarioId: usuarioId ?? null,
+        stockDescontado: false,
+        stockTrasladado: false,
+      },
+      include: { detalles: { include: { producto: true } }, empresa: true, cliente: true },
+    });
+    return {
+      ...actualizada,
+      aviso: facturada
+        ? `El pedido ya se facturó en ${facturada.serie}-${facturada.correlativo}. Si la mercadería volvió, emite también la nota de crédito.`
+        : null,
+    };
+  }
+
   private async validarTrasladoDeGuia(
     g: { sedeOrigenId?: number | null; sedeDestinoId?: number | null },
     detalles: DetalleTrasladable[],
@@ -542,6 +663,9 @@ export class GuiaRemisionService {
     usuarioId?: number,
   ) {
     const guia = await this.findOne(id, empresaId, sedeId);
+    if ((guia as any).bajaEn) {
+      throw new ForbiddenException('Esta guía está dada de baja: ya no se puede editar.');
+    }
 
     // No permitir actualizar si ya fue aceptada/emitida
     const estadosNoEditables = ['ACEPTADO', 'EMITIDO'];
@@ -677,7 +801,25 @@ export class GuiaRemisionService {
       });
     });
 
-    return guiaActualizada;
+    // Stock descontado a nombre de la nota de pedido: si cambiaron los bienes,
+    // vuelve lo de antes y sale lo nuevo. Si recién se vinculó la nota, sale ahora.
+    const quien = usuarioId ?? (guia as any).usuarioId;
+    const firma = (ds: any[]) =>
+      JSON.stringify((ds ?? []).map((d) => [d.productoId ?? null, Number(d.cantidad)]).sort());
+    let final: any = guiaActualizada;
+    if ((guia as any).stockDescontado) {
+      const cambioOrigen = Number((guia as any).comprobanteOrigenId) !== Number(final.comprobanteOrigenId);
+      if (cambioOrigen || firma((guia as any).detalles) !== firma(final.detalles)) {
+        await this.devolverDesdeOrigen(guia as any, (guia as any).detalles ?? [], empresaId, quien,
+          `Guía ${guia.serie}-${guia.correlativo} editada`);
+        await this.prisma.guiaRemision.update({ where: { id }, data: { stockDescontado: false } });
+        final = { ...final, stockDescontado: false };
+      }
+    }
+    if (!final.stockDescontado && !esTrasladoEntreSedes(final)) {
+      if (await this.descontarDesdeOrigen(final, empresaId, quien)) final = { ...final, stockDescontado: true };
+    }
+    return final;
   }
 
   async syncEstadoSunat(
@@ -737,12 +879,17 @@ export class GuiaRemisionService {
       }
       await tx.guiaRemision.delete({ where: { id } });
     });
+    await this.devolverDesdeOrigen(guia as any, (guia as any).detalles ?? [], empresaId,
+      usuarioId ?? (guia as any).usuarioId, `Guía ${guia.serie}-${guia.correlativo} eliminada`);
 
     return { message: 'Guía de remisión eliminada correctamente' };
   }
 
   async enviarSunat(id: number, empresaId: number, sedeId?: number) {
     const guia = await this.findOne(id, empresaId, sedeId);
+    if ((guia as any).bajaEn) {
+      throw new BadRequestException('Esta guía está dada de baja: no se envía a SUNAT.');
+    }
 
     // Obtener credenciales QPSE de la empresa
     const empresa = (await (this.prisma.empresa as any).findUnique({

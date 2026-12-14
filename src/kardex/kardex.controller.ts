@@ -25,6 +25,7 @@ import {
   AjusteInventarioDto,
   AjusteMasivoDto,
 } from './dto/ajuste-inventario.dto';
+import { exigirPuedeEditarStock } from '../common/utils/restricciones-vendedor';
 import { TrasladoKardexDto } from './dto/traslado-kardex.dto';
 import { Auditar } from '../auditoria/auditar.decorator';
 import { AUD } from '../auditoria/reglas';
@@ -87,6 +88,7 @@ export class KardexController {
     @Body(ValidationPipe) ajusteDto: AjusteInventarioDto,
     @Request() req,
   ) {
+    exigirPuedeEditarStock(req.user);
     const empresaId = req.user.empresaId;
     const usuarioId = req.user.id;
 
@@ -111,6 +113,7 @@ export class KardexController {
     @Body(ValidationPipe) ajusteMasivoDto: AjusteMasivoDto,
     @Request() req,
   ) {
+    exigirPuedeEditarStock(req.user);
     const empresaId = req.user.empresaId;
     const usuarioId = req.user.id;
 
@@ -134,6 +137,7 @@ export class KardexController {
     @Body(ValidationPipe) trasladoDto: TrasladoKardexDto,
     @Request() req,
   ) {
+    exigirPuedeEditarStock(req.user);
     const empresaId = req.user.empresaId;
     const usuarioId = req.user.id;
 

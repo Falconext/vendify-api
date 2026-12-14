@@ -89,6 +89,7 @@ export class VerificarPendientesSunatService {
         where: {
           estadoSunat: 'FALLIDO_ENVIO',
           sunatNextRetryAt: { lte: new Date() },
+          bajaEn: null, // dada de baja en el sistema: no se reintenta
         },
         take: 10,
         orderBy: { sunatNextRetryAt: 'asc' },

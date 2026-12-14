@@ -45,6 +45,7 @@ import { KardexService } from '../kardex/kardex.service';
 import { parseFechaSoloDia } from '../common/utils/fecha';
 import { Auditar } from '../auditoria/auditar.decorator';
 import { AUD } from '../auditoria/reglas';
+import { sinCambiosDeStock } from '../common/utils/restricciones-vendedor';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @UseInterceptors(SoloFotosInterceptor)
@@ -71,6 +72,7 @@ export class ProductoController {
     @User() user: any,
     @Res({ passthrough: true }) res: Response,
   ) {
+    sinCambiosDeStock(user, dto as any);
     const producto = await this.service.crear(
       dto,
       user.empresaId,
@@ -1028,6 +1030,7 @@ export class ProductoController {
     @Body() dto: AsignarProductoSedeDto,
     @Res({ passthrough: true }) res: Response,
   ) {
+    sinCambiosDeStock(user, dto as any);
     const producto = await this.service.asignarProductoASede(
       user.empresaId,
       id,
@@ -1236,6 +1239,7 @@ export class ProductoController {
     @Body() body: Omit<UpdateProductoDto, 'id' | 'empresaId'>,
     @Res({ passthrough: true }) res: Response,
   ) {
+    sinCambiosDeStock(user, body as any);
     const actualizado = await this.service.actualizar(
       {
         id,

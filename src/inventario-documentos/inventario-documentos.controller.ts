@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, Get, Param, ParseIntPipe, Post, 
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { ModuleAccessGuard } from '../common/guards/module-access.guard';
 import { RequiresModule } from '../common/decorators/module.decorator';
+import { exigirPuedeEditarStock } from '../common/utils/restricciones-vendedor';
 import { InventarioDocumentosService } from './inventario-documentos.service';
 
 /**
@@ -35,6 +36,7 @@ export class InventarioDocumentosController {
 
   @Post()
   crear(@Body() body: any, @Request() req) {
+    exigirPuedeEditarStock(req.user);
     if (!req.user.sedeId) throw new BadRequestException('Elige una sede antes de mover mercadería.');
     return this.service.crear(this.empresaDe(req), req.user.id, req.user.sedeId, body);
   }

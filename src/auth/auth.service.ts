@@ -423,6 +423,8 @@ export class AuthService {
         sinFechaRetroactiva: true,
         soloImagenesProductos: true,
         sedeId: true,
+        soloNotasPedido: true,
+        inventarioSoloLectura: true,
         sedesAsignadas: {
           select: {
             puedeVender: true,

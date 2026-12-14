@@ -547,6 +547,10 @@ model Usuario {
   sinPanelesDespacho              Boolean                 @default(false)
   sinFechaRetroactiva             Boolean                 @default(false)
   soloImagenesProductos           Boolean                 @default(false)
+  // La vendedora solo emite notas de pedido y ve el inventario sin poder
+  // tocar el stock (ajustes, traslados, entradas/salidas).
+  soloNotasPedido                 Boolean                 @default(false)
+  inventarioSoloLectura           Boolean                 @default(false)
   actasInspeccion                 ActaInspeccion[]
   listasPrecio                    ListaPrecioUsuario[]
   reglasComision                  ReglaComision[]
@@ -2720,9 +2724,21 @@ model GuiaRemision {
   sedeOrigenId    Int?
   sedeDestinoId   Int?
   stockTrasladado Boolean @default(false)
+  // Documento del que sale la guía (factura, boleta, nota de pedido/venta).
+  // Desde una nota de pedido que no descontó, la guía descuenta el stock a
+  // nombre de la nota (stockDescontado): así la boleta posterior ya no lo
+  // vuelve a descontar (PUNTO FERRETERO 19-11).
+  comprobanteOrigenId Int?
+  stockDescontado     Boolean   @default(false)
+  // Baja en Krezka (retorno, error…). SUNAT no anula una guía aceptada: queda
+  // dada de baja aquí y el stock que movió vuelve.
+  bajaEn              DateTime?
+  bajaMotivo          String?
+  bajaUsuarioId       Int?
 
   @@unique([empresaId, serie, correlativo])
   @@index([empresaId, fechaEmision])
+  @@index([comprobanteOrigenId])
   @@index([estadoSunat])
 }
 

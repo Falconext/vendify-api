@@ -28,6 +28,8 @@ import {
   ResultadoOperacionSync,
   SyncOperacionesDto,
 } from './dto/sync-movil.dto';
+import { exigirTipoDocPermitido } from '../common/utils/restricciones-vendedor';
+import { aplicarPermisoDescontarStock } from '../comprobante/descontar-stock-np';
 
 /** Tolerancia para el reloj del teléfono: fuera de ±15 días se usa la hora del servidor. */
 const MAX_DESFASE_MS = 15 * 24 * 60 * 60 * 1000;
@@ -239,6 +241,9 @@ export class OperacionesMovilService {
             'Los comprobantes electrónicos no se sincronizan en esta versión (Fase 2).',
           );
         }
+        // Mismas reglas de la vendedora que en el panel (restricciones-vendedor).
+        exigirTipoDocPermitido(user as any, tipoDoc);
+        aplicarPermisoDescontarStock(user, payload as any);
         // Antes de crear nada: el comprobante no nace si el cajero no podía
         // venderlo así. La sede es donde se vendió, no la del token.
         verificarPermisosVenta(

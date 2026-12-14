@@ -78,6 +78,8 @@ export const CAMPOS_QUE_DECIDE_EL_ADMIN = [
   'sinFechaRetroactiva',
   'soloImagenesProductos',
   'puedeAnularComprobantes',
+  'soloNotasPedido',
+  'inventarioSoloLectura',
 ] as const;
 
 export function sinCamposDelAdmin<T extends Record<string, any>>(

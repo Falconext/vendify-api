@@ -1326,6 +1326,7 @@ export class ComprobanteService {
     ) {
       throw new BadRequestException('Este comprobante ya está anulado.');
     }
+    await this.exigirSinGuiaConStock(comp.id, comp.tipoDoc, comp.empresaId);
 
     // Documentos SUNAT formales: Boleta y Factura ya aceptadas NO pueden darse de baja directamente.
     // - Boleta (03): comunicación de baja SUNAT — use Nota de Crédito (botón "Generar NC")
@@ -3430,6 +3431,89 @@ export class ComprobanteService {
    * movimientos de sus notas de crédito, incluida la SALIDA con que se deshace
    * la devolución de una nota descartada.
    */
+  /**
+   * Unidades que la nota descontó y siguen fuera (salidas − devoluciones). Una
+   * guía de remisión hecha desde la nota descuenta a nombre de ella; al darla de
+   * baja devuelve. Con esto la conversión a boleta sabe si ya salió el stock.
+   */
+  /**
+   * Una nota de pedido cuyo stock salió con una guía de remisión no se edita ni
+   * se anula sin dar de baja antes la guía: si no, el stock volvería dos veces.
+   */
+  private async exigirSinGuiaConStock(notaId: number, tipoDoc: string, empresaId: number) {
+    if (tipoDoc !== 'NP') return;
+    const guia = await this.prisma.guiaRemision.findFirst({
+      where: { empresaId, comprobanteOrigenId: notaId, stockDescontado: true, bajaEn: null },
+      select: { serie: true, correlativo: true },
+    });
+    if (guia) {
+      throw new BadRequestException(
+        `El stock de este pedido salió con la guía ${guia.serie}-${guia.correlativo}. ` +
+          'Da de baja la guía primero.',
+      );
+    }
+  }
+
+  async stockFueraDeNota(notaId: number, empresaId: number): Promise<number> {
+    const salidas = await this.prisma.movimientoKardex.findMany({
+      where: { comprobanteId: notaId, empresaId, tipoMovimiento: 'SALIDA' },
+      select: { productoId: true, tipoMovimiento: true, cantidad: true },
+    });
+    if (salidas.length === 0) return 0;
+    // Sin la observación: cuenta la salida completa aunque parte no se haya
+    // podido descontar por falta de stock, igual que el criterio de siempre.
+    const saldo = saldoPorDevolver(salidas, await this.devolucionesPrevias(notaId, empresaId));
+    let total = 0;
+    for (const v of saldo.values()) total += Math.max(0, v);
+    return total;
+  }
+
+  /**
+   * Guía de remisión desde una nota de pedido que no descontó (PUNTO FERRETERO
+   * 19-11): el stock sale con la guía, a nombre de la nota, con la misma lógica
+   * de una venta (kits, lotes, servicios, validación de stock).
+   */
+  async descontarStockPorGuia(params: {
+    notaId: number;
+    empresaId: number;
+    sedeId?: number;
+    usuarioId?: number;
+    detalles: { productoId?: number | null; cantidad: number | string }[];
+    concepto: string;
+  }) {
+    const detalles = params.detalles
+      .filter((d) => d.productoId && Number(d.cantidad) > 0)
+      .map((d) => ({ productoId: Number(d.productoId), cantidad: Number(d.cantidad) }));
+    if (detalles.length === 0) return;
+    await this.ajustarStock(detalles, {
+      empresaId: params.empresaId,
+      comprobanteId: params.notaId,
+      concepto: params.concepto,
+      usuarioId: params.usuarioId,
+      sedeId: params.sedeId,
+    });
+  }
+
+  /** Devuelve lo que la guía descontó (baja de la guía): solo hasta lo que sigue fuera. */
+  async devolverStockPorGuia(params: {
+    notaId: number;
+    empresaId: number;
+    usuarioId?: number;
+    detalles: { productoId?: number | null; cantidad: number | string }[];
+    concepto: string;
+  }) {
+    const detalles = params.detalles
+      .filter((d) => d.productoId && Number(d.cantidad) > 0)
+      .map((d) => ({ productoId: Number(d.productoId), cantidad: Number(d.cantidad) }));
+    if (detalles.length === 0) return;
+    await this.revertirStock(detalles, {
+      empresaId: params.empresaId,
+      comprobanteId: params.notaId,
+      concepto: params.concepto,
+      usuarioId: params.usuarioId,
+    });
+  }
+
   private async devolucionesPrevias(comprobanteId?: number, empresaId?: number) {
     const origen = await this.prisma.comprobante.findUnique({
       where: { id: comprobanteId },
@@ -3870,13 +3954,10 @@ export class ComprobanteService {
             'Emitir otro comprobante duplicaría la venta.',
         );
       }
-      const salidasOrigen = await this.prisma.movimientoKardex.count({
-        where: {
-          comprobanteId: Number(comprobanteOrigenId),
-          tipoMovimiento: 'SALIDA',
-        },
-      });
-      origenYaDescontoStock = salidasOrigen > 0;
+      // Lo que sigue fuera, no si alguna vez hubo salidas: una guía dada de
+      // baja ya devolvió su stock y la boleta tiene que descontarlo.
+      origenYaDescontoStock =
+        (await this.stockFueraDeNota(Number(comprobanteOrigenId), empresaId)) > 0;
 
       const pagosOrigen = await this.prisma.pago.aggregate({
         where: { comprobanteId: Number(comprobanteOrigenId) },
@@ -6754,6 +6835,7 @@ export class ComprobanteService {
       throw new BadRequestException(
         'Solo se pueden editar comprobantes informales (Nota de Venta, Ticket, Nota de Pedido, Orden de Trabajo, Recibo por Honorario, Comprobante de Pago).',
       );
+    await this.exigirSinGuiaConStock(comp.id, comp.tipoDoc, comp.empresaId);
     if (comp.estadoEnvioSunat === 'ANULADO')
       throw new BadRequestException(
         'El comprobante está anulado y no puede editarse.',

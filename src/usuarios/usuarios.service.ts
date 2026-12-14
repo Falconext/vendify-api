@@ -140,6 +140,8 @@ export class UsersService {
         sinFechaRetroactiva: dto.sinFechaRetroactiva ?? false,
         soloImagenesProductos: dto.soloImagenesProductos ?? false,
         sedeId: sedeDefaultId || null,
+        soloNotasPedido: dto.soloNotasPedido ?? false,
+        inventarioSoloLectura: dto.inventarioSoloLectura ?? false,
       },
       select: {
         id: true,
@@ -163,6 +165,8 @@ export class UsersService {
         sinFechaRetroactiva: true,
         soloImagenesProductos: true,
         sedeId: true,
+        soloNotasPedido: true,
+        inventarioSoloLectura: true,
       },
     });
 
@@ -247,6 +251,8 @@ export class UsersService {
           sinFechaRetroactiva: true,
           soloImagenesProductos: true,
           sedeId: true,
+          soloNotasPedido: true,
+          inventarioSoloLectura: true,
           sedesAsignadas: {
             select: {
               puedeVender: true,
@@ -455,6 +461,8 @@ export class UsersService {
         sinFechaRetroactiva: dto.sinFechaRetroactiva,
         soloImagenesProductos: dto.soloImagenesProductos,
         sedeId: sedeDefaultId !== undefined ? sedeDefaultId || null : undefined,
+        soloNotasPedido: dto.soloNotasPedido,
+        inventarioSoloLectura: dto.inventarioSoloLectura,
       },
       select: {
         id: true,
@@ -478,6 +486,8 @@ export class UsersService {
         sinFechaRetroactiva: true,
         soloImagenesProductos: true,
         sedeId: true,
+        soloNotasPedido: true,
+        inventarioSoloLectura: true,
       },
     });
 
@@ -568,6 +578,8 @@ export class UsersService {
         sinFechaRetroactiva: true,
         soloImagenesProductos: true,
         sedeId: true,
+        soloNotasPedido: true,
+        inventarioSoloLectura: true,
         sedesAsignadas: {
           select: {
             puedeVender: true,

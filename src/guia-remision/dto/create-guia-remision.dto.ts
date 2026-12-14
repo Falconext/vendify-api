@@ -235,6 +235,12 @@ export class CreateGuiaRemisionDto {
   @IsInt()
   sedeDestinoId?: number;
 
+  /** Documento del que sale la guía (factura, boleta, nota de pedido/venta). */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  comprobanteOrigenId?: number;
+
   @IsString()
   @IsNotEmpty()
   modoTransporte: string;

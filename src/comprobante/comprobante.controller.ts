@@ -49,6 +49,8 @@ import { exigirRestriccionesDeEmision } from '../common/utils/restricciones-ases
 import { IdempotenciaPanelInterceptor } from '../integraciones/idempotencia/idempotencia-panel.interceptor';
 import { Auditar } from '../auditoria/auditar.decorator';
 import { AUD } from '../auditoria/reglas';
+import { aplicarPermisoDescontarStock } from './descontar-stock-np';
+import { exigirTipoDocPermitido } from '../common/utils/restricciones-vendedor';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('comprobante')
@@ -672,6 +674,7 @@ export class ComprobanteController {
     @User() user: any,
   ) {
     verificarSinDescuentos(user, dto);
+    aplicarPermisoDescontarStock(user, dto as any);
     const effectiveSedeId = user.sedeId ?? (dto as any)?.sedeId ?? undefined;
     return this.service.editarNotaVenta(
       id,
@@ -701,6 +704,7 @@ export class ComprobanteController {
   @UseInterceptors(IdempotenciaPanelInterceptor)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async crearBoleta(@User() user: any, @Body() dto: CrearComprobanteDto) {
+    exigirTipoDocPermitido(user, '03');
     verificarPuedeVenderEnSede(user, undefined, dto?.sedeId);
     verificarSinDescuentos(user, dto);
     exigirRestriccionesDeEmision(user, dto);
@@ -781,6 +785,7 @@ export class ComprobanteController {
   @UseInterceptors(IdempotenciaPanelInterceptor)
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async crearFactura(@User() user: any, @Body() dto: CrearComprobanteDto) {
+    exigirTipoDocPermitido(user, '01');
     verificarPuedeVenderEnSede(user, undefined, dto?.sedeId);
     verificarSinDescuentos(user, dto);
     exigirRestriccionesDeEmision(user, dto);
@@ -923,6 +928,8 @@ export class ComprobanteController {
     verificarPuedeVenderEnSede(user, dto?.tipoDoc, dto?.sedeId);
     verificarSinDescuentos(user, dto);
     exigirRestriccionesDeEmision(user, dto);
+    exigirTipoDocPermitido(user, dto?.tipoDoc);
+    aplicarPermisoDescontarStock(user, dto);
     const effectiveSedeId = user.sedeId ?? dto?.sedeId ?? undefined;
     const comp = await this.service.crearInformal(
       dto,
@@ -1169,6 +1176,7 @@ export class ComprobanteController {
   @Post('ot')
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async crearOT(@User() user: any, @Body() dto: any) {
+    exigirTipoDocPermitido(user, 'OT');
     verificarSinDescuentos(user, dto);
     exigirRestriccionesDeEmision(user, dto);
     const effectiveSedeId = user.sedeId ?? dto?.sedeId ?? undefined;

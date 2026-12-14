@@ -57,6 +57,9 @@ export class UsersController {
       delete body.sinPanelesDespacho;
       delete body.sinFechaRetroactiva;
       delete body.sedesSinVenta;
+      // Las de la vendedora tampoco (restricciones-vendedor.ts).
+      delete body.soloNotasPedido;
+      delete body.inventarioSoloLectura;
     }
   }
 

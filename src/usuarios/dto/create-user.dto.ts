@@ -103,6 +103,16 @@ export class CreateUserDto {
   @IsOptional()
   @IsString()  sistemaNegocio?: string;
 
+  /** Solo emite notas de pedido (no boleta, factura ni nota de venta). */
+  @IsBoolean()
+  @IsOptional()
+  soloNotasPedido?: boolean;
+
+  /** Ve el inventario pero no ajusta, traslada ni ingresa/saca stock. */
+  @IsBoolean()
+  @IsOptional()
+  inventarioSoloLectura?: boolean;
+
   @IsOptional()
   @IsString()
   @IsIn(['FACTURACION', 'HOTEL'])
