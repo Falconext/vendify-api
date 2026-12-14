@@ -122,6 +122,14 @@ const CAMPOS_DESPACHO_LISTA = {
 import { ESTADOS_OT, esEstadoOT, filtroEstadoOT } from './utils/estado-ot';
 import { problemasNotaCredito, problemasNotaDebito } from './reglas-nota';
 import { contactoNegocio } from '../common/utils/contacto-negocio';
+import {
+  MAX_NOTAS_POR_LOTE,
+  boletaDeNota,
+  documentoCorto as documentoCortoNota,
+  motivoNoEmitir,
+  type EstadoConversion,
+  type NotaParaBoleta,
+} from './boleta-por-nota';
 
 /** Notas que ya cuentan sobre el comprobante (emitidas o en camino a SUNAT). */
 const ESTADOS_NOTA_VIGENTE: EstadoSunat[] = [
@@ -1529,6 +1537,150 @@ export class ComprobanteService {
       yaEmitido: this.round2(formales.reduce((a, f) => a + Number(f.mtoImpVenta || 0), 0)),
       formales: formales.map((f) => `${f.serie}-${String(f.correlativo).padStart(8, '0')}`),
     };
+  }
+
+  /**
+   * Las notas tal como las necesita `boleta-por-nota.ts`, con su estado de
+   * conversión. Solo las de la empresa; las ajenas no aparecen.
+   */
+  private async notasParaBoleta(
+    empresaId: number,
+    ids: number[],
+  ): Promise<{ nota: NotaParaBoleta & { sedeId: number | null }; estado: EstadoConversion }[]> {
+    const filas = await this.prisma.comprobante.findMany({
+      where: { id: { in: ids }, empresaId },
+      select: {
+        id: true,
+        tipoDoc: true,
+        serie: true,
+        correlativo: true,
+        estadoEnvioSunat: true,
+        mtoImpVenta: true,
+        saldo: true,
+        formaPagoTipo: true,
+        formaPagoMoneda: true,
+        medioPago: true,
+        paymentDetails: true,
+        tipoMoneda: true,
+        tipoCambio: true,
+        tipoOperacionId: true,
+        mtoDescuentoGlobal: true,
+        observaciones: true,
+        fechaVencimientoCredito: true,
+        cuotas: true,
+        vendedorCampoId: true,
+        vendedorCampoNombre: true,
+        sedeId: true,
+        clienteId: true,
+        cliente: { select: { nombre: true, nroDoc: true, estado: true } },
+        detalles: {
+          orderBy: { id: 'asc' },
+          include: { producto: { select: { tipoAfectacionIGV: true } } },
+        },
+      },
+    });
+    const resultado: { nota: NotaParaBoleta & { sedeId: number | null }; estado: EstadoConversion }[] = [];
+    for (const f of filas) {
+      const formal = await this.formalQueContieneNota(f.id);
+      const enParte = formal ? (await this.saldoPorConvertir(f.id)) != null : false;
+      const nota: NotaParaBoleta & { sedeId: number | null } = {
+        ...(f as any),
+        mtoImpVenta: Number(f.mtoImpVenta),
+        saldo: f.saldo == null ? null : Number(f.saldo),
+        cliente: f.cliente ? { ...f.cliente, estado: String(f.cliente.estado) } : null,
+        detalles: f.detalles.map(({ producto, ...d }) => ({
+          ...(d as any),
+          afectacionProducto: producto?.tipoAfectacionIGV == null ? null : Number(producto.tipoAfectacionIGV),
+        })),
+      };
+      resultado.push({
+        nota,
+        estado: {
+          convertidoA: formal ? `${formal.serie}-${formal.correlativo}` : null,
+          enParte,
+          // Vendify no tiene pedidos del chat: no hay delivery que separar.
+          delivery: 0,
+        },
+      });
+    }
+    return resultado;
+  }
+
+  /**
+   * "Emitir una boleta por cada nota": qué sale y qué se salta, antes de
+   * emitir nada. En el orden en que se eligieron.
+   */
+  async revisarBoletasPorNota(empresaId: number, ids: unknown) {
+    const limpios = [...new Set(((Array.isArray(ids) ? ids : []) as unknown[]).map(Number))].filter(
+      (n) => Number.isInteger(n) && n > 0,
+    );
+    if (!limpios.length) throw new BadRequestException('Elige al menos una nota');
+    if (limpios.length > MAX_NOTAS_POR_LOTE) {
+      throw new BadRequestException(`Elige hasta ${MAX_NOTAS_POR_LOTE} notas por vez`);
+    }
+    const porId = new Map((await this.notasParaBoleta(empresaId, limpios)).map((r) => [r.nota.id, r]));
+    return limpios.map((id) => {
+      const r = porId.get(id);
+      if (!r) return { id, documento: null, cliente: '', total: 0, moneda: 'PEN', motivo: 'No se encontró la nota' };
+      return {
+        id,
+        documento: documentoCortoNota(r.nota),
+        cliente: String(r.nota.cliente?.nombre ?? '').trim(),
+        total: this.round2(Number(r.nota.mtoImpVenta) - r.estado.delivery),
+        moneda: String(r.nota.tipoMoneda || 'PEN').toUpperCase() === 'USD' ? 'USD' : 'PEN',
+        motivo: motivoNoEmitir(r.nota, r.estado),
+      };
+    });
+  }
+
+  /**
+   * El cuerpo de la boleta de una nota, si puede salir; si no, el motivo
+   * como error. Se vuelve a revisar justo antes de emitir: entre la revisión
+   * y la emisión alguien pudo convertirla o cobrarla.
+   */
+  async boletaDeNotaParaEmitir(empresaId: number, notaId: number) {
+    const [r] = await this.notasParaBoleta(empresaId, [notaId]);
+    if (!r) throw new NotFoundException('No se encontró la nota');
+    const motivo = motivoNoEmitir(r.nota, r.estado);
+    if (motivo) throw new BadRequestException(`${documentoCortoNota(r.nota)}: ${motivo}`);
+    const empresa = await this.prisma.empresa.findUnique({
+      where: { id: empresaId },
+      select: { leyAmazonia: true },
+    });
+    const dto: any = boletaDeNota(r.nota, { leyAmazonia: !!empresa?.leyAmazonia });
+    // Una boleta es venta interna (0101) salvo que la nota diga otra cosa, como en el POS.
+    if (dto.tipoOperacionId == null) {
+      const ventaInterna = await this.prisma.tipoOperacion.findFirst({
+        where: { codigo: '0101' },
+        select: { id: true },
+      });
+      if (ventaInterna) dto.tipoOperacionId = ventaInterna.id;
+    }
+    return { dto, documento: documentoCortoNota(r.nota), sedeId: r.nota.sedeId };
+  }
+
+  /**
+   * ¿Hay otro formal de la misma nota además de este? Dos pestañas que
+   * emiten a la vez pasan las dos la revisión de "ya convertida". Cada una
+   * mira después de crear la suya: la que termina segunda siempre ve a la
+   * otra y se descarta antes de ir a SUNAT. Si se ven las dos, se descartan
+   * las dos: mejor reintentar que duplicar una venta en SUNAT.
+   */
+  async hayOtraConversion(notaId: number, formalId: number): Promise<boolean> {
+    const otra = await this.prisma.comprobante.findFirst({
+      where: {
+        comprobanteOrigenId: notaId,
+        id: { not: formalId },
+        estadoEnvioSunat: { not: EstadoSunat.ANULADO },
+      },
+      select: { id: true },
+    });
+    return otra != null;
+  }
+
+  async estadoSunatDe(id: number): Promise<string | null> {
+    const c = await this.prisma.comprobante.findUnique({ where: { id }, select: { estadoEnvioSunat: true } });
+    return c?.estadoEnvioSunat ?? null;
   }
 
   /**

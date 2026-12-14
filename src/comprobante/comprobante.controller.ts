@@ -586,6 +586,69 @@ export class ComprobanteController {
     return this.service.cobrarVarias(user.empresaId, user.id, input);
   }
 
+  // Notas de venta → elegir varias (de clientes distintos) → una boleta por
+  // cada nota. Primero se revisa qué sale; luego el panel emite una por una.
+  @Post('boletas-por-nota/revisar')
+  @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
+  async revisarBoletasPorNota(@Body() input: any, @User() user: any) {
+    exigirTipoDocPermitido(user, '03');
+    return this.service.revisarBoletasPorNota(user.empresaId, input?.ids);
+  }
+
+  /** Emite la boleta de UNA nota, igual que convertirla desde su menú. */
+  @Post('boletas-por-nota/:id')
+  @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
+  async emitirBoletaDeNota(@Param('id', ParseIntPipe) id: number, @User() user: any) {
+    exigirTipoDocPermitido(user, '03');
+    const { dto, documento, sedeId } = await this.service.boletaDeNotaParaEmitir(user.empresaId, id);
+    // Las mismas reglas que al emitir la boleta desde el POS.
+    verificarPuedeVenderEnSede(user, undefined, sedeId ?? undefined);
+    verificarSinDescuentos(user, dto);
+    exigirRestriccionesDeEmision(user, dto);
+    const comp: any = await this.service.crearFormal(
+      dto,
+      user.empresaId,
+      '03',
+      user.id,
+      user.sedeId ?? sedeId ?? undefined,
+    );
+    const boleta = `${comp.serie}-${comp.correlativo}`;
+    if (await this.service.hayOtraConversion(id, comp.id)) {
+      await this.service.eliminarComprobante(comp.id);
+      throw new BadRequestException(`${documento}: ya se estaba emitiendo su boleta en otra ventana`);
+    }
+    try {
+      await this.enviarSunat.execute(comp.id);
+    } catch (error: any) {
+      if (error instanceof SunatPayloadException) {
+        // Error de datos: no se reintenta. Como en crearBoleta, se borra.
+        try {
+          await this.service.guardarLogErrorFatal({
+            empresaId: comp.empresaId,
+            usuarioId: user.id,
+            serie: comp.serie,
+            correlativo: comp.correlativo,
+            tipoDoc: comp.tipoDoc,
+            errorMsg: error.message,
+          });
+        } catch (_) {}
+        try {
+          await this.service.eliminarComprobante(comp.id);
+        } catch (_) {
+          await this.service.registrarErrorSunat(comp.id, error.message).catch(() => undefined);
+        }
+        throw new BadRequestException(`${documento}: SUNAT no acepta sus datos (${error.message})`);
+      }
+      // Red o SUNAT caído: la boleta queda y el reintento automático la envía.
+      await this.service
+        .registrarErrorSunat(comp.id, error?.message || 'Error desconocido al enviar a SUNAT')
+        .catch(() => undefined);
+      return { id, documento, boleta, comprobanteId: comp.id, estado: 'FALLIDO_ENVIO', mensaje: String(error?.message ?? '') };
+    }
+    const estado = await this.service.estadoSunatDe(comp.id);
+    return { id, documento, boleta, comprobanteId: comp.id, estado, mensaje: null };
+  }
+
   @Patch(':comprobanteId/completar-pago')
   @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
   async completarPago(
