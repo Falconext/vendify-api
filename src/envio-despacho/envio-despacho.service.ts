@@ -49,9 +49,11 @@ interface RegistroAviso {
 }
 
 const ETIQUETA_ESTADO_AVISO: Partial<Record<EstadoDespacho, string>> = {
-  [EstadoDespacho.EN_CAMINO]: 'En camino',
-  [EstadoDespacho.EN_AGENCIA]: 'En agencia',
-  [EstadoDespacho.EN_DESTINO]: 'En destino',
+  // Los mismos nombres que el panel (PanelVentasView): "En agencia" se leía
+  // como "lo dejé en la agencia" (Hierba Sana, 30-11).
+  [EstadoDespacho.EN_CAMINO]: 'Despachado / en camino',
+  [EstadoDespacho.EN_AGENCIA]: 'Llegó a agencia',
+  [EstadoDespacho.EN_DESTINO]: 'Llegó a destino',
   [EstadoDespacho.ENTREGADO]: 'Entregado',
 };
 
@@ -949,7 +951,11 @@ export class EnvioDespachoService {
         registro.error = 'el cliente no tiene celular';
         return;
       }
-      const r = await this.whatsapp.enviarTexto(telefono, texto);
+      // Un WhatsApp sin configurar puede LANZAR en vez de devolver un fallo:
+      // como fallo, queda en el registro y el negocio se entera.
+      const r = await this.whatsapp
+        .enviarTexto(telefono, texto)
+        .catch((e: unknown) => ({ success: false as const, error: e instanceof Error ? e.message : String(e) }));
       if (r.success) registro.salio = true;
       else {
         this.logger.warn(`WA de despacho no salió a ${telefono}: ${r.error}`);

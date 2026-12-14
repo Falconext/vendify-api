@@ -55,7 +55,7 @@ describe('aviso de despacho que no salió', () => {
     expect(a.empresaId).toBe(7);
     expect(a.titulo).toContain('Rosa');
     expect(a.titulo).toContain('NV01-00000077');
-    expect(a.mensaje).toContain('En agencia');
+    expect(a.mensaje).toContain('Llegó a agencia');
     expect(a.mensaje).toContain('número no tiene WhatsApp');
   });
 

@@ -547,6 +547,52 @@ describe('ShalomService (proveedor único api.shalom-api.lat)', () => {
     });
   });
 
+  describe('regenerar la guía (Hierba Sana 30-11: "cuando lo regeneró no se actualiza")', () => {
+    function armar(nroOrden: string | null, claveOrden: string | null) {
+      const { svc, prisma, lat } = build();
+      lat.getAgencias.mockResolvedValue({ success: true, data: [agencia('7', 'Lima Centro'), agencia('582', 'Cusco Centro')], total: 2 });
+      prisma.empresa.findUnique.mockResolvedValue({ ...empresaCorporativa(), shalomClavesRetiro: '8080' });
+      prisma.envioDespacho.findFirst.mockResolvedValue({
+        id: 55, nroOrden, claveOrden, claveEnvio: '8080', agenciaDestino: 'Cusco Centro', shalomAgenciaDestinoId: '582',
+        celularDest: '960501397', nroPaquetes: 1, dniDestinatario: '41829994', nombreDestinatario: 'ALVARADO ARELLANO, DAVID JOHAV',
+        tipoMercaderia: 'Caja',
+        comprobante: { id: 9, serie: 'B0A1', correlativo: 9, cliente: null, detalles: [] },
+      });
+      prisma.envioDespacho.update.mockImplementation(async ({ data }: any) => ({ id: 55, ...data }));
+      return { svc, prisma, lat };
+    }
+    const datosGuardados = (prisma: any) => prisma.envioDespacho.update.mock.calls.at(-1)[0].data;
+
+    it('guía nueva sin código nuevo: se borra el de la guía anterior (no queda mezclado)', async () => {
+      const { svc, prisma, lat } = armar('66479331', 'OLD1');
+      lat.createOrder.mockResolvedValue({ success: true, data: { orderNumber: '78560415' } });
+      lat.pendingShipments.mockResolvedValue({ data: [] });
+      await svc.crearGuiaDesdeDespacho(9, 1, { clave: '8080', forzar: true });
+      const d = datosGuardados(prisma);
+      expect(d.nroOrden).toBe('78560415');
+      expect(d.claveOrden).toBeNull();
+    });
+
+    it('guía nueva con código nuevo: se guardan los dos nuevos', async () => {
+      const { svc, prisma, lat } = armar('66479331', 'OLD1');
+      lat.createOrder.mockResolvedValue({ success: true, data: { orderNumber: '78560415', orderCode: 'NEW9' } });
+      await svc.crearGuiaDesdeDespacho(9, 1, { clave: '8080', forzar: true });
+      const d = datosGuardados(prisma);
+      expect(d.nroOrden).toBe('78560415');
+      expect(d.claveOrden).toBe('NEW9');
+    });
+
+    it('primera guía sin código: no inventa nada ni borra (no había uno anterior)', async () => {
+      const { svc, prisma, lat } = armar(null, null);
+      lat.createOrder.mockResolvedValue({ success: true, data: { orderNumber: '78560415' } });
+      lat.pendingShipments.mockResolvedValue({ data: [] });
+      await svc.crearGuiaDesdeDespacho(9, 1, { clave: '8080' });
+      const d = datosGuardados(prisma);
+      expect(d.nroOrden).toBe('78560415');
+      expect(d.claveOrden).toBeNull();
+    });
+  });
+
   describe('claves de retiro', () => {
     const guia = (clave: string, diasAtras: number) => {
       const d = new Date();

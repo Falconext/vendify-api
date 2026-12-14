@@ -1423,7 +1423,11 @@ export class ShalomService {
           where: { id: envio.id },
           data: {
             nroOrden: String(creada.orderNumber),
-            ...(creada.orderCode ? { claveOrden: String(creada.orderCode) } : {}),
+            // Guía nueva = código nuevo. Si Shalom no lo devolvió, se borra el
+            // de la guía anterior: con el N° nuevo y el código viejo Shalom no
+            // encuentra la guía, no se rastrea y al cliente no le llega ningún
+            // aviso (Hierba Sana, 30-11). Vacío, el panel lo pide a mano.
+            claveOrden: creada.orderCode ? String(creada.orderCode) : null,
             claveEnvio: String(creada.securityCode || clave),
             ...(creada.oseId ? { shalomOseId: String(creada.oseId) } : {}),
             shalomAgenciaDestinoId: destino.terId,
@@ -1598,7 +1602,13 @@ export class ShalomService {
       where: { id: envio.id },
       data: {
         ...(guia.nroOrden ? { nroOrden: guia.nroOrden } : {}),
-        ...(guia.claveOrden ? { claveOrden: guia.claveOrden } : {}),
+        // Con un N° de orden nuevo, el código de la guía anterior no sirve:
+        // se borra si no llegó el nuevo (ver la rama de Mathyu, arriba).
+        ...(guia.claveOrden
+          ? { claveOrden: guia.claveOrden }
+          : guia.nroOrden && guia.nroOrden !== envio.nroOrden
+            ? { claveOrden: null }
+            : {}),
         ...(guia.claveEnvio ? { claveEnvio: guia.claveEnvio } : {}),
         shalomAgenciaDestinoId: destino.terId,
         shalomGuiaCreadaEn: new Date(),
