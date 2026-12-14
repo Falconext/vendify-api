@@ -13,6 +13,7 @@ import { DatosEnvioPublicoController } from './datos-envio-publico.controller';
 import { DatosEnvioClienteService } from './datos-cliente-envio.service';
 import { RepartoController } from './reparto.controller';
 import { RepartoService } from './reparto.service';
+import { AgenciasPropiasService } from './agencias-propias.service';
 import { PagoModule } from '../pago/pago.module';
 
 @Module({
@@ -38,6 +39,7 @@ import { PagoModule } from '../pago/pago.module';
     EvidenciaEntregaService,
     DatosEnvioClienteService,
     RepartoService,
+    AgenciasPropiasService,
   ],
   exports: [EnvioDespachoService, EvidenciaEntregaService],
 })

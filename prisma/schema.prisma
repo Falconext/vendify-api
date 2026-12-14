@@ -275,6 +275,27 @@ model Empresa {
   // Preventas (PUNTO FERRETERO fase 4): la nota de pedido acepta productos sin
   // stock como PREVENTA y el stock que entra se asigna a esas líneas.
   preventaEnPedidos             Boolean                       @default(false)
+  // PF fase 5 (doc 05-12), todo apagado por defecto y por empresa:
+  // la nota muestra cada pago (fecha, medio, N° de operación, voucher) y los
+  // adelantos de la nota de pedido de la que salió.
+  notaCobranzaDetalle           Boolean                       @default(false)
+  // Al cobrar un adelanto en el POS se puede adjuntar la foto del voucher.
+  adelantoConVoucher            Boolean                       @default(false)
+  // Agencias de transporte propias (las registra el administrador) para
+  // envíos "Otra agencia", con su dirección y flete.
+  agenciasPropiasActivo         Boolean                       @default(false)
+  // Peso y medidas del producto a la vista al elegirlo en el POS.
+  productoDatosLogisticosPos    Boolean                       @default(false)
+  // Botones de WhatsApp en la nota: pedir reseña, pedido recibido / enviado.
+  whatsappBotonesNota           Boolean                       @default(false)
+  // Filtros rápidos de fecha en las listas de ventas: hoy, semana, rango.
+  filtrosFechaRapidos           Boolean                       @default(false)
+  // Plantillas de esos botones. Variables: {cliente} {documento} {total}
+  // {resena} {negocio}. Null = texto por defecto.
+  urlResenaNegocio              String?
+  mensajeResena                 String?
+  mensajePedidoRecibido         String?
+  mensajePedidoEnviado          String?
   // Formato preseleccionado al imprimir un comprobante: TICKET | A4 | A5.
   formatoImpresionDefault   String                        @default("TICKET")
   // Abrir el diálogo de impresión apenas se emite el comprobante, sin que el
@@ -487,6 +508,7 @@ model Empresa {
   /// Texto propio del WhatsApp ({{nombre}} {{empresa}} {{asesor}} {{enlace}}). NULL = el de fábrica.
   encuestaMensaje         String?
 
+  agenciasPropias               AgenciaTransportePropia[]
   @@index([providerToken])
   @@index([slugTienda])
   @@index([brand])
@@ -4079,4 +4101,26 @@ model EncuestaVenta {
 
   @@index([empresaId, creadoEn])
   @@index([empresaId, vendedorId])
+}
+
+/// Agencias de transporte que registra el administrador (PF fase 5): Cavassa,
+/// Marvisur, la del primo… Sin integración: solo nombre, dirección y flete
+/// para llenar el envío "Otra agencia". Se desactivan, no se borran.
+model AgenciaTransportePropia {
+  id            Int      @id @default(autoincrement())
+  empresaId     Int
+  empresa       Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  nombre        String
+  direccion     String?
+  distrito      String?
+  provincia     String?
+  departamento  String?
+  referencia    String?
+  costoFlete    Float?
+  activo        Boolean  @default(true)
+  creadoEn      DateTime @default(now())
+  actualizadoEn DateTime @updatedAt
+
+  @@unique([empresaId, nombre])
+  @@index([empresaId, activo])
 }

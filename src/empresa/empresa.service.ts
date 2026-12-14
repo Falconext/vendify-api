@@ -1313,6 +1313,16 @@ export class EmpresaService {
         // El interruptor se guarda un minuto en memoria: que el cambio valga ya.
         olvidarInterruptorPreventa(Number(dto.id));
       }
+      if (dto.notaCobranzaDetalle !== undefined) updateData.notaCobranzaDetalle = dto.notaCobranzaDetalle;
+      if (dto.adelantoConVoucher !== undefined) updateData.adelantoConVoucher = dto.adelantoConVoucher;
+      if (dto.agenciasPropiasActivo !== undefined) updateData.agenciasPropiasActivo = dto.agenciasPropiasActivo;
+      if (dto.productoDatosLogisticosPos !== undefined) updateData.productoDatosLogisticosPos = dto.productoDatosLogisticosPos;
+      if (dto.whatsappBotonesNota !== undefined) updateData.whatsappBotonesNota = dto.whatsappBotonesNota;
+      if (dto.filtrosFechaRapidos !== undefined) updateData.filtrosFechaRapidos = dto.filtrosFechaRapidos;
+      if (dto.urlResenaNegocio !== undefined) updateData.urlResenaNegocio = dto.urlResenaNegocio?.trim() || null;
+      if (dto.mensajeResena !== undefined) updateData.mensajeResena = dto.mensajeResena?.trim() || null;
+      if (dto.mensajePedidoRecibido !== undefined) updateData.mensajePedidoRecibido = dto.mensajePedidoRecibido?.trim() || null;
+      if (dto.mensajePedidoEnviado !== undefined) updateData.mensajePedidoEnviado = dto.mensajePedidoEnviado?.trim() || null;
       if (dto.creditoNotasSinVencimiento !== undefined) updateData.creditoNotasSinVencimiento = dto.creditoNotasSinVencimiento;
       if (dto.formatoImpresionDefault !== undefined)
         updateData.formatoImpresionDefault = dto.formatoImpresionDefault;

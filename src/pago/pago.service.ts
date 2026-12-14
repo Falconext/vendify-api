@@ -259,7 +259,7 @@ export class PagoService {
     }
   }
 
-  async obtenerPagos(comprobanteId: number) {
+  async obtenerPagos(comprobanteId: number, empresaId?: number) {
     const comprobante = await this.prisma.comprobante.findUnique({
       where: { id: comprobanteId },
       include: {
@@ -267,6 +267,7 @@ export class PagoService {
           orderBy: { fecha: 'desc' },
           include: { usuario: { select: { nombre: true } } },
         },
+        origenesExtra: { select: { origenId: true } },
       },
     });
 
@@ -274,13 +275,53 @@ export class PagoService {
       throw new NotFoundException('Comprobante no encontrado');
     }
 
+    if (empresaId !== undefined && comprobante.empresaId !== empresaId) {
+      throw new NotFoundException('Comprobante no encontrado');
+    }
+
+    const pagosOrigen = await this.pagosDeOrigen(comprobante);
     return {
       comprobanteId,
       pagos: comprobante.pagos,
       totalPagado: comprobante.pagos.reduce((sum, p) => sum + p.monto, 0),
       saldoPendiente: comprobante.saldo,
       estadoPago: comprobante.estadoPago,
+      // Adelantos cobrados en la nota de pedido de la que salió (PF fase 5):
+      // se quedan en ella, así que la nota de venta los muestra aparte.
+      pagosOrigen,
+      adelantosOrigen:
+        Math.round(pagosOrigen.reduce((s, p) => s + Number(p.monto || 0), 0) * 100) / 100,
     };
+  }
+
+  /** Pagos de la nota (o notas) de origen: `comprobanteOrigenId` y las consolidadas. */
+  private async pagosDeOrigen(comprobante: {
+    empresaId: number;
+    comprobanteOrigenId: number | null;
+    origenesExtra?: { origenId: number }[];
+  }) {
+    const ids = [
+      comprobante.comprobanteOrigenId,
+      ...(comprobante.origenesExtra ?? []).map((o) => o.origenId),
+    ].filter((id): id is number => Number(id) > 0);
+    if (!ids.length) return [];
+    const pagos = await this.prisma.pago.findMany({
+      where: { comprobanteId: { in: ids }, comprobante: { empresaId: comprobante.empresaId } },
+      orderBy: { fecha: 'asc' },
+      select: {
+        id: true,
+        fecha: true,
+        monto: true,
+        medioPago: true,
+        referencia: true,
+        comprobanteUrl: true,
+        comprobante: { select: { serie: true, correlativo: true } },
+      },
+    });
+    return pagos.map(({ comprobante: c, ...p }) => ({
+      ...p,
+      documento: c ? `${c.serie}-${c.correlativo}` : null,
+    }));
   }
 
   async listarTodos(filtros?: {

@@ -23,6 +23,8 @@ import type { Response } from 'express';
 import { EnvioDespachoService } from './envio-despacho.service';
 import { EvidenciaEntregaService } from './evidencia-entrega.service';
 import { DatosEnvioClienteService } from './datos-cliente-envio.service';
+import { AgenciasPropiasService } from './agencias-propias.service';
+import { AgenciaPropiaDto } from './dto/agencia-propia.dto';
 import { evidenciaUploadOptions } from '../common/utils/multer.config';
 import {
   RegistrarEvidenciaDto,
@@ -63,6 +65,7 @@ export class EnvioDespachoController {
     private readonly service: EnvioDespachoService,
     private readonly evidencias: EvidenciaEntregaService,
     private readonly datosCliente: DatosEnvioClienteService,
+    private readonly agenciasPropias: AgenciasPropiasService,
   ) {}
 
   /**
@@ -163,6 +166,32 @@ export class EnvioDespachoController {
   @Get('agencias-transporte')
   agenciasTransporte(@User() user: any) {
     return this.service.agenciasTransporteUsadas(user.empresaId);
+  }
+
+  // Agencias propias (PF fase 5): las registra el administrador; el asesor
+  // solo las lista. `?todas=1` trae también las desactivadas (solo admin).
+  @Get('agencias-propias')
+  listarAgenciasPropias(@User() user: any, @Query('todas') todas?: string) {
+    return this.agenciasPropias.listar(user, todas === '1' || todas === 'true');
+  }
+
+  @Post('agencias-propias')
+  crearAgenciaPropia(@User() user: any, @Body() dto: AgenciaPropiaDto) {
+    return this.agenciasPropias.crear(user, dto);
+  }
+
+  @Patch('agencias-propias/:id')
+  actualizarAgenciaPropia(
+    @User() user: any,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: AgenciaPropiaDto,
+  ) {
+    return this.agenciasPropias.actualizar(user, id, dto);
+  }
+
+  @Delete('agencias-propias/:id')
+  desactivarAgenciaPropia(@User() user: any, @Param('id', ParseIntPipe) id: number) {
+    return this.agenciasPropias.desactivar(user, id);
   }
 
   /**

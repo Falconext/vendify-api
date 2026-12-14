@@ -82,6 +82,18 @@ const CAMPOS_SOLO_ADMIN = [
   'nroOperacionUnico',
   // Preventas en notas de pedido: cambia qué se puede vender sin stock.
   'preventaEnPedidos',
+  // PF fase 5: cobranza en la nota, voucher, agencias propias, datos
+  // logísticos, botones de WhatsApp y filtros de fecha.
+  'notaCobranzaDetalle',
+  'adelantoConVoucher',
+  'agenciasPropiasActivo',
+  'productoDatosLogisticosPos',
+  'whatsappBotonesNota',
+  'filtrosFechaRapidos',
+  'urlResenaNegocio',
+  'mensajeResena',
+  'mensajePedidoRecibido',
+  'mensajePedidoEnviado',
   'mediosPagoExtra',
   'offlineHabilitado',
   'mayoristaMezclaActivo',

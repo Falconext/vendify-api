@@ -80,6 +80,12 @@ export class CatalogoMovilService {
           stock: true,
           requiereReceta: true,
           factorConversion: true,
+          // Peso y medidas: la app los muestra al elegir el producto sin red
+          // (opción de la empresa `productoDatosLogisticosPos`).
+          pesoGramos: true,
+          altoCm: true,
+          anchoCm: true,
+          largoCm: true,
           unidadVenta: true,
           preciosMayorista: true,
           atributosTecnicos: true,
@@ -204,6 +210,10 @@ export class CatalogoMovilService {
       requiereReceta: p.requiereReceta,
       requiereSerie: requiereSerie(p),
       factorConversion: p.factorConversion,
+      pesoGramos: n(p.pesoGramos),
+      altoCm: n(p.altoCm),
+      anchoCm: n(p.anchoCm),
+      largoCm: n(p.largoCm),
       unidadVenta: p.unidadVenta,
       unidadMedida: p.unidadMedida?.codigo ?? 'NIU',
       esServicio:

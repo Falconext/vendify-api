@@ -8,6 +8,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  MaxLength,
 } from 'class-validator';
 
 export class UpdateEmpresaUsuarioDto {
@@ -215,6 +216,51 @@ export class UpdateEmpresaDto {
   @IsOptional()
   @IsBoolean()
   preventaEnPedidos?: boolean;
+
+  /** PF fase 5: opciones por empresa, apagadas por defecto. */
+  @IsOptional()
+  @IsBoolean()
+  notaCobranzaDetalle?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  adelantoConVoucher?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  agenciasPropiasActivo?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  productoDatosLogisticosPos?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  whatsappBotonesNota?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  filtrosFechaRapidos?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  urlResenaNegocio?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  mensajeResena?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  mensajePedidoRecibido?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  mensajePedidoEnviado?: string | null;
 
   /** Formato preseleccionado al imprimir: TICKET | A4 | A5. */
   @IsOptional()

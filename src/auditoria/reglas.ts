@@ -525,6 +525,16 @@ const CAMPOS_TIENDA = [
 
 const NOMBRES_CONFIG: Record<string, string> = {
   creditoNotasSinVencimiento: 'notas al crédito sin fecha de vencimiento',
+  notaCobranzaDetalle: 'pagos en el detalle de la nota',
+  adelantoConVoucher: 'voucher del adelanto',
+  agenciasPropiasActivo: 'agencias propias',
+  productoDatosLogisticosPos: 'peso y medidas al elegir producto',
+  whatsappBotonesNota: 'botones de WhatsApp en la nota',
+  filtrosFechaRapidos: 'filtros rápidos de fecha',
+  urlResenaNegocio: 'enlace de reseñas',
+  mensajeResena: 'mensaje de reseña',
+  mensajePedidoRecibido: 'mensaje de pedido recibido',
+  mensajePedidoEnviado: 'mensaje de pedido enviado',
   nombreComercial: 'nombre comercial',
   direccion: 'dirección',
   yapeNumero: 'número de Yape',

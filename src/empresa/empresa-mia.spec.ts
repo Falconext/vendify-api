@@ -210,3 +210,24 @@ describe('Notas al crédito sin fecha de vencimiento (PF 10-12)', () => {
     expect(() => camposDeMiEmpresa({ creditoNotasSinVencimiento: true }, 'USUARIO_EMPRESA')).toThrow(ForbiddenException);
   });
 });
+
+describe('PF fase 5: opciones por empresa', () => {
+  const campos = {
+    notaCobranzaDetalle: true,
+    adelantoConVoucher: true,
+    agenciasPropiasActivo: true,
+    productoDatosLogisticosPos: true,
+    whatsappBotonesNota: true,
+    filtrosFechaRapidos: true,
+    urlResenaNegocio: 'https://g.page/r/x/review',
+    mensajeResena: 'Hola {cliente}',
+    mensajePedidoRecibido: 'Recibimos {documento}',
+    mensajePedidoEnviado: 'Enviamos {documento}',
+  };
+  it('el administrador las guarda', () => {
+    expect(camposDeMiEmpresa(campos, 'ADMIN_EMPRESA')).toEqual(campos);
+  });
+  it('el asesor no las cambia', () => {
+    expect(() => camposDeMiEmpresa({ whatsappBotonesNota: true }, 'USUARIO_EMPRESA')).toThrow(ForbiddenException);
+  });
+});
