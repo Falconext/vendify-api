@@ -125,6 +125,8 @@ model Empresa {
   notaVentaFormatoConfig    Json?
   facturaFormatoConfig      Json?
   boletaFormatoConfig       Json?
+  /// Hoja de etiquetas por pedido (cuadrícula, diseño de fondo, pesos). Ver etiquetasPedido.ts del web.
+  etiquetasConfig           Json?
   // Textos por defecto que el negocio decide recordar para próximas cotizaciones
   // (Términos y Condiciones / Observaciones). Se autocompletan al crear una cotización.
   cotizTerminosDefault      String?

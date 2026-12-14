@@ -25,6 +25,7 @@ const CAMPOS_PREFERENCIA = [
   'notaVentaFormatoConfig',
   'facturaFormatoConfig',
   'boletaFormatoConfig',
+  'etiquetasConfig',
   'posMantenerBusqueda',
   'posComprobanteDefault',
   'mostrarQrSunat',
