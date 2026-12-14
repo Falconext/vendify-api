@@ -148,6 +148,15 @@ export class VerificarEnviosShalomService {
         this.logger.warn(
           `[Shalom] Envío ${envio.id} (orden ${envio.nroOrden}) no se pudo actualizar: ${err?.message}`,
         );
+        // Una guía que Shalom no encuentra (clave mal escrita, guía anulada)
+        // falla en cada corrida y, sin `shalomSyncAt`, volvía a quedar primera
+        // en la cola: desde que el rastreo va por Mathyu (20-11) esos 4xx
+        // coparon las plazas y los envíos buenos dejaron de revisarse, así que
+        // el "ya llegó a la agencia" no salía (i-Touch, 25-11). Se manda al
+        // final de la cola para que la próxima corrida mire a los demás.
+        await this.prisma.envioDespacho
+          .update({ where: { id: envio.id }, data: { shalomSyncAt: new Date() } })
+          .catch(() => undefined);
       }
       await new Promise((r) => setTimeout(r, PAUSA_ENTRE_MS));
     }

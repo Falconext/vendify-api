@@ -108,3 +108,26 @@ describe('Rastreo automático de Shalom · cuota de consultas', () => {
     jest.useRealTimers();
   });
 });
+
+describe('Rastreo automático de Shalom · guías que Shalom no encuentra', () => {
+  it('las manda al final de la cola para que no tapen a los demás', async () => {
+    jest.useFakeTimers();
+    const envios = [1, 2].map((id) => ({ id, nroOrden: `1050000${id}`, claveOrden: 'ABCD', estado: 'EN_CAMINO', comprobante: { id, empresaId: 9 } }));
+    const update = jest.fn().mockResolvedValue({});
+    const prisma: any = { envioDespacho: { findMany: jest.fn().mockResolvedValue(envios), update } };
+    const sincronizarEnvio = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('No se encontró la guía con esa clave en Shalom.'))
+      .mockResolvedValueOnce({ derivado: { estado: null } });
+    const noop: any = new Proxy({}, { get: () => jest.fn() });
+    const service = new VerificarEnviosShalomService(prisma, { sincronizarEnvio } as any, noop, noop);
+    const corrida = service.execute();
+    await jest.runAllTimersAsync();
+    await corrida;
+    expect(sincronizarEnvio).toHaveBeenCalledTimes(2);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0][0].where).toEqual({ id: 1 });
+    expect(update.mock.calls[0][0].data.shalomSyncAt).toBeInstanceOf(Date);
+    jest.useRealTimers();
+  });
+});
