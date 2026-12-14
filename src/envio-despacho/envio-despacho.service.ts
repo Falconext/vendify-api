@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { errorNroOrdenShalom } from '../shalom/nro-orden-shalom';
 import { PrismaService } from '../prisma/prisma.service';
+import { ESTADOS_EN_AGENCIA, aPaquete, ordenarSinRecoger, resumenSinRecoger } from './sin-recoger';
 import {
   CreateEnvioDespachoDto,
   UpdateEnvioDespachoDto,
@@ -561,6 +562,78 @@ export class EnvioDespachoService {
       // El plan permite editar esta configuración (`tieneShalomGuias`).
       habilitadoPorPlan: planPermiteShalomPro(empresa?.plan),
     };
+  }
+
+  /**
+   * Paquetes que esperan en la agencia del courier y el cliente no recoge,
+   * con los días que llevan ahí (sin-recoger.ts). Los de reparto propio no
+   * entran: "llegó a destino" ahí es el motorizado en la puerta.
+   */
+  async sinRecoger(empresaId: number) {
+    const despachos = await this.prisma.envioDespacho.findMany({
+      where: {
+        estado: { in: [...ESTADOS_EN_AGENCIA] as any },
+        transportista: { notIn: ['PROPIOS', 'NO_APLICA'] },
+        NOT: { transportista: null },
+        comprobante: {
+          empresaId,
+          estadoEnvioSunat: { not: 'ANULADO' as any },
+          NOT: { estadoPago: 'ANULADO' as any },
+        },
+      },
+      select: {
+        comprobanteId: true,
+        transportista: true,
+        agenciaTransporte: true,
+        agenciaDestino: true,
+        nroOrden: true,
+        claveOrden: true,
+        codigoGuia: true,
+        celularDest: true,
+        montoCOD: true,
+        historial: true,
+        actualizadoEn: true,
+        comprobante: {
+          select: {
+            serie: true,
+            correlativo: true,
+            saldo: true,
+            cliente: { select: { nombre: true, nroDoc: true, telefono: true } },
+          },
+        },
+      },
+      take: 1000,
+    });
+    const ahora = new Date();
+    const paquetes = ordenarSinRecoger(despachos.map((d) => aPaquete(d, ahora)));
+    return { resumen: resumenSinRecoger(paquetes), paquetes };
+  }
+
+  /**
+   * El courier devolvió el paquete (el cliente no lo recogió): DEVUELTO, sin
+   * aviso al cliente, con la nota en el historial. El retorno se pide en
+   * Shalom; acá solo se registra que volvió.
+   */
+  async marcarDevuelto(comprobanteId: number, empresaId: number, usuarioId?: number, nota?: string) {
+    const d = await this.prisma.envioDespacho.findFirst({
+      where: { comprobanteId, comprobante: { empresaId } },
+      select: { estado: true },
+    });
+    if (!d) throw new NotFoundException('No encontramos el despacho de esta venta.');
+    if (d.estado === EstadoDespacho.DEVUELTO) {
+      throw new BadRequestException('Este envío ya figura como devuelto.');
+    }
+    if (d.estado === EstadoDespacho.ENTREGADO) {
+      throw new BadRequestException('Este envío ya fue entregado: no se puede marcar como devuelto.');
+    }
+    const aclaracion = String(nota ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    return this.update(
+      comprobanteId,
+      empresaId,
+      { estado: EstadoDespacho.DEVUELTO, notificar: false } as never,
+      usuarioId,
+      aclaracion ? `Devuelto por el courier (no lo recogieron): ${aclaracion}` : 'Devuelto por el courier (no lo recogieron)',
+    );
   }
 
   async upsertConfig(empresaId: number, dto: DespachoConfigDto) {

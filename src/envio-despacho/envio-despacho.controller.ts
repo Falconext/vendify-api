@@ -143,6 +143,22 @@ export class EnvioDespachoController {
     return this.service.setAutoTracking(user.empresaId, Boolean(body?.activo));
   }
 
+  /** Paquetes en la agencia que el cliente no recoge, con sus días ahí. */
+  @Get('sin-recoger')
+  sinRecoger(@User() user: any) {
+    return this.service.sinRecoger(user.empresaId);
+  }
+
+  /** El courier devolvió el paquete: queda DEVUELTO, sin aviso al cliente. */
+  @Patch('comprobante/:comprobanteId/devuelto')
+  marcarDevuelto(
+    @Param('comprobanteId', ParseIntPipe) comprobanteId: number,
+    @Body() body: { nota?: string },
+    @User() user: any,
+  ) {
+    return this.service.marcarDevuelto(comprobanteId, user.empresaId, user.id ?? undefined, body?.nota);
+  }
+
   @Get('panel')
   panel(
     @User() user: any,
