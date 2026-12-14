@@ -7,6 +7,7 @@
  * cargarlo en el portal de cada uno. Acá vive la parte que no depende de la
  * base: cómo se traduce un envío a la fila que pide cada courier.
  */
+import { AGENCIAS_SHALOM_PLANTILLA } from './agencias-shalom-plantilla';
 
 export interface OperacionItem {
   codigo: string;
@@ -29,6 +30,8 @@ export interface OperacionEnvio {
   dni: string;
   telefono: string;
   agencia: string;
+  /** Id de la agencia de destino en Shalom, si el despacho lo guardó. */
+  agenciaShalomId?: string;
   distrito: string;
   direccion: string;
   coordenadas: string;
@@ -143,20 +146,84 @@ const mercaderiaShalom = (tamano: string) => {
   return t === 'SOBRE' ? 'SOBRE' : `PAQUETE ${t}`;
 };
 
-export function filaShalom(e: OperacionEnvio, origen: string): Record<string, string | number> {
+/**
+ * Medidas (m) y peso (kg) que la plantilla de Shalom Pro pone sola al elegir la
+ * mercadería (Formato-Pro-Masivo del 02-12-2026). Van escritas como número y no
+ * como fórmula: un archivo generado no trae el resultado calculado y el
+ * cargador de Shalom leería la celda vacía.
+ */
+export const MEDIDAS_SHALOM: Record<string, { alto: number; ancho: number; largo: number; peso: number }> = {
+  SOBRE: { alto: 0.1, ancho: 0.1, largo: 0.15, peso: 0 },
+  'PAQUETE XXS': { alto: 0.15, ancho: 0.1, largo: 0.1, peso: 0.25 },
+  'PAQUETE XS': { alto: 0.2, ancho: 0.15, largo: 0.12, peso: 0.5 },
+  'PAQUETE S': { alto: 0.3, ancho: 0.3, largo: 0.12, peso: 2 },
+  'PAQUETE M': { alto: 0.3, ancho: 0.24, largo: 0.2, peso: 5 },
+  'PAQUETE L': { alto: 0.42, ancho: 0.3, largo: 0.23, peso: 10 },
+};
+
+const claveAgencia = (v: string) =>
+  sinTildes(String(v || '').replace(/\u00a0/g, ' ')).replace(/\s+/g, ' ').trim().toUpperCase();
+
+/** Nombre de la plantilla por su forma sin tildes ni espacios de más. */
+const PLANTILLA_POR_NOMBRE = new Map(
+  Object.values(AGENCIAS_SHALOM_PLANTILLA).map((nombre) => [claveAgencia(nombre), nombre]),
+);
+
+/**
+ * La agencia tal como la escribe la plantilla de Shalom Pro, que es el texto
+ * que su cargador reconoce. En el despacho se guarda "AGENCIA - PROVINCIA -
+ * DEPARTAMENTO" y la plantilla quiere solo "AGENCIA" (algunas, con doble
+ * espacio). Se busca por el id de Shalom y, si no hay, por el nombre: el más
+ * largo de la plantilla con el que empiece lo guardado.
+ */
+export function agenciaShalomPlantilla(nombre: string, id?: string | number | null): string {
+  const porId = id != null && id !== '' ? AGENCIAS_SHALOM_PLANTILLA[String(id).trim()] : undefined;
+  if (porId) return porId;
+  const limpio = String(nombre || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!limpio) return '';
+  const clave = claveAgencia(limpio);
+  const exacto = PLANTILLA_POR_NOMBRE.get(clave);
+  if (exacto) return exacto;
+  // "CHILCA HUANCAYO - HUANCAYO - JUNIN" → "CHILCA HUANCAYO": se prueban los cortes en " - ".
+  const partes = clave.split(' - ');
+  for (let n = partes.length - 1; n >= 1; n--) {
+    const base = partes.slice(0, n).join(' - ');
+    // Shalom agrega o quita el "CO" (centro de operaciones) al renombrar una agencia.
+    const candidato =
+      PLANTILLA_POR_NOMBRE.get(base) ??
+      PLANTILLA_POR_NOMBRE.get(`${base} CO`) ??
+      (base.endsWith(' CO') ? PLANTILLA_POR_NOMBRE.get(base.slice(0, -3)) : undefined);
+    if (candidato) return candidato;
+  }
+  return limpio;
+}
+
+/** Agencia de origen y tamaño de paquete por defecto del negocio. */
+export interface OrigenShalom {
+  nombre: string;
+  id?: string | null;
+  tamanoDefault?: string | null;
+}
+
+export function filaShalom(e: OperacionEnvio, origen: string | OrigenShalom): Record<string, string | number> {
+  const o: OrigenShalom = typeof origen === 'string' ? { nombre: origen } : origen;
+  // Un despacho sin tamaño propio sale con el que el negocio usa por defecto.
+  const mercaderia = mercaderiaShalom(e.tamano || o.tamanoDefault || '');
+  const medidas = MEDIDAS_SHALOM[mercaderia];
   return {
     'DESTINATARIO (DOC)': e.dni,
     'TELF. DESTINATARIO': e.telefono,
     'CONTACTO (DOC)': '',
     'TELF. CONTACTO': '',
     'NRO GRR': '',
-    ORIGEN: origen,
-    DESTINO: e.agencia || e.direccion,
-    MERCADERIA: mercaderiaShalom(e.tamano),
-    ALTO: 0,
-    ANCHO: 0,
-    LARGO: 0,
-    PESO: 0,
+    ORIGEN: agenciaShalomPlantilla(o.nombre, o.id),
+    DESTINO: e.agencia || e.agenciaShalomId ? agenciaShalomPlantilla(e.agencia, e.agenciaShalomId) : e.direccion,
+    MERCADERIA: mercaderia,
+    // Sin tamaño elegido quedan vacías, igual que en la plantilla.
+    ALTO: medidas?.alto ?? '',
+    ANCHO: medidas?.ancho ?? '',
+    LARGO: medidas?.largo ?? '',
+    PESO: medidas?.peso ?? '',
     CANTIDAD: e.nroPaquetes || 1,
   };
 }

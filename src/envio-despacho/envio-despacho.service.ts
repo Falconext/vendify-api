@@ -2195,6 +2195,7 @@ export class EnvioDespachoService {
         dni: String(e.dniDestinatario || c.cliente?.nroDoc || '').replace(/\D/g, ''),
         telefono: String(fila.courier['TELEFONO DESTINATARIO 9 DIGITOS'] || ''),
         agencia: String(e.agenciaDestino || '').trim(),
+        agenciaShalomId: String(e.shalomAgenciaDestinoId || '').trim(),
         distrito: String(e.distrito || '').trim(),
         direccion: String(e.direccionDestino || c.cliente?.direccion || '').trim(),
         coordenadas: String(e.coordenadas || '').trim(),
@@ -2284,9 +2285,15 @@ export class EnvioDespachoService {
     } else if (formato === 'SHALOM') {
       const empresa = await this.prisma.empresa.findUnique({
         where: { id: empresaId },
-        select: { shalomAgenciaOrigenNombre: true },
+        select: { shalomAgenciaOrigenNombre: true, shalomAgenciaOrigenId: true, shalomTamanoDefault: true },
       });
-      hoja(ops.map((o) => filaShalom(o, empresa?.shalomAgenciaOrigenNombre || '')), 'Worksheet', [16, 14, 14, 14, 10, 24, 34, 14, 6, 6, 6, 6, 10]);
+      // "Hoja1" y los anchos son los de la plantilla Formato-Pro-Masivo de Shalom Pro.
+      const origen = {
+        nombre: empresa?.shalomAgenciaOrigenNombre || '',
+        id: empresa?.shalomAgenciaOrigenId,
+        tamanoDefault: empresa?.shalomTamanoDefault,
+      };
+      hoja(ops.map((o) => filaShalom(o, origen)), 'Hoja1', [20, 25, 20, 25, 20, 30, 34, 15, 10, 10, 10, 10, 11]);
     } else {
       hoja(ops.map(filaGeneral), 'ENVÍOS', [16, 12, 12, 14, 30, 10, 12, 24, 34, 44, 9, 10, 11, 11, 13, 16, 16, 9, 16, 30, 26]);
       hoja(

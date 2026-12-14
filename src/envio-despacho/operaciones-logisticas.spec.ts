@@ -3,6 +3,7 @@ import {
   distritoEva,
   filaEva,
   filaGeneral,
+  agenciaShalomPlantilla,
   filaShalom,
   metodoCobroEva,
   type OperacionEnvio,
@@ -96,6 +97,55 @@ describe('plantillas', () => {
     expect(fila.DESTINO).toBe('TAMBOPATA AV UCAYALI');
     expect(fila.MERCADERIA).toBe('PAQUETE XS');
     expect(fila.ORIGEN).toBe('PRO');
+  });
+
+  it('Shalom: las medidas y el peso de cada tamaño son los de su plantilla', () => {
+    const medidas = (tamano: string) => {
+      const f = filaShalom(envio({ tamano, courier: 'SHALOM_PRO' }), 'PRO');
+      return [f.MERCADERIA, f.ALTO, f.ANCHO, f.LARGO, f.PESO];
+    };
+    expect(medidas('SOBRE')).toEqual(['SOBRE', 0.1, 0.1, 0.15, 0]);
+    expect(medidas('XXS')).toEqual(['PAQUETE XXS', 0.15, 0.1, 0.1, 0.25]);
+    expect(medidas('XS')).toEqual(['PAQUETE XS', 0.2, 0.15, 0.12, 0.5]);
+    expect(medidas('S')).toEqual(['PAQUETE S', 0.3, 0.3, 0.12, 2]);
+    expect(medidas('M')).toEqual(['PAQUETE M', 0.3, 0.24, 0.2, 5]);
+    expect(medidas('L')).toEqual(['PAQUETE L', 0.42, 0.3, 0.23, 10]);
+    // Sin tamaño, vacías como en la plantilla (no un 0 que Shalom tomaría como medida).
+    expect(medidas('')).toEqual(['', '', '', '', '']);
+  });
+
+  it('Shalom: la agencia va escrita como en la lista de su plantilla', () => {
+    // En el despacho se guarda "AGENCIA - PROVINCIA - DEPARTAMENTO"; la plantilla quiere solo la agencia.
+    expect(agenciaShalomPlantilla('CHILCA HUANCAYO - HUANCAYO - JUNIN')).toBe('CHILCA HUANCAYO');
+    expect(agenciaShalomPlantilla('PRO - LIMA - LIMA')).toBe('PRO');
+    // Algunas vienen con doble espacio o espacio duro en la plantilla.
+    expect(agenciaShalomPlantilla('TAMBOPATA AV UCAYALI CO - TAMBOPATA - MADRE DE DIOS')).toBe('TAMBOPATA AV UCAYALI  CO');
+    expect(agenciaShalomPlantilla('AV ESPERANZA')).toBe('AV  ESPERANZA');
+    expect(agenciaShalomPlantilla('Cruz de Motupe - Lima - Lima')).toBe('CRUZ\u00a0DE MOTUPE');
+    // Una agencia con guion en su propio nombre no se corta de más.
+    expect(agenciaShalomPlantilla('AV LOS VIRREYES - ATE - LIMA - LIMA')).toBe('AV LOS VIRREYES - ATE');
+    // Con el id de Shalom manda el id, diga lo que diga el texto guardado.
+    expect(agenciaShalomPlantilla('cualquier cosa', '175')).toBe('PRO');
+    expect(agenciaShalomPlantilla('cualquier cosa', 175)).toBe('PRO');
+    // Un nombre guardado antes de que Shalom le pusiera o quitara el "CO".
+    expect(agenciaShalomPlantilla('ABANCAY - ABANCAY - APURIMAC')).toBe('ABANCAY CO');
+    expect(agenciaShalomPlantilla('AV PARRA 379 CO - AREQUIPA - AREQUIPA')).toBe('AV PARRA 379');
+    // Lo que no está en la plantilla queda como estaba, sin espacios de más.
+    expect(agenciaShalomPlantilla('  AGENCIA   NUEVA ')).toBe('AGENCIA NUEVA');
+    expect(agenciaShalomPlantilla('')).toBe('');
+  });
+
+  it('Shalom: origen por id, destino por id o por nombre, y tamaño por defecto del negocio', () => {
+    const origen = { nombre: 'PRO - LIMA - LIMA', id: '175', tamanoDefault: 'XS' };
+    const fila = filaShalom(envio({ agencia: 'AV ESPERANZA - LIMA - LIMA', agenciaShalomId: '', tamano: '', courier: 'SHALOM_PRO' }), origen);
+    expect(fila.ORIGEN).toBe('PRO');
+    expect(fila.DESTINO).toBe('AV  ESPERANZA');
+    // Sin tamaño en el despacho, el del negocio, con sus medidas.
+    expect([fila.MERCADERIA, fila.ALTO, fila.ANCHO, fila.LARGO, fila.PESO]).toEqual(['PAQUETE XS', 0.2, 0.15, 0.12, 0.5]);
+    // El tamaño del despacho manda sobre el del negocio.
+    expect(filaShalom(envio({ tamano: 'M', courier: 'SHALOM_PRO' }), origen).MERCADERIA).toBe('PAQUETE M');
+    // Sin agencia (entrega a domicilio), la dirección como antes.
+    expect(filaShalom(envio({ agencia: '', direccion: 'Av. Lima 123', courier: 'SHALOM_PRO' }), origen).DESTINO).toBe('Av. Lima 123');
   });
 
   it('general: marca lo que falta para no despachar a ciegas', () => {
