@@ -1824,15 +1824,18 @@ export class ComprobanteService {
         );
     }
 
-    const montoPagado = input?.montoPagado ?? comp.saldo ?? 0;
-    const saldoActual = comp.saldo ?? 0;
+    // Al céntimo, como en PagoService: un saldo de 499.9999999999 no puede
+    // rechazar el cobro de los S/ 500 que se ven.
+    const redondear = (n: number) => Math.round(Number(n) * 100) / 100;
+    const saldoActual = redondear(comp.saldo ?? 0);
+    const montoPagado = redondear(input?.montoPagado ?? saldoActual);
 
     if (montoPagado <= 0) {
       throw new BadRequestException('El monto debe ser mayor a 0');
     }
     if (montoPagado > saldoActual) {
       throw new BadRequestException(
-        `El monto no puede exceder el saldo pendiente (${saldoActual})`,
+        `El monto no puede exceder el saldo pendiente (${saldoActual.toFixed(2)})`,
       );
     }
 
@@ -1858,7 +1861,7 @@ export class ComprobanteService {
       },
     });
 
-    const nuevoSaldo = saldoActual - montoPagado;
+    const nuevoSaldo = redondear(saldoActual - montoPagado);
     let nuevoEstado = 'PAGO_PARCIAL';
     if (nuevoSaldo <= 0) {
       nuevoEstado = 'COMPLETADO';

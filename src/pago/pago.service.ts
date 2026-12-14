@@ -100,12 +100,16 @@ export class PagoService {
         0,
       );
       const adelantoGuardado = Number((comprobante as any).adelanto ?? 0);
-      saldoActual = Math.max(
-        0,
-        Number(comprobante.mtoImpVenta) -
-          montoDescontado -
-          totalPagadoRegistrado -
-          adelantoGuardado,
+      // Al céntimo: restar decimales dejaba 499.9999999999 y cobrar los
+      // S/ 500 que se ven en pantalla "excedía el saldo" (IRBA, NV01-64).
+      saldoActual = centimos(
+        Math.max(
+          0,
+          Number(comprobante.mtoImpVenta) -
+            montoDescontado -
+            totalPagadoRegistrado -
+            adelantoGuardado,
+        ),
       );
 
       if (saldoActual > 0) {
@@ -119,9 +123,9 @@ export class PagoService {
     if (dto.monto <= 0) {
       throw new BadRequestException('El monto debe ser mayor a 0');
     }
-    if (dto.monto > saldoActual) {
+    if (centimos(dto.monto) > saldoActual) {
       throw new BadRequestException(
-        `El monto no puede exceder el saldo pendiente (${saldoActual})`,
+        `El monto no puede exceder el saldo pendiente (${saldoActual.toFixed(2)})`,
       );
     }
 
