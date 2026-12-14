@@ -1,7 +1,8 @@
-import { Injectable, Logger, HttpException } from '@nestjs/common';
+import { Injectable, Logger, HttpException, BadRequestException } from '@nestjs/common';
 import { QpseClient, QpseSendResponse } from '../common/utils/qpse.client';
 import { buildUblXml } from '../common/utils/ubl-xml';
 import { DOC_RELACIONADO_LABEL } from './dto/create-guia-remision.dto';
+import { errorPlacaGuia, normalizarPlaca } from './placa-guia';
 import axios from 'axios';
 
 @Injectable()
@@ -22,6 +23,11 @@ export class SunatGuiaService {
     const rucEmisor = String(guia.remitenteRuc || '').trim();
     const paddedCorrelativo = String(guia.correlativo).padStart(8, '0');
     const xmlFilename = `${rucEmisor}-${tipoDocCodigo}-${guia.serie}-${paddedCorrelativo}`;
+
+    // Placa fuera de formato (error SUNAT 2567): se corta aquí, antes de
+    // pedir token o firmar, para no gastar el número en un rechazo.
+    const errorPlaca = errorPlacaGuia(guia);
+    if (errorPlaca) throw new BadRequestException(errorPlaca);
 
     const documentBody = this.buildSunatDocument(guia, tipoDocCodigo);
 
@@ -413,7 +419,7 @@ export class SunatGuiaService {
           },
         },
         ...(this.llevaVehiculoYConductor(guia) &&
-        String(guia.vehiculoPlaca || '').trim()
+        normalizarPlaca(guia.vehiculoPlaca)
           ? {
               'cac:TransportHandlingUnit':
                 this.buildTransportHandlingUnitRemitente(guia),
@@ -614,11 +620,11 @@ export class SunatGuiaService {
       ? guia.vehiculosSecundarios
       : [];
     return secundarios
-      .filter((v: any) => v && String(v.placa || '').trim())
+      .filter((v: any) => v && normalizarPlaca(v.placa))
       .map((v: any) => {
         const tuce = String(v.tuce || '').trim();
         return {
-          'cbc:ID': { _text: String(v.placa).trim().toUpperCase() },
+          'cbc:ID': { _text: normalizarPlaca(v.placa) },
           ...(tuce
             ? {
                 'cac:ApplicableTransportMeans': {
@@ -647,7 +653,8 @@ export class SunatGuiaService {
   }
 
   private buildTransportHandlingUnitRemitente(guia: any): any {
-    const placa = String(guia.vehiculoPlaca || '').trim();
+    // Sin espacios ni guiones: "F1P 946" daba el rechazo 2567 de SUNAT.
+    const placa = normalizarPlaca(guia.vehiculoPlaca);
     if (!placa) return undefined;
     const secundarios = this.buildVehiculosSecundarios(guia);
     const autorizacion = this.buildAutorizacionEspecial(guia);
@@ -664,7 +671,7 @@ export class SunatGuiaService {
   }
 
   private buildTransportHandlingUnitTransportista(guia: any): any {
-    const placa = String(guia.vehiculoPlaca || '').trim();
+    const placa = normalizarPlaca(guia.vehiculoPlaca);
     const tuc = String(guia.vehiculoAutorizacion || '').trim();
     const secundarios = this.buildVehiculosSecundarios(guia);
     const autorizacion = this.buildAutorizacionEspecial(guia);

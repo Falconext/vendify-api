@@ -6,6 +6,7 @@
  * 19-11: lo mismo con el vehículo y el conductor del transporte privado (placa,
  * TUC, DNI, nombres, licencia), escritos completos en cada guía de última hora.
  */
+import { normalizarPlaca, PLACA_VALIDA } from './placa-guia';
 type GuiaPrevia = {
   sedeId: number | null;
   transportistaRuc: string | null;
@@ -61,7 +62,7 @@ const MAX = 20;
 const normalizar = (t: string) => t.trim().replace(/\s+/g, ' ').toUpperCase();
 const texto = (t: unknown) => String(t ?? '').trim();
 /** Placa como la guarda SUNAT: sin guion ni espacios ("ABC-123" = "ABC123"). */
-const placaDe = (t: unknown) => texto(t).toUpperCase().replace(/[^A-Z0-9]/g, '');
+const placaDe = (t: unknown) => normalizarPlaca(t);
 const lista = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 
 function armarFlota(guias: GuiaPrevia[], flota?: Flota) {
@@ -69,7 +70,8 @@ function armarFlota(guias: GuiaPrevia[], flota?: Flota) {
   const porPlaca = new Map<string, VehiculoSugerido & { conductores: Map<string, number> }>();
   const sumarVehiculo = (v: Partial<VehiculoSugerido> & { placa: string }, conductor?: string) => {
     const placa = placaDe(v.placa);
-    if (placa.length < 5) return;
+    // Solo placas que SUNAT acepta (6 a 8): sugerir una corta daría el 2567.
+    if (!PLACA_VALIDA.test(placa)) return;
     let previo = porPlaca.get(placa);
     if (!previo) {
       previo = {

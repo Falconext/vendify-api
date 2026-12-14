@@ -28,6 +28,7 @@ import { ComprobanteService } from '../comprobante/comprobante.service';
 import { debeDescontarDesdeOrigen, motivoDeBaja } from './stock-desde-nota';
 import { bultosSugeridos, pesoGramosDeLinea, pesoSugeridoKg } from './peso-desde-items';
 import { armarSugerencias } from './sugerencias-guia';
+import { errorPlacaGuia, MENSAJE_PLACA_INVALIDA, normalizarPlaca, PLACA_VALIDA } from './placa-guia';
 import { armarGreDesdeDespacho, courierDelDespacho, hoyLima, ubigeoPorNombres } from './gre-desde-despacho';
 import { ShalomService } from '../shalom/shalom.service';
 import { OlvaService } from '../olva/olva.service';
@@ -142,6 +143,9 @@ export class GuiaRemisionService {
       createDto.sedeOrigenId = undefined;
       createDto.sedeDestinoId = undefined;
     }
+
+    // Placa como la exige SUNAT (sin espacios ni guiones): se guarda limpia.
+    this.normalizarPlacaDto(createDto);
 
     // Validaciones de negocio
     this.validateGuiaRemision(createDto);
@@ -688,7 +692,8 @@ export class GuiaRemisionService {
     // Validar el RESULTADO de la edición (guía existente + cambios) para no
     // reenviar a SUNAT datos inválidos (p. ej. transportista = remitente en
     // transporte público → error 2560). Se valida el merge porque updateDto
-    // es parcial.
+    // es parcial. La placa se limpia antes (sin espacios ni guiones).
+    this.normalizarPlacaDto(updateDto);
     this.validateGuiaRemision({ ...guia, ...updateDto } as any);
 
     // Traslado entre sedes: el resultado de la edición manda. Si cambian las
@@ -942,6 +947,12 @@ export class GuiaRemisionService {
     const faltantes = mensajeFaltantesGuia(guia as any);
     if (faltantes) {
       throw new BadRequestException(`${faltantes} Edita la guía y vuelve a enviarla.`);
+    }
+    // Una guía guardada antes de normalizar la placa ("F1P 946") sale bien
+    // porque el XML la limpia; solo se corta si ni limpia tiene 6 a 8.
+    const errorPlaca = errorPlacaGuia(guia as any);
+    if (errorPlaca) {
+      throw new BadRequestException(`${errorPlaca}. Edita la guía y vuelve a enviarla.`);
     }
 
     try {
@@ -1240,15 +1251,31 @@ export class GuiaRemisionService {
     return limpios as unknown as Prisma.InputJsonValue;
   }
 
+  /**
+   * Deja la placa principal y las secundarias del DTO como las pide SUNAT
+   * ("F1P 946" → "F1P946"). Solo toca lo que viene en el DTO: en la edición
+   * parcial, una placa que no se manda no se borra.
+   */
+  private normalizarPlacaDto(dto: CreateGuiaRemisionDto | UpdateGuiaRemisionDto) {
+    if (typeof dto.vehiculoPlaca === 'string') {
+      dto.vehiculoPlaca = normalizarPlaca(dto.vehiculoPlaca);
+    }
+    if (Array.isArray(dto.vehiculosSecundarios)) {
+      dto.vehiculosSecundarios = dto.vehiculosSecundarios
+        .filter((x) => x && normalizarPlaca(x.placa))
+        .map((x) => ({ ...x, placa: normalizarPlaca(x.placa) }));
+    }
+  }
+
   /** Limpia los vehículos secundarios antes de guardarlos como JSON. */
   private normalizarVehiculosSecundarios(
     v?: { placa: string; tuce?: string }[],
   ) {
     if (!Array.isArray(v)) return undefined;
     const limpios = v
-      .filter((x) => x && String(x.placa || '').trim())
+      .filter((x) => x && normalizarPlaca(x.placa))
       .map((x) => ({
-        placa: String(x.placa).trim().toUpperCase(),
+        placa: normalizarPlaca(x.placa),
         ...(String(x.tuce || '').trim() ? { tuce: String(x.tuce).trim().toUpperCase() } : {}),
       }));
     return limpios as unknown as Prisma.InputJsonValue;
@@ -1320,11 +1347,8 @@ export class GuiaRemisionService {
         );
       }
 
-      const placa = String(dto.vehiculoPlaca || '').trim();
-      if (placa.length < 6) {
-        throw new BadRequestException(
-          'La placa del vehículo debe tener al menos 6 caracteres.',
-        );
+      if (!PLACA_VALIDA.test(normalizarPlaca(dto.vehiculoPlaca))) {
+        throw new BadRequestException(MENSAJE_PLACA_INVALIDA);
       }
 
       const numeroTuc = String(dto.vehiculoAutorizacion || '').trim();
@@ -1374,6 +1398,10 @@ export class GuiaRemisionService {
 
     const faltantes = mensajeFaltantesGuia(dto as any);
     if (faltantes) throw new BadRequestException(faltantes);
+
+    // Placa con formato SUNAT (6 a 8 letras y números): si no, error 2567.
+    const errorPlaca = errorPlacaGuia(dto as any);
+    if (errorPlaca) throw new BadRequestException(errorPlaca);
   }
 
   private getCurrentTime(): string {
@@ -1511,7 +1539,9 @@ export class GuiaRemisionService {
       ).toUpperCase(),
       transportistaRuc: guia.transportistaRuc,
       transportistaMTC: guia.transportistaMTC || '',
-      vehiculoPlaca: guia.vehiculoPlaca,
+      vehiculoPlaca: normalizarPlaca(guia.vehiculoPlaca) || guia.vehiculoPlaca,
+      // TUCE / Certificado de Habilitación Vehicular: SUNAT lo imprime junto a
+      // la placa y es lo que pide el fiscalizador en carretera.
       vehiculoAutorizacion: guia.vehiculoAutorizacion || '',
       // Autorización especial del vehículo y quién la emitió.
       vehiculoNroAutorizacion: guia.vehiculoNroAutorizacion || '',
@@ -1522,7 +1552,7 @@ export class GuiaRemisionService {
         : []
       ).map((v: any, i: number) => ({
         orden: i + 1,
-        placa: String(v?.placa || '').toUpperCase(),
+        placa: normalizarPlaca(v?.placa),
         tuce: String(v?.tuce || ''),
       })),
       conductoresSecundarios: (Array.isArray(guia.conductoresSecundarios)
