@@ -174,6 +174,10 @@ export class UpdateEmpresaDto {
 
   @IsOptional()
   @IsObject()
+  rotuloConfig?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsObject()
   facturaFormatoConfig?: Record<string, { visible?: boolean; size?: number }>;
 
   @IsOptional()

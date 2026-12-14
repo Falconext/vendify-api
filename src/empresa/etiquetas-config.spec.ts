@@ -24,3 +24,17 @@ describe('configuración de etiquetas de la empresa', () => {
     expect(() => etiquetasConfigValida({ fondo: `data:image/png;base64,${'A'.repeat(1_600_000)}` })).toThrow(/pesada/);
   });
 });
+
+describe('rotuloConfigValida (rótulo de envío con diseño propio, GONBAQUI)', () => {
+  const { rotuloConfigValida } = require('./etiquetas-config');
+  it('guarda el diseño con su fondo de imagen y los datos a mostrar', () => {
+    const cfg = { modo: 'marca', fondo: 'data:image/png;base64,AAAA', pie: 'COSMÉTICA · HOGAR', fragil: true };
+    expect(rotuloConfigValida(cfg)).toEqual(cfg);
+    expect(rotuloConfigValida(null)).toBeNull();
+  });
+  it('el fondo solo puede ser imagen y no puede ser enorme', () => {
+    expect(() => rotuloConfigValida({ fondo: 'javascript:alert(1)' })).toThrow(/rótulo.*imagen/);
+    expect(() => rotuloConfigValida({ fondo: `data:image/png;base64,${'A'.repeat(1_600_000)}` })).toThrow(/pesada/);
+    expect(() => rotuloConfigValida([1])).toThrow(/rótulo/);
+  });
+});

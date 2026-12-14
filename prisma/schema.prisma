@@ -127,6 +127,9 @@ model Empresa {
   boletaFormatoConfig       Json?
   /// Hoja de etiquetas por pedido (cuadrícula, diseño de fondo, pesos). Ver etiquetasPedido.ts del web.
   etiquetasConfig           Json?
+  /// Rótulo de envío con el diseño de la empresa (A4, 2 por hoja): fondo o
+  /// barra de marca, pie y qué datos van. Igual en todos sus equipos.
+  rotuloConfig              Json?
   // Textos por defecto que el negocio decide recordar para próximas cotizaciones
   // (Términos y Condiciones / Observaciones). Se autocompletan al crear una cotización.
   cotizTerminosDefault      String?

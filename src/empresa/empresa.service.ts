@@ -40,7 +40,7 @@ import { diaCalendarioLima } from '../common/utils/fecha';
 import { filtroBusquedaEmpresa } from './busqueda-empresa';
 import { pagoEnMonedaCuenta } from '../common/utils/moneda-compra';
 import { PAGO_DE_COMPRA_CON_DINERO } from '../compras/solo-credito-igv';
-import { etiquetasConfigValida } from './etiquetas-config';
+import { etiquetasConfigValida, rotuloConfigValida } from './etiquetas-config';
 
 function parseDDMMYYYY(input: string): Date {
   if (!input || input.trim() === '') {
@@ -1294,6 +1294,8 @@ export class EmpresaService {
         updateData.boletaFormatoConfig = dto.boletaFormatoConfig as any;
       if (dto.etiquetasConfig !== undefined)
         updateData.etiquetasConfig = etiquetasConfigValida(dto.etiquetasConfig) as any;
+      if (dto.rotuloConfig !== undefined)
+        updateData.rotuloConfig = rotuloConfigValida(dto.rotuloConfig) as any;
       // Impresión de comprobantes (Perfil → Configuración).
       if (dto.mostrarQrSunat !== undefined)
         updateData.mostrarQrSunat = dto.mostrarQrSunat;
