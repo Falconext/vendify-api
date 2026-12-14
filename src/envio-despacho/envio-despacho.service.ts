@@ -42,6 +42,7 @@ import {
   type LineaPaquete,
   type PaqueteSugerido,
 } from './paquete-sugerido';
+import { empresaConPesoMedidas, paqueteSinSugerencia } from './envio-peso-medidas';
 import {
   direccionDeDomicilio,
   direccionDestinoDomicilio,
@@ -377,6 +378,8 @@ export class EnvioDespachoService {
       cantidad: number;
     }[],
   ) {
+    // Interruptor apagado: nada que sugerir, y no se leen los productos.
+    if (!(await empresaConPesoMedidas(this.prisma, empresaId))) return paqueteSinSugerencia();
     const lineas = await this.lineasDePaquete(empresaId, Array.isArray(items) ? items : []);
     return this.conTamanoShalom(paqueteSugerido(lineas));
   }
@@ -387,6 +390,12 @@ export class EnvioDespachoService {
    */
   async paqueteSugeridoDeComprobante(comprobanteId: number, empresaId: number) {
     await this.validateComprobante(comprobanteId, empresaId);
+    if (!(await empresaConPesoMedidas(this.prisma, empresaId))) return paqueteSinSugerencia();
+    return this.paqueteDeComprobante(comprobanteId, empresaId);
+  }
+
+  /** El cálculo, sin mirar el interruptor: quien llama ya lo comprobó. */
+  private async paqueteDeComprobante(comprobanteId: number, empresaId: number) {
     const agrupadas = await this.prisma.envioDespachoNota.findMany({
       where: { despacho: { comprobanteId } },
       select: { comprobanteId: true },
@@ -438,8 +447,11 @@ export class EnvioDespachoService {
     const transportista = String(dto.transportista ?? guardado?.transportista ?? '').toUpperCase();
     const esShalom = transportista.includes('SHALOM');
     if (!esShalom && !transportista.includes('OLVA')) return {};
+    // Sin "Peso y medidas en los envíos" el despacho queda con lo que se escribió.
+    if (!(await empresaConPesoMedidas(this.prisma, empresaId))) return {};
     try {
-      const paquete = await this.paqueteSugeridoDeComprobante(comprobanteId, empresaId);
+      await this.validateComprobante(comprobanteId, empresaId);
+      const paquete = await this.paqueteDeComprobante(comprobanteId, empresaId);
       return camposDesdePaquete(paquete, dto, guardado, {
         esShalom,
         idDeTamano: (key) => TAMANOS_SHALOM.find((t) => t.key === key)?.id,

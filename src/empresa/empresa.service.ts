@@ -1313,6 +1313,8 @@ export class EmpresaService {
         // El interruptor se guarda un minuto en memoria: que el cambio valga ya.
         olvidarInterruptorPreventa(Number(dto.id));
       }
+      if (dto.envioPesoMedidas !== undefined)
+        updateData.envioPesoMedidas = dto.envioPesoMedidas;
       if (dto.notaCobranzaDetalle !== undefined) updateData.notaCobranzaDetalle = dto.notaCobranzaDetalle;
       if (dto.adelantoConVoucher !== undefined) updateData.adelantoConVoucher = dto.adelantoConVoucher;
       if (dto.agenciasPropiasActivo !== undefined) updateData.agenciasPropiasActivo = dto.agenciasPropiasActivo;

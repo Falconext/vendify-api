@@ -217,6 +217,60 @@ describe('ShalomService (proveedor único api.shalom-api.lat)', () => {
     expect(r.nroOrden).toBe('66479331');
   });
 
+  // Peso y medidas en los envíos (Empresa.envioPesoMedidas): las medidas del
+  // despacho van a Shalom solo con el interruptor encendido; el peso escrito
+  // va siempre, como antes.
+  it.each([
+    [false, false],
+    [true, true],
+  ])('con envioPesoMedidas=%s la guía lleva medidas: %s', async (activo, llevaMedidas) => {
+    const { svc, prisma, lat } = build();
+    lat.getAgencias.mockResolvedValue({
+      success: true,
+      data: [agencia('7', 'Lima Centro'), agencia('582', 'Cusco Centro')],
+      total: 2,
+    });
+    prisma.empresa.findUnique.mockResolvedValue(empresaCorporativa({ envioPesoMedidas: activo }));
+    prisma.envioDespacho.findFirst.mockResolvedValue({
+      id: 55,
+      nroOrden: null,
+      claveOrden: null,
+      agenciaDestino: 'Cusco Centro - CUSCO - CUSCO',
+      shalomAgenciaDestinoId: null,
+      celularDest: '999888777',
+      direccionDestino: null,
+      nombreDestinatario: 'María Quispe',
+      dniDestinatario: '44273815',
+      contenidoPaquete: '1 Caja',
+      nroPaquetes: 1,
+      montoCOD: null,
+      pesoKg: 2,
+      altoCm: 10,
+      anchoCm: 20,
+      largoCm: 30,
+      comprobante: { id: 9, serie: 'B001', correlativo: 12, cliente: null, detalles: [] },
+    });
+    prisma.envioDespacho.update.mockResolvedValue({
+      id: 55,
+      nroOrden: '66479331',
+      claveOrden: '3KTH',
+      claveEnvio: null,
+      shalomGuiaCreadaEn: new Date(),
+    });
+
+    await svc.crearGuiaDesdeDespacho(9, 100);
+
+    const enviado = lat.createOrder.mock.calls[0][0];
+    expect(enviado.peso).toBe('2');
+    if (llevaMedidas) {
+      expect(enviado).toMatchObject({ alto: '10', ancho: '20', largo: '30' });
+    } else {
+      expect(enviado).not.toHaveProperty('alto');
+      expect(enviado).not.toHaveProperty('ancho');
+      expect(enviado).not.toHaveProperty('largo');
+    }
+  });
+
   it('sin agencia de origen configurada no se genera la guía', async () => {
     const { svc, prisma, lat } = build();
     lat.getAgencias.mockResolvedValue({ success: true, data: [agencia('582', 'Cusco Centro')] });

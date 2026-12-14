@@ -218,6 +218,11 @@ export class UpdateEmpresaDto {
   preventaEnPedidos?: boolean;
 
   /** PF fase 5: opciones por empresa, apagadas por defecto. */
+  /** Peso y medidas en los envíos (datos de envío del producto y paquete sugerido). */
+  @IsOptional()
+  @IsBoolean()
+  envioPesoMedidas?: boolean;
+
   @IsOptional()
   @IsBoolean()
   notaCobranzaDetalle?: boolean;

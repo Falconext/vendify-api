@@ -82,6 +82,8 @@ const CAMPOS_SOLO_ADMIN = [
   'nroOperacionUnico',
   // Preventas en notas de pedido: cambia qué se puede vender sin stock.
   'preventaEnPedidos',
+  // Peso y medidas en los envíos: cambia formularios de productos y despacho.
+  'envioPesoMedidas',
   // PF fase 5: cobranza en la nota, voucher, agencias propias, datos
   // logísticos, botones de WhatsApp y filtros de fecha.
   'notaCobranzaDetalle',

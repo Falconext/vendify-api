@@ -39,6 +39,19 @@ describe('PUT /empresa/mia: qué puede cambiar cada rol', () => {
     ).toThrow(ForbiddenException);
   });
 
+  // "Peso y medidas en los envíos": lo enciende o apaga solo el administrador.
+  it('envioPesoMedidas lo guarda el administrador y no un empleado', () => {
+    expect(camposDeMiEmpresa({ envioPesoMedidas: true }, 'ADMIN_EMPRESA')).toEqual({
+      envioPesoMedidas: true,
+    });
+    expect(camposDeMiEmpresa({ envioPesoMedidas: false }, 'ADMIN_EMPRESA')).toEqual({
+      envioPesoMedidas: false,
+    });
+    expect(() =>
+      camposDeMiEmpresa({ envioPesoMedidas: true }, 'USUARIO_EMPRESA'),
+    ).toThrow(ForbiddenException);
+  });
+
   it('un empleado sigue guardando las preferencias del POS', () => {
     const cuerpo = {
       cotizTerminosDefault: 'T',

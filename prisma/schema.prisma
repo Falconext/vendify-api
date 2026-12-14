@@ -296,6 +296,10 @@ model Empresa {
   mensajeResena                 String?
   mensajePedidoRecibido         String?
   mensajePedidoEnviado          String?
+  // Peso y medidas en los envíos: el producto guarda sus "Datos para envío" y
+  // al coordinar un envío el paquete (peso, medidas, tamaño de Shalom) se
+  // completa solo. false = como antes: el asesor escribe lo que haga falta.
+  envioPesoMedidas              Boolean                       @default(false)
   // Formato preseleccionado al imprimir un comprobante: TICKET | A4 | A5.
   formatoImpresionDefault   String                        @default("TICKET")
   // Abrir el diálogo de impresión apenas se emite el comprobante, sin que el

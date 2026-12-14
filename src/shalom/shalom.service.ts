@@ -25,6 +25,7 @@ import { ConectarInstanciaDto, CrearGuiaDto } from './dto/shalom.dto';
 import { destinatarioNoCuadra } from './destinatario-guia';
 import { destinoDelEnvio } from '../envio-despacho/destino-envio';
 import { direccionDeDomicilio } from '../envio-despacho/direccion-domicilio';
+import { medidasParaGuiaShalom } from '../envio-despacho/envio-peso-medidas';
 import { lineasDelRotulo } from './rotulo-datos';
 import { esCaidaDelCourier, excepcionCaida } from '../common/couriers/disponibilidad-courier';
 import { cuentaMathyu, paqueteMathyu } from '../common/couriers/mathyu.client';
@@ -794,6 +795,8 @@ export class ShalomService {
         shalomAutoGuiaActivo: true,
         shalomClavesRetiro: true,
         shalomTamanoDefault: true,
+        // Peso y medidas en los envíos: sin él la guía no lleva medidas.
+        envioPesoMedidas: true,
         plan: { select: { nombre: true, features: { select: { featureKey: true, enabled: true } } } },
       },
     });
@@ -1696,14 +1699,9 @@ export class ShalomService {
           ? { declaracion_jurada: declararContenido(envio.tipoMercaderia, envio.contenidoPaquete) }
           : {}),
         ...(Number(envio.pesoKg) > 0 ? { peso: String(Number(envio.pesoKg)) } : {}),
-        // Medidas del paquete (cm), si el despacho las tiene: van las tres o ninguna.
-        ...(Number(envio.altoCm) > 0 && Number(envio.anchoCm) > 0 && Number(envio.largoCm) > 0
-          ? {
-              alto: String(Number(envio.altoCm)),
-              ancho: String(Number(envio.anchoCm)),
-              largo: String(Number(envio.largoCm)),
-            }
-          : {}),
+        // Medidas del paquete (cm), si el despacho las tiene: van las tres o
+        // ninguna, y solo con "Peso y medidas en los envíos" encendido.
+        ...medidasParaGuiaShalom(empresa.envioPesoMedidas, envio),
       }).catch((error: any) => {
         if (!(error instanceof BadRequestException)) throw error;
         return { success: false, message: error.message, error };
