@@ -32,3 +32,33 @@ export function mensajeLineasACero(lineas: LineaConValor[]): string {
     'Quítalos o márcalos como gratuitos (regalo, bonificación) antes de emitir.'
   );
 }
+
+/**
+ * Un regalo también necesita su valor (IRBA, 12-12: NV a S/ 0 de campaña →
+ * boleta con los productos marcados "Gratuito – Publicidad" pero en S/ 0).
+ * SUNAT pide el valor referencial de la línea gratuita para calcularle el
+ * tributo GRA; en 0 rechaza con el mismo 3105 y quema el número.
+ *
+ * Si la línea llega en 0, se toma el precio del producto en el catálogo: no
+ * se cobra igual, solo se declara cuánto vale.
+ */
+export function valorReferencialGratuito(precio: number, precioCatalogo: unknown): number {
+  if (Number(precio) > 0) return Number(precio);
+  const catalogo = Number(precioCatalogo);
+  return catalogo > 0 ? catalogo : 0;
+}
+
+/** Las gratuitas que siguen sin valor referencial (ítem libre o producto sin precio). */
+export function gratuitasSinValor<T extends LineaConValor>(lineas: T[]): T[] {
+  return lineas.filter(
+    (l) => esAfectacionGratuita(Number(l.tipAfeIgv)) && !(Math.round(Number(l.mtoValorVenta) * 100) > 0),
+  );
+}
+
+export function mensajeGratuitasSinValor(lineas: LineaConValor[]): string {
+  const nombres = lineas.map((l) => String(l.descripcion ?? '').trim()).filter(Boolean);
+  return (
+    `SUNAT pide el valor de los productos gratuitos${nombres.length ? `: ${nombres.join(', ')}` : ''}. ` +
+    'Ponles su precio normal: al estar marcados como gratuitos no se cobran, solo se declara cuánto valen.'
+  );
+}

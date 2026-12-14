@@ -1,4 +1,4 @@
-import { lineasACero, mensajeLineasACero } from './linea-a-cero';
+import { gratuitasSinValor, lineasACero, mensajeGratuitasSinValor, mensajeLineasACero, valorReferencialGratuito } from './linea-a-cero';
 
 describe('lineasACero', () => {
   it('una línea gravada a S/ 0 se rechaza (HENKO B001-2905)', () => {
@@ -26,5 +26,23 @@ describe('lineasACero', () => {
     expect(mensajeLineasACero([{ descripcion: '6 REGALOS BUFANDAS', tipAfeIgv: 10, mtoValorVenta: 0 }])).toMatch(
       /S\/ 0.*6 REGALOS BUFANDAS.*gratuitos/,
     );
+  });
+});
+
+describe('gratuitas sin valor (IRBA B0A1-20)', () => {
+  it('una gratuita en S/ 0 toma el precio del catálogo como valor referencial', () => {
+    expect(valorReferencialGratuito(0, '80.000000')).toBe(80);
+    expect(valorReferencialGratuito(25, 80)).toBe(25);
+    expect(valorReferencialGratuito(0, null)).toBe(0);
+  });
+
+  it('la gratuita que sigue en 0 se frena con un mensaje claro', () => {
+    const lineas = [
+      { descripcion: 'SAROPET 10 - 20 KG', tipAfeIgv: 14, mtoValorVenta: 0 },
+      { descripcion: 'MUESTRA', tipAfeIgv: '15', mtoValorVenta: 6.78 },
+      { descripcion: 'NORMAL', tipAfeIgv: 10, mtoValorVenta: 0 },
+    ];
+    expect(gratuitasSinValor(lineas).map((l) => l.descripcion)).toEqual(['SAROPET 10 - 20 KG']);
+    expect(mensajeGratuitasSinValor(gratuitasSinValor(lineas))).toMatch(/valor.*SAROPET 10 - 20 KG.*precio normal/);
   });
 });

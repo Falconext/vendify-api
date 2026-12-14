@@ -126,7 +126,13 @@ const CAMPOS_DESPACHO_LISTA = {
 import { ESTADOS_OT, esEstadoOT, filtroEstadoOT } from './utils/estado-ot';
 import { problemasNotaCredito, problemasNotaDebito } from './reglas-nota';
 import { contactoNegocio } from '../common/utils/contacto-negocio';
-import { lineasACero, mensajeLineasACero } from './linea-a-cero';
+import {
+  gratuitasSinValor,
+  lineasACero,
+  mensajeGratuitasSinValor,
+  mensajeLineasACero,
+  valorReferencialGratuito,
+} from './linea-a-cero';
 import {
   MAX_NOTAS_POR_LOTE,
   boletaDeNota,
@@ -3057,7 +3063,7 @@ export class ComprobanteService {
       );
       // El precio ya llega convertido a soles desde el POS (los productos en USD se
       // convierten al agregarlos al carrito con el TC del día). El comprobante es en PEN.
-      const precioConIgv =
+      let precioConIgv =
         item.nuevoValorUnitario != null
           ? Number(item.nuevoValorUnitario)
           : Number((prod as any).precioUnitario);
@@ -3067,6 +3073,12 @@ export class ComprobanteService {
             afectacionDeLinea(item.tipoAfectacionIGV, (prod as any).tipoAfectacionIGV, empresaAfectacion),
             10,
           );
+
+      // Regalo en S/ 0 (p. ej. de una nota de venta a 0): el valor referencial es
+      // el precio del catálogo. Ver valorReferencialGratuito.
+      if (this.esGratuito(tipAfeIgv)) {
+        precioConIgv = valorReferencialGratuito(precioConIgv, (prod as any).precioUnitario);
+      }
 
       let valorUnitario: number;
       let igvMonto: number;
@@ -4272,6 +4284,8 @@ export class ComprobanteService {
     if ((formalTipo === '01' || formalTipo === '03') && !importado) {
       const aCero = lineasACero(detalleFinal);
       if (aCero.length) throw new BadRequestException(mensajeLineasACero(aCero));
+      const sinValor = gratuitasSinValor(detalleFinal);
+      if (sinValor.length) throw new BadRequestException(mensajeGratuitasSinValor(sinValor));
     }
 
     // Detracción (SPOT): SUNAT emite la operación como Tipo 1001 y exige Código de Producto
