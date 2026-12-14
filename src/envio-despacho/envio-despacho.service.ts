@@ -1,3 +1,5 @@
+import { ModuleRef } from '@nestjs/core';
+import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import { agenciaParaAviso, nombreDeOtraAgencia, normalizarAgenciaTransporte, OTRA_AGENCIA } from './agencia-transporte';
 import {
   Injectable,
@@ -36,6 +38,22 @@ import { rastreoPublico } from '../common/couriers/rastreo-publico';
 
 /** Mensaje que saldría al cliente, armado sin enviarlo (vista previa). */
 type MensajeArmado = { telefono: string; texto: string };
+
+/** Lo que pasó con el aviso al cliente (para avisarle al negocio si no salió). */
+interface RegistroAviso {
+  salio: boolean;
+  intento: boolean;
+  error: string | null;
+  cliente: string | null;
+  pedido: string | null;
+}
+
+const ETIQUETA_ESTADO_AVISO: Partial<Record<EstadoDespacho, string>> = {
+  [EstadoDespacho.EN_CAMINO]: 'En camino',
+  [EstadoDespacho.EN_AGENCIA]: 'En agencia',
+  [EstadoDespacho.EN_DESTINO]: 'En destino',
+  [EstadoDespacho.ENTREGADO]: 'Entregado',
+};
 
 const ESTADOS_NOTIFICABLES = new Set([
   EstadoDespacho.EN_CAMINO,
@@ -144,6 +162,7 @@ export class EnvioDespachoService {
     private prisma: PrismaService,
     private repartidorService: RepartidorService,
     private whatsapp: WhatsAppService,
+    private moduleRef: ModuleRef,
   ) {}
 
   async getByComprobante(comprobanteId: number, empresaId: number) {
@@ -828,6 +847,12 @@ export class EnvioDespachoService {
     return { data: todos, total: todos.length };
   }
 
+  /**
+   * Avisa al cliente y, si no le llegó NADA (sin celular, número inválido,
+   * WhatsApp caído), se lo dice al negocio en el panel. Antes la falla quedaba
+   * solo en el log: el pedido cambiaba de estado y el cliente se quedaba sin
+   * saber (27-11).
+   */
   private async notificarCambioEstado(
     comprobanteId: number,
     empresaId: number,
@@ -835,6 +860,44 @@ export class EnvioDespachoService {
     repartidorNombre: string | null,
     /** Si viene, no se envía nada: se deja acá el mensaje que saldría (vista previa). */
     armado?: MensajeArmado[],
+  ): Promise<void> {
+    const registro: RegistroAviso = { salio: false, intento: false, error: null, cliente: null, pedido: null };
+    await this.armarYEnviarAviso(comprobanteId, empresaId, estado, repartidorNombre, armado, registro);
+    if (!armado && registro.intento && !registro.salio) {
+      await this.avisarAvisoNoSalio(empresaId, comprobanteId, estado, registro);
+    }
+  }
+
+  private async avisarAvisoNoSalio(
+    empresaId: number,
+    comprobanteId: number,
+    estado: EstadoDespacho,
+    registro: RegistroAviso,
+  ): Promise<void> {
+    const motivo = registro.error ?? 'no se pudo enviar';
+    try {
+      const notificaciones = this.moduleRef.get(NotificacionesService, { strict: false });
+      await notificaciones.notificarAdminsEmpresa({
+        empresaId,
+        tipo: 'WARNING',
+        titulo: `No le llegó el aviso a ${registro.cliente ?? 'tu cliente'} · ${registro.pedido ?? ''}`.trim(),
+        mensaje:
+          `El pedido pasó a "${ETIQUETA_ESTADO_AVISO[estado] ?? estado}", pero el WhatsApp al cliente no salió (${motivo}). ` +
+          'Avísale tú o revisa su celular en la ficha del cliente o en "Editar despacho".',
+        metaData: { tipo: 'AVISO_DESPACHO_NO_SALIO', comprobanteId, estado, motivo },
+      });
+    } catch (e) {
+      this.logger.warn(`No se pudo avisar que el aviso de ${comprobanteId} no salió: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  private async armarYEnviarAviso(
+    comprobanteId: number,
+    empresaId: number,
+    estado: EstadoDespacho,
+    repartidorNombre: string | null,
+    armado: MensajeArmado[] | undefined,
+    registro: RegistroAviso,
   ): Promise<void> {
     const [comprobante, empresa, config, envio] = await Promise.all([
       this.prisma.comprobante.findFirst({
@@ -860,15 +923,38 @@ export class EnvioDespachoService {
           claveEnvio: true,
           nroOrden: true,
           claveOrden: true,
+          celularDest: true,
         },
       }),
     ]);
 
-    const telefono = comprobante?.cliente?.telefono;
-    if (!telefono) return;
+    if (!comprobante) return;
+    registro.cliente = comprobante.cliente?.nombre ?? null;
+    registro.pedido = `${comprobante.serie}-${String(comprobante.correlativo).padStart(8, '0')}`;
+    // Sin celular en la ficha (CLIENTES VARIOS, cliente sin datos) va al
+    // "celular de destino" del despacho: antes no salía nada y nadie se enteraba.
+    const telefono =
+      String(comprobante.cliente?.telefono ?? '').trim() ||
+      String(envio?.celularDest ?? '').trim();
+    // Sin celular solo se cuenta como falla cuando de verdad tocaba avisar
+    // (una empresa que apagó ese aviso no debe recibir la alerta).
+    if (!telefono && armado) return;
     const avisar = async (texto: string) => {
-      if (armado) armado.push({ telefono, texto });
-      else await this.whatsapp.enviarTexto(telefono, texto);
+      if (armado) {
+        armado.push({ telefono, texto });
+        return;
+      }
+      registro.intento = true;
+      if (!telefono) {
+        registro.error = 'el cliente no tiene celular';
+        return;
+      }
+      const r = await this.whatsapp.enviarTexto(telefono, texto);
+      if (r.success) registro.salio = true;
+      else {
+        this.logger.warn(`WA de despacho no salió a ${telefono}: ${r.error}`);
+        registro.error = r.error ? String(r.error) : null;
+      }
     };
 
     const esEnCamino = estado === EstadoDespacho.EN_CAMINO;
