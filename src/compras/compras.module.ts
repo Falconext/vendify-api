@@ -15,10 +15,11 @@ import { OrdenCompraService } from './orden-compra.service';
 import { NotificacionesModule } from '../notificaciones/notificaciones.module';
 import { CostoReposicionController } from './costo-reposicion.controller';
 import { CostoReposicionService } from './costo-reposicion.service';
+import { HistorialComprasProductoService } from './historial-compras-producto.service';
 
 @Module({
   imports: [PrismaModule, KardexModule, ProductoModule, ComprobanteModule, GeminiModule, S3Module, ClienteModule, TipoCambioModule, NotificacionesModule],
   controllers: [OrdenCompraController, CostoReposicionController, ComprasController],
-  providers: [ComprasService, OrdenCompraService, ImportarComprasService, CostoReposicionService],
+  providers: [ComprasService, OrdenCompraService, ImportarComprasService, CostoReposicionService, HistorialComprasProductoService],
 })
 export class ComprasModule {}

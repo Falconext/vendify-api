@@ -19,6 +19,7 @@ import {
 import { Response } from 'express';
 import { ComprasService } from './compras.service';
 import { ImportarComprasService } from './importar-compras.service';
+import { HistorialComprasProductoService } from './historial-compras-producto.service';
 import { CrearCompraDto } from './dto/crear-compra.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -36,6 +37,7 @@ export class ComprasController {
   constructor(
     private readonly comprasService: ComprasService,
     private readonly importarCompras: ImportarComprasService,
+    private readonly historialProducto: HistorialComprasProductoService,
   ) {}
 
   // ── Importación masiva de compras desde Excel ──────────────────────────
@@ -190,6 +192,16 @@ export class ComprasController {
         : null
       : req.user.sedeId;
     return this.comprasService.listar(req.user.empresaId, query, sedeId);
+  }
+
+  /**
+   * Últimas compras de un producto (proveedor, documento, fecha, precio),
+   * para verlas desde el punto de venta. Quien tiene "ocultar precio de
+   * costo" no las ve.
+   */
+  @Get('historial-producto/:productoId')
+  historialDeProducto(@Request() req, @Param('productoId', ParseIntPipe) productoId: number) {
+    return this.historialProducto.historial(req.user, productoId);
   }
 
   @Get(':id')
