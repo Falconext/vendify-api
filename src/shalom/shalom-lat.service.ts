@@ -153,6 +153,20 @@ export class ShalomLatService {
     return m.caido ? lat : { caido: false, desde: null, revisadoEn: m.revisadoEn };
   }
 
+  /**
+   * ¿Mathyu falla también en una lectura? Se usa antes de mandar por .lat una
+   * guía que Mathyu no pudo crear (respaldo-lat.ts): si las agencias responden,
+   * la caída no es general y la guía se queda pendiente.
+   */
+  async mathyuNoResponde(): Promise<boolean> {
+    try {
+      await this.mathyu.agenciasShalom();
+      return false;
+    } catch (e: any) {
+      return Boolean(e?.courierCaido) || e?.mathyuStatus == null;
+    }
+  }
+
   /** El intermediario principal (Mathyu), para crear guías y bajar documentos desde ShalomService. */
   get mathyuCliente(): MathyuClient {
     return this.mathyu;

@@ -859,3 +859,77 @@ describe('ShalomService · toda lectura guardada avanza el despacho (i-Touch, 27
     expect(new ShalomService({} as any, { mathyuCliente: null } as any).mathyuActivo()).toBe(false);
   });
 });
+
+describe('ShalomService · Mathyu caído al crear la guía (30-11)', () => {
+  const caida500 = () => Object.assign(new Error('Ocurrió un error inesperado'), { mathyuStatus: 500, courierCaido: true });
+  const preparar = (opts: { sondeoFalla: boolean; error?: any; instancia?: string | null }) => {
+    const mathyu = { activo: true, crearGuiaShalom: jest.fn().mockRejectedValue(opts.error ?? caida500()) };
+    const lat: any = {
+      mathyuCliente: mathyu,
+      mathyuNoResponde: jest.fn().mockResolvedValue(opts.sondeoFalla),
+      getAgencias: jest.fn().mockResolvedValue({
+        success: true,
+        data: ['7', '582'].map((terId) => ({ terId, nombre: terId === '7' ? 'Lima Centro' : 'Cusco Centro', departamento: 'CUSCO', provincia: 'CUSCO', distrito: 'WANCHAQ', estado: 'ACTIVO', aereo: false, label: `${terId === '7' ? 'Lima Centro' : 'Cusco Centro'} - CUSCO - CUSCO` })),
+        total: 2,
+      }),
+      quote: jest.fn().mockResolvedValue({ ok: true }),
+      catalogoProductos: jest.fn().mockResolvedValue({}),
+      consultarDni: jest.fn().mockResolvedValue({ data: { nombres: 'JOSE CARLOS', apellidoPaterno: 'MENDOZA', apellidoMaterno: 'BUSTAMANTE' } }),
+      createOrder: jest.fn().mockResolvedValue({ data: { orderNumber: '66479331', orderCode: '3KTH' } }),
+    };
+    const prisma: any = {
+      empresa: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 100, nombreComercial: 'Tienda Demo', razonSocial: 'Tienda Demo SAC',
+          shalomEmail: 'demo@tienda.com', shalomPassword: 'secreta',
+          shalomInstanceId: opts.instancia === undefined ? 'inst-1' : opts.instancia,
+          shalomInstanceEstado: 'CONECTADA', shalomAgenciaOrigenId: '7', shalomAgenciaOrigenNombre: 'Lima Centro - LIMA - LIMA',
+          plan: { nombre: 'CORPORATIVO', features: [{ featureKey: 'tieneShalomGuias', enabled: true }] },
+        }),
+        update: jest.fn(),
+      },
+      envioDespacho: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 55, nroOrden: null, claveOrden: null, agenciaDestino: 'Cusco Centro - CUSCO - CUSCO',
+          shalomAgenciaDestinoId: null, celularDest: '999888777', direccionDestino: null,
+          nombreDestinatario: 'María Quispe', dniDestinatario: '44273815', contenidoPaquete: '1 Caja',
+          nroPaquetes: 1, montoCOD: null, guiaPendiente: false,
+          comprobante: { id: 9, serie: 'B001', correlativo: 12, cliente: null, detalles: [] },
+        }),
+        update: jest.fn().mockResolvedValue({ id: 55, nroOrden: '66479331', claveOrden: '3KTH', claveEnvio: null, shalomGuiaCreadaEn: new Date() }),
+        updateMany: jest.fn(),
+        findUnique: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+    };
+    return { svc: new ShalomService(prisma, lat), lat, mathyu, prisma };
+  };
+
+  it('Mathyu responde 500 y tampoco da agencias → la guía sale por .lat', async () => {
+    const { svc, lat, mathyu, prisma } = preparar({ sondeoFalla: true });
+    await svc.crearGuiaDesdeDespacho(9, 100);
+    expect(mathyu.crearGuiaShalom).toHaveBeenCalledTimes(1);
+    expect(lat.createOrder).toHaveBeenCalledWith(expect.objectContaining({ instanceId: 'inst-1', origen: 7, destino: 582 }));
+    expect(prisma.envioDespacho.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ nroOrden: '66479331' }) }),
+    );
+  });
+
+  it('si las agencias de Mathyu responden, no va a .lat: queda pendiente', async () => {
+    const { svc, lat } = preparar({ sondeoFalla: false });
+    await expect(svc.crearGuiaDesdeDespacho(9, 100)).rejects.toThrow(/pendiente/);
+    expect(lat.createOrder).not.toHaveBeenCalled();
+  });
+
+  it('un timeout de Mathyu no pasa a .lat (la guía pudo quedar creada)', async () => {
+    const { svc, lat } = preparar({ sondeoFalla: true, error: new Error('The operation was aborted due to timeout') });
+    await expect(svc.crearGuiaDesdeDespacho(9, 100)).rejects.toThrow(/pendiente/);
+    expect(lat.createOrder).not.toHaveBeenCalled();
+  });
+
+  it('un rechazo 400 de Shalom vía Mathyu se avisa tal cual, sin .lat', async () => {
+    const { svc, lat } = preparar({ sondeoFalla: true, error: Object.assign(new Error('Celular inválido'), { mathyuStatus: 400, courierCaido: false }) });
+    await expect(svc.crearGuiaDesdeDespacho(9, 100)).rejects.toThrow(/Shalom rechazó el envío: Celular inválido/);
+    expect(lat.createOrder).not.toHaveBeenCalled();
+  });
+});

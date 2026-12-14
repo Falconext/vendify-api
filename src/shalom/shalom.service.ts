@@ -27,6 +27,7 @@ import { lineasDelRotulo } from './rotulo-datos';
 import { esCaidaDelCourier, excepcionCaida } from '../common/couriers/disponibilidad-courier';
 import { paqueteMathyu } from '../common/couriers/mathyu.client';
 import { limpiarPendiente, marcarPendiente } from '../common/couriers/guia-pendiente';
+import { puedeSalirPorLat } from './respaldo-lat';
 
 export type { ShalomAgencia, ShalomOrderInput } from './shalom-lat.service';
 
@@ -1442,13 +1443,20 @@ export class ShalomService {
       } catch (error: any) {
         if (error instanceof HttpException) throw error;
         if (error?.courierCaido || error?.mathyuStatus == null) {
-          // Sin respuesta o 5xx: se trata como caída (guía pendiente).
-          this.logger.warn(`Mathyu no respondió al crear la guía del comprobante ${comprobanteId}: ${error?.message}`);
-          throw excepcionCaida('SHALOM', 'La guía quedó pendiente y se reintenta sola.');
+          // Mathyu caído del todo y la empresa tiene .lat: la guía sigue por
+          // .lat más abajo (respaldo-lat.ts). Si no, sin respuesta o 5xx se
+          // trata como caída (guía pendiente).
+          if (puedeSalirPorLat(error, await this.lat.mathyuNoResponde(), empresa.shalomInstanceId)) {
+            this.logger.warn(`Mathyu caído (${error?.message}): la guía del comprobante ${comprobanteId} sale por .lat`);
+          } else {
+            this.logger.warn(`Mathyu no respondió al crear la guía del comprobante ${comprobanteId}: ${error?.message}`);
+            throw excepcionCaida('SHALOM', 'La guía quedó pendiente y se reintenta sola.');
+          }
+        } else {
+          // 4xx: Shalom (vía Mathyu) rechazó los datos.
+          this.logger.error(`Mathyu rechazó la guía del comprobante ${comprobanteId}: ${error?.message}`);
+          throw new BadRequestException(`Shalom rechazó el envío: ${error?.message}`);
         }
-        // 4xx: Shalom (vía Mathyu) rechazó los datos.
-        this.logger.error(`Mathyu rechazó la guía del comprobante ${comprobanteId}: ${error?.message}`);
-        throw new BadRequestException(`Shalom rechazó el envío: ${error?.message}`);
       }
     }
 
