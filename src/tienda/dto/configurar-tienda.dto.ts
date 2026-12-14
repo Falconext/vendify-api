@@ -134,6 +134,11 @@ export class ConfigurarTiendaDto {
   @IsBoolean()
   tiendaVentaSinStock?: boolean;
 
+  /** El catálogo no lista los productos agotados (la ficha por enlace sí abre). */
+  @IsOptional()
+  @IsBoolean()
+  tiendaOcultarAgotados?: boolean;
+
   // === Stock de la tienda virtual por sede (ver tienda/stock-tienda.ts) ===
   /** SEDE (una sede) | CLIENTE (el comprador elige) | TODAS (suma de sedes). */
   @IsOptional()

@@ -41,6 +41,7 @@ export const CAMPOS_CONFIG_ENVIO = [
   'aceptaRecojo',
   'aceptaEnvio',
   'tiendaVentaSinStock',
+  'tiendaOcultarAgotados',
   'direccionRecojo',
   'tiempoPreparacionMin',
   'couriersTienda',

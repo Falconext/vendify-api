@@ -570,6 +570,60 @@ describe('StockTienda (con Prisma)', () => {
     });
   });
 
+  it('ocultar agotados: el contexto lo toma de la empresa y por defecto está apagado', async () => {
+    const prisma = prismaStock({ productos: [] });
+    prisma.sede.findMany.mockResolvedValue([CENTRO]);
+    const st = new StockTienda(prisma);
+    expect((await st.contexto({ id: 9 })).ocultarAgotados).toBe(false);
+    expect((await st.contexto({ id: 9, tiendaOcultarAgotados: true })).ocultarAgotados).toBe(true);
+  });
+
+  it('ocultar agotados, una sede: stock > 0 en la sede, por variante, sin fila con stock global, servicios y preventa', async () => {
+    const prisma = prismaStock({ productos: [] });
+    prisma.sede.findMany.mockResolvedValue([CENTRO]);
+    prisma.productoStock.groupBy.mockResolvedValue([{ productoId: 70 }, { productoId: 8 }]);
+    const st = new StockTienda(prisma);
+    const ctx = await st.contexto({ id: 9, tiendaOcultarAgotados: true });
+    const filtro: any = await st.filtroConStock(ctx);
+    const args = prisma.productoStock.groupBy.mock.calls[0][0];
+    expect(args.where).toEqual({ sedeId: { in: [1] }, producto: { empresaId: 9 } });
+    expect(args.having).toEqual({ stock: { _sum: { gt: 0 } } });
+    expect(filtro.OR).toEqual(
+      expect.arrayContaining([
+        { id: { in: [70, 8] } },
+        { variantes: { some: { estado: 'ACTIVO', id: { in: [70, 8] } } } },
+        { stock: { gt: 0 }, stocks: { none: { sedeId: { in: [1] } } } },
+        { atributosTecnicos: { path: ['tipoProducto'], equals: 'SERVICIO' } },
+        { preventaActiva: true },
+      ]),
+    );
+  });
+
+  it('ocultar agotados, TODAS con varias sedes: la suma de las sedes, sin caer al stock global', async () => {
+    const prisma = prismaStock({ productos: [] });
+    prisma.productoStock.groupBy.mockResolvedValue([]);
+    const st = new StockTienda(prisma);
+    const ctx = await st.contexto({ id: 9, tiendaStockModo: 'TODAS', tiendaSedesIds: [1, 2], tiendaOcultarAgotados: true });
+    const filtro: any = await st.filtroConStock(ctx);
+    expect(prisma.productoStock.groupBy.mock.calls[0][0].where.sedeId).toEqual({ in: [1, 2] });
+    expect(filtro.OR).toContainEqual({ id: { in: [] } });
+    expect(JSON.stringify(filtro)).not.toContain('"none"');
+  });
+
+  it('ocultar agotados, sin sedes: Producto.stock o alguna variante con stock', async () => {
+    const prisma = prismaStock({ productos: [] });
+    prisma.sede.findMany.mockResolvedValue([]);
+    const st = new StockTienda(prisma);
+    const filtro: any = await st.filtroConStock(await st.contexto({ id: 9, tiendaOcultarAgotados: true }));
+    expect(filtro.OR).toEqual(
+      expect.arrayContaining([
+        { stock: { gt: 0 } },
+        { variantes: { some: { estado: 'ACTIVO', stock: { gt: 0 } } } },
+      ]),
+    );
+    expect(prisma.productoStock.groupBy).not.toHaveBeenCalled();
+  });
+
   it('aplicar: reemplaza stock del producto y de sus variantes y agrega vendible', async () => {
     const prisma = prismaStock({
       productos: [

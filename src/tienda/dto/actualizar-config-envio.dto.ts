@@ -29,6 +29,11 @@ export class ActualizarConfigEnvioDto {
   @IsBoolean()
   tiendaVentaSinStock?: boolean;
 
+  /** El catálogo no lista los productos agotados (la ficha por enlace sí abre). */
+  @IsOptional()
+  @IsBoolean()
+  tiendaOcultarAgotados?: boolean;
+
 
   @IsOptional()
   @IsBoolean()
