@@ -13,6 +13,19 @@ export function medidaEnvio(v: unknown): Decimal | null | undefined {
   return n === 0 ? null : new Decimal(n);
 }
 
+/**
+ * Paquetes en que viaja una unidad del producto, tal como se guarda: entero
+ * de 1 en adelante. `undefined` no toca el dato; `null`, vacío o 0 lo borran
+ * (vuelve a ir en la caja común). Un valor que no es entero positivo se ignora.
+ */
+export function paquetesEnvio(v: unknown): number | null | undefined {
+  if (v === undefined) return undefined;
+  if (v === null || (typeof v === 'string' && v.trim() === '')) return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > 999) return undefined;
+  return n === 0 ? null : n;
+}
+
 /** Encabezados del Excel de productos para los datos de envío. */
 export const COLUMNAS_ENVIO = {
   pesoGramos: 'PESO (G)',

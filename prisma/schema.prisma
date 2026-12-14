@@ -728,6 +728,9 @@ model Producto {
   altoCm              Decimal?
   anchoCm             Decimal?
   largoCm             Decimal?
+  // Paquetes (bultos) en que viaja UNA unidad del producto. Vacío = va en la
+  // caja común con el resto de la venta. Arma solo el N° de paquetes del envío.
+  paquetesEnvio       Int?
   precioOferta        Decimal?
   presentacion        String?
   principioActivo     String?

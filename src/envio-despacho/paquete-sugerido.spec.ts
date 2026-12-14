@@ -72,6 +72,7 @@ describe('paqueteSugerido', () => {
       completos: false,
       sinDatos: ['Clavo'],
       shalomTamano: null,
+      nroPaquetes: null,
     });
   });
 
@@ -84,6 +85,36 @@ describe('paqueteSugerido', () => {
     const p = paqueteSugerido([{ ...taladro, pesoGramos: 0, cantidad: 1 }]);
     expect(p.pesoKg).toBeNull();
     expect(p.sinDatos).toEqual(['Taladro']);
+  });
+});
+
+describe('paqueteSugerido: N° de paquetes', () => {
+  const escalera = { descripcion: 'Escalera', pesoGramos: 8000, altoCm: 10, anchoCm: 50, largoCm: 200, paquetesEnvio: 2 };
+
+  it('sin ningún producto con paquetes propios no sugiere nada', () => {
+    expect(paqueteSugerido([{ ...taladro, cantidad: 3 }]).nroPaquetes).toBeNull();
+  });
+
+  it('multiplica los paquetes de cada unidad por la cantidad', () => {
+    expect(paqueteSugerido([{ ...escalera, cantidad: 3 }]).nroPaquetes).toBe(6);
+  });
+
+  it('los productos sin el dato suman UNA caja común, no una por unidad', () => {
+    const p = paqueteSugerido([
+      { ...escalera, cantidad: 1 },
+      { ...taladro, cantidad: 2 },
+      { ...brocas, cantidad: 5 },
+    ]);
+    expect(p.nroPaquetes).toBe(3);
+  });
+
+  it('una variante sin el dato usa el de su producto padre', () => {
+    const p = paqueteSugerido([{ cantidad: 2, descripcion: 'Escalera roja', padre: { paquetesEnvio: 3 } }]);
+    expect(p.nroPaquetes).toBe(6);
+  });
+
+  it('cantidad fraccionada cuenta como unidad completa', () => {
+    expect(paqueteSugerido([{ ...escalera, cantidad: 1.5 }]).nroPaquetes).toBe(4);
   });
 });
 
@@ -149,6 +180,27 @@ describe('camposDesdePaquete', () => {
     const campos = camposDesdePaquete(paquete, {}, null, { esShalom: false, idDeTamano });
     expect(campos.shalomTipoProducto).toBeUndefined();
     expect(campos.pesoKg).toBe(1.2);
+  });
+
+  describe('N° de paquetes', () => {
+    const conBultos = paqueteSugerido([{ ...taladro, paquetesEnvio: 2, cantidad: 2 }]);
+
+    it('se completa si no vino en el pedido y lo guardado sigue en 1', () => {
+      expect(camposDesdePaquete(conBultos, {}, { nroPaquetes: 1 }, { esShalom: false, idDeTamano }).nroPaquetes).toBe(4);
+    });
+
+    it('respeta el número que mandó la pantalla, aunque sea 1', () => {
+      expect(camposDesdePaquete(conBultos, { nroPaquetes: 1 }, null, { esShalom: false, idDeTamano }).nroPaquetes).toBeUndefined();
+    });
+
+    it('no pisa un número mayor a 1 ya guardado', () => {
+      expect(camposDesdePaquete(conBultos, {}, { nroPaquetes: 3 }, { esShalom: false, idDeTamano }).nroPaquetes).toBeUndefined();
+    });
+
+    it('un solo paquete no cambia nada', () => {
+      const uno = paqueteSugerido([{ ...taladro, paquetesEnvio: 1, cantidad: 1 }]);
+      expect(camposDesdePaquete(uno, {}, null, { esShalom: false, idDeTamano }).nroPaquetes).toBeUndefined();
+    });
   });
 
   it('con datos incompletos solo llena lo calculado', () => {

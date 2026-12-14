@@ -260,6 +260,14 @@ export class UpdateProductoDto {
   @Type(() => Number)
   largoCm?: number | null;
 
+  // Paquetes en que viaja una unidad (vacío = caja común con el resto).
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(999)
+  @Type(() => Number)
+  paquetesEnvio?: number | null;
+
   @IsOptional()
   @IsBoolean()
   requiereReceta?: boolean;

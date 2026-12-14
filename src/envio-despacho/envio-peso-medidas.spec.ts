@@ -54,6 +54,7 @@ describe('paqueteSinSugerencia', () => {
       sinDatos: [],
       shalomTamano: null,
       shalomTipoProducto: null,
+      nroPaquetes: null,
     });
   });
 });

@@ -328,7 +328,7 @@ export class EnvioDespachoService {
     }
 
     const ids = [...new Set(unidades.map((u) => u.productoId))];
-    const medidas = { pesoGramos: true, altoCm: true, anchoCm: true, largoCm: true } as const;
+    const medidas = { pesoGramos: true, altoCm: true, anchoCm: true, largoCm: true, paquetesEnvio: true } as const;
     const productos = ids.length
       ? await this.prisma.producto.findMany({
           where: { id: { in: ids }, empresaId },
@@ -354,6 +354,7 @@ export class EnvioDespachoService {
         altoCm: p.altoCm,
         anchoCm: p.anchoCm,
         largoCm: p.largoCm,
+        paquetesEnvio: p.paquetesEnvio,
         padre: p.productoPadre,
       });
     }

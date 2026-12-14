@@ -66,7 +66,7 @@ import {
 import * as XLSX from 'xlsx';
 import axios from 'axios';
 import { estadosAListar } from './vendibilidad';
-import { COLUMNAS_ENVIO, medidaEnvio, medidasDeFila } from './medida-envio';
+import { COLUMNAS_ENVIO, medidaEnvio, medidasDeFila, paquetesEnvio } from './medida-envio';
 import {
   SELECT_CATEGORIAS_EXTRA,
   agregarFiltroCategoria,
@@ -417,6 +417,7 @@ export class ProductoService {
       altoCm?: number | null;
       anchoCm?: number | null;
       largoCm?: number | null;
+      paquetesEnvio?: number | null;
       costoUnitario?: number;
       costoPromedio?: number;
       costoFijo?: number;
@@ -488,6 +489,7 @@ export class ProductoService {
       altoCm,
       anchoCm,
       largoCm,
+      paquetesEnvio: paquetesEnvioDto,
       costoUnitario,
       costoPromedio,
       costoFijo,
@@ -681,6 +683,7 @@ export class ProductoService {
           altoCm: medidaEnvio(altoCm),
           anchoCm: medidaEnvio(anchoCm),
           largoCm: medidaEnvio(largoCm),
+          paquetesEnvio: paquetesEnvio(paquetesEnvioDto),
           costoPromedio: costoBase != null ? new Decimal(costoBase) : undefined,
           costoFijo: costoFijo != null ? new Decimal(costoFijo) : undefined,
           comisionPorVenta:
@@ -793,6 +796,7 @@ export class ProductoService {
           altoCm: medidaEnvio(altoCm),
           anchoCm: medidaEnvio(anchoCm),
           largoCm: medidaEnvio(largoCm),
+          paquetesEnvio: paquetesEnvio(paquetesEnvioDto),
           costoPromedio: costoBase != null ? new Decimal(costoBase) : undefined,
           costoFijo: costoFijo != null ? new Decimal(costoFijo) : undefined,
           comisionPorVenta:
@@ -1498,6 +1502,7 @@ export class ProductoService {
           altoCm: true,
           anchoCm: true,
           largoCm: true,
+          paquetesEnvio: true,
           requiereReceta: true,
           controlado: true,
           refrigerado: true,
@@ -3241,6 +3246,7 @@ export class ProductoService {
       altoCm?: number | null;
       anchoCm?: number | null;
       largoCm?: number | null;
+      paquetesEnvio?: number | null;
       // Campos Ofertas
       precioOferta?: number;
       fechaInicioOferta?: string | Date;
@@ -3770,6 +3776,7 @@ export class ProductoService {
         altoCm: medidaEnvio(data.altoCm),
         anchoCm: medidaEnvio(data.anchoCm),
         largoCm: medidaEnvio(data.largoCm),
+        paquetesEnvio: paquetesEnvio(data.paquetesEnvio),
         // Campos farmacia booleanos
         requiereReceta:
           (data as any).requiereReceta !== undefined

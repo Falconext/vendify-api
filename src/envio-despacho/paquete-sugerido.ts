@@ -13,6 +13,9 @@
  * - Una variante sin dato propio usa el de su producto padre (`padre`).
  * - El tamaño de Shalom solo se sugiere con TODOS los datos completos: con un
  *   producto sin peso o sin medidas no se adivina.
+ * - N° de paquetes: cada unidad de un producto con `paquetesEnvio` va en esos
+ *   paquetes propios (una escalera en 2 bultos); los productos sin ese dato
+ *   van juntos en UNA caja común. Solo se sugiere si algún producto lo tiene.
  */
 
 export type TamanoShalomKey = 'SOBRE' | 'XXS' | 'XS' | 'S' | 'M' | 'L';
@@ -24,6 +27,8 @@ export interface MedidasProducto {
   altoCm?: Medida;
   anchoCm?: Medida;
   largoCm?: Medida;
+  /** Paquetes en que viaja una unidad; vacío = va en la caja común. */
+  paquetesEnvio?: Medida;
 }
 
 export interface LineaPaquete extends MedidasProducto {
@@ -47,6 +52,8 @@ export interface PaqueteSugerido {
   sinDatos: string[];
   /** Tamaño de Shalom sugerido; null si faltan datos o no entra en ninguno. */
   shalomTamano: TamanoShalomKey | null;
+  /** N° de paquetes del envío; null si ningún producto dice en cuántos viaja. */
+  nroPaquetes: number | null;
 }
 
 /**
@@ -103,6 +110,9 @@ export function paqueteSugerido(lineas: LineaPaquete[]): PaqueteSugerido {
   let largo = 0;
   let hayMedidas = false;
   let contadas = 0;
+  let paquetesPropios = 0;
+  let hayPaquetes = false;
+  let hayCajaComun = false;
   const sinDatos: string[] = [];
 
   for (const l of lineas ?? []) {
@@ -114,6 +124,13 @@ export function paqueteSugerido(lineas: LineaPaquete[]): PaqueteSugerido {
     const anchoP = positivo(l.anchoCm) ?? positivo(l.padre?.anchoCm);
     const largoP = positivo(l.largoCm) ?? positivo(l.padre?.largoCm);
     const conMedidas = altoP !== null && anchoP !== null && largoP !== null;
+    const paquetes = positivo(l.paquetesEnvio) ?? positivo(l.padre?.paquetesEnvio);
+    if (paquetes !== null) {
+      paquetesPropios += Math.round(paquetes) * Math.ceil(cantidad);
+      hayPaquetes = true;
+    } else {
+      hayCajaComun = true;
+    }
 
     if (peso !== null) {
       gramos += peso * cantidad;
@@ -148,6 +165,7 @@ export function paqueteSugerido(lineas: LineaPaquete[]): PaqueteSugerido {
       completos && pesoKg !== null && hayMedidas
         ? tamanoShalomPara(pesoKg, [largo, ancho, alto])
         : null,
+    nroPaquetes: hayPaquetes ? paquetesPropios + (hayCajaComun ? 1 : 0) : null,
   };
 }
 
@@ -163,7 +181,7 @@ export function camposDesdePaquete(
   dto: Record<string, any>,
   guardado: Record<string, any> | null | undefined,
   opciones: { esShalom: boolean; idDeTamano: (key: TamanoShalomKey) => number | undefined },
-): Partial<Record<'pesoKg' | 'altoCm' | 'anchoCm' | 'largoCm' | 'shalomTipoProducto', number>> {
+): Partial<Record<'pesoKg' | 'altoCm' | 'anchoCm' | 'largoCm' | 'shalomTipoProducto' | 'nroPaquetes', number>> {
   const vacio = (campo: string) => !(Number(dto?.[campo]) > 0) && !(Number(guardado?.[campo]) > 0);
   const campos: Record<string, number> = {};
   // El DTO exige al menos 0.1 kg: un peso menor se sube a ese mínimo.
@@ -177,6 +195,14 @@ export function camposDesdePaquete(
     campos.altoCm = paquete.altoCm;
     campos.anchoCm = paquete.anchoCm;
     campos.largoCm = paquete.largoCm;
+  }
+  // N° de paquetes: la pantalla ya lo propone y el usuario lo puede bajar a 1,
+  // así que solo se completa cuando no vino en el pedido (app, integraciones)
+  // y lo guardado sigue en el 1 por defecto.
+  const sinPaquetes =
+    (dto?.nroPaquetes === undefined || dto?.nroPaquetes === null) && !(Number(guardado?.nroPaquetes) > 1);
+  if (paquete.nroPaquetes !== null && paquete.nroPaquetes > 1 && sinPaquetes) {
+    campos.nroPaquetes = paquete.nroPaquetes;
   }
   if (opciones.esShalom && paquete.shalomTamano && vacio('shalomTipoProducto')) {
     const id = opciones.idDeTamano(paquete.shalomTamano);
