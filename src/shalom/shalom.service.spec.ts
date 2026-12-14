@@ -798,7 +798,8 @@ describe('ShalomService · conectar la cuenta Shalom Pro con Mathyu', () => {
     const mathyu = { activo: true, conectarCuentaShalom: jest.fn().mockResolvedValue(undefined) };
     const { svc, prisma } = build(mathyu);
     await svc.conectarInstancia(100, { username: 'hermano@correo.com', password: 'nueva' } as any);
-    expect(mathyu.conectarCuentaShalom).toHaveBeenCalledWith({ email: 'hermano@correo.com', password: 'nueva' });
+    // Con la cuenta propia del negocio en Mathyu (plan Plataforma).
+    expect(mathyu.conectarCuentaShalom).toHaveBeenCalledWith({ email: 'hermano@correo.com', password: 'nueva', cuenta: 'emp-100' });
     const data = prisma.empresa.update.mock.calls[0][0].data;
     expect(data).toMatchObject({ shalomEmail: 'hermano@correo.com', shalomPassword: 'nueva', shalomInstanceEstado: 'CONECTADA' });
   });
@@ -931,6 +932,8 @@ describe('ShalomService · Mathyu caído al crear la guía (30-11)', () => {
     const { svc, lat, mathyu, prisma } = preparar({ sondeoFalla: true });
     await svc.crearGuiaDesdeDespacho(9, 100);
     expect(mathyu.crearGuiaShalom).toHaveBeenCalledTimes(1);
+    // La guía se pide con la cuenta de ESTE negocio en Mathyu.
+    expect(mathyu.crearGuiaShalom.mock.calls[0][0]).toMatchObject({ cuenta: 'emp-100' });
     expect(lat.createOrder).toHaveBeenCalledWith(expect.objectContaining({ instanceId: 'inst-1', origen: 7, destino: 582 }));
     expect(prisma.envioDespacho.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ nroOrden: '66479331' }) }),

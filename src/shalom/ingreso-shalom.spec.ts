@@ -32,3 +32,22 @@ describe('ingreso a Shalom Pro bloqueado', () => {
     expect(mensajeIngresoRechazado('Invalid API key')).toMatch(/API key de Shalom no es válida/);
   });
 });
+
+describe('Rechazos que son del intermediario y no del negocio', () => {
+  const PLAN = 'Tu plan permite 1 cuenta de Shalom Pro y en los últimos 30 días ya conectaste 9 distintas. Para crear guías de varios negocios, cada uno con su cuenta, está el plan Plataforma (hasta 20, ampliable hasta 50; eliges con cuál crear cada guía). Si cambiaste de cuenta por otro motivo, escríbenos.';
+
+  it('el límite del plan no se le muestra al negocio: se le dice qué hacer', () => {
+    const m = mensajeRechazoMathyu(PLAN);
+    expect(m).not.toMatch(/plan|cuenta|Plataforma/);
+    expect(m).toContain('pega aquí el N° de orden');
+  });
+
+  it('tampoco el saldo agotado del proveedor', () => {
+    const m = mensajeRechazoMathyu('No se pudo crear sesión: 402 {"msg":"Insufficient balance. Top up your balance"}');
+    expect(m).not.toMatch(/balance|sesión/i);
+  });
+
+  it('un rechazo real de Shalom se sigue mostrando', () => {
+    expect(mensajeRechazoMathyu('No puede usar la clave del día anterior.')).toBe('No puede usar la clave del día anterior.');
+  });
+});

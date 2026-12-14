@@ -130,6 +130,73 @@ describe('MathyuClient — keys y cuenta Pro', () => {
     expect(llamadas).toEqual(['GET /shalom/pro/account', 'PUT /shalom/pro/account', 'POST /shalom/shipments']);
   });
 
+  it('plan Plataforma: cada negocio usa su cuenta y solo la conecta la primera vez', async () => {
+    process.env.MATHYU_SHALOM_API_KEY = 'sk';
+    const cuentas: Record<string, string> = {};
+    const llamadas: string[] = [];
+    const cuerpos: any[] = [];
+    const pedir = jest.fn(async (url: string, init: RequestInit) => {
+      const ruta = `${init.method} ${url.replace(/.*\/v1/, '')}`;
+      llamadas.push(ruta);
+      if (ruta === 'GET /shalom/pro/accounts') {
+        return { ok: true, json: async () => Object.entries(cuentas).map(([account, email]) => ({ account, email })) } as any;
+      }
+      const m = /^PUT \/shalom\/pro\/accounts\/(.+)$/.exec(ruta);
+      if (m) cuentas[m[1]] = JSON.parse(String(init.body)).email;
+      if (ruta === 'POST /shalom/shipments') cuerpos.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => ({ orderNumber: '1', orderCode: 'ABCD', oseId: '9' }), arrayBuffer: async () => new ArrayBuffer(1), headers: new Headers() } as any;
+    });
+    const c = new MathyuClient(pedir);
+    const a = { email: 'a@x.com', password: 'p', cuenta: 'emp-21' }, b = { email: 'b@x.com', password: 'q', cuenta: 'emp-89' };
+    const input: any = { origin: '1', destination: '2', package: 'xs', payer: 'sender', recipient: {} };
+    await c.crearGuiaShalom(a, input);
+    await c.crearGuiaShalom(b, input);
+    await c.crearGuiaShalom(a, input);
+    expect(llamadas).toEqual([
+      'GET /shalom/pro/accounts', 'PUT /shalom/pro/accounts/emp-21', 'POST /shalom/shipments',
+      'GET /shalom/pro/accounts', 'PUT /shalom/pro/accounts/emp-89', 'POST /shalom/shipments',
+      // La de A ya estaba conectada: no se vuelve a ingresar a Shalom.
+      'GET /shalom/pro/accounts', 'POST /shalom/shipments',
+    ]);
+    expect(cuerpos.map((x) => x.account)).toEqual(['emp-21', 'emp-89', 'emp-21']);
+    // Nunca toca la cuenta única de antes.
+    expect(llamadas.some((l) => / \/shalom\/pro\/account$/.test(l))).toBe(false);
+
+    // El negocio cambió de correo de Shalom Pro: se reconecta su cuenta.
+    llamadas.length = 0;
+    await c.crearGuiaShalom({ ...a, email: 'nuevo@x.com' }, input);
+    expect(llamadas).toEqual(['GET /shalom/pro/accounts', 'PUT /shalom/pro/accounts/emp-21', 'POST /shalom/shipments']);
+
+    // Al guardar la contraseña se ingresa siempre, aunque el correo sea el mismo.
+    llamadas.length = 0;
+    await c.conectarCuentaShalom(b);
+    expect(llamadas).toEqual(['GET /shalom/pro/accounts', 'PUT /shalom/pro/accounts/emp-89']);
+
+    // El rótulo se pide con la cuenta del negocio.
+    llamadas.length = 0;
+    await c.documentoShalom(b, '777', 'label');
+    expect(llamadas).toEqual(['GET /shalom/pro/accounts', 'GET /shalom/shipments/777/label?account=emp-89']);
+  });
+
+  it('con MATHYU_MULTICUENTA=off vuelve a la cuenta única', async () => {
+    process.env.MATHYU_SHALOM_API_KEY = 'sk';
+    process.env.MATHYU_MULTICUENTA = 'off';
+    const llamadas: string[] = [];
+    const cuerpos: any[] = [];
+    const c = new MathyuClient(async (url: string, init: RequestInit) => {
+      llamadas.push(`${init.method} ${url.replace(/.*\/v1/, '')}`);
+      if (init.method === 'POST') cuerpos.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => ({ email: 'a@x.com', orderNumber: '1' }), headers: new Headers() } as any;
+    });
+    try {
+      await c.crearGuiaShalom({ email: 'a@x.com', password: 'p', cuenta: 'emp-21' }, { origin: '1' } as any);
+    } finally {
+      delete process.env.MATHYU_MULTICUENTA;
+    }
+    expect(llamadas).toEqual(['GET /shalom/pro/account', 'POST /shalom/shipments']);
+    expect(cuerpos[0].account).toBeUndefined();
+  });
+
   it('un 400 de validación devuelve el detalle por campo', async () => {
     process.env.MATHYU_SHALOM_API_KEY = 'sk';
     const c = new MathyuClient(async () => ({

@@ -25,10 +25,10 @@ import { destinatarioNoCuadra } from './destinatario-guia';
 import { destinoDelEnvio } from '../envio-despacho/destino-envio';
 import { lineasDelRotulo } from './rotulo-datos';
 import { esCaidaDelCourier, excepcionCaida } from '../common/couriers/disponibilidad-courier';
-import { paqueteMathyu } from '../common/couriers/mathyu.client';
+import { cuentaMathyu, paqueteMathyu } from '../common/couriers/mathyu.client';
 import { limpiarPendiente, marcarPendiente } from '../common/couriers/guia-pendiente';
 import { puedeSalirPorLat } from './respaldo-lat';
-import { esBloqueoDeIngresoShalom, esAvisoDeBloqueo, mensajeIngresoRechazado, mensajeRechazoMathyu } from './ingreso-shalom';
+import { esBloqueoDeIngresoShalom, esAvisoDeBloqueo, mensajeIngresoRechazado, mensajeRechazoMathyu, esLimiteDelIntermediario } from './ingreso-shalom';
 import { notaGuiaGenerada } from './nota-guia';
 
 export type { ShalomAgencia, ShalomOrderInput } from './shalom-lat.service';
@@ -265,7 +265,7 @@ export class ShalomService {
     if (!this.lat.mathyuCliente?.activo) return null;
     const empresa = await this.prisma.empresa.findUnique({
       where: { id: empresaId },
-      select: { shalomEmail: true, shalomPassword: true },
+      select: { id: true, shalomEmail: true, shalomPassword: true },
     });
     const creds = empresa ? this.credencialesPro(empresa) : null;
     if (!creds) return null;
@@ -758,10 +758,12 @@ export class ShalomService {
   }
 
   /** Correo y contraseña de Shalom Pro del negocio, si están completos. */
-  private credencialesPro(empresa: { shalomEmail?: string | null; shalomPassword?: string | null }) {
+  private credencialesPro(empresa: { id?: number; shalomEmail?: string | null; shalomPassword?: string | null }) {
     const email = String(empresa?.shalomEmail ?? '').trim();
     const password = String(empresa?.shalomPassword ?? '');
-    return email && password ? { email, password } : null;
+    if (!email || !password) return null;
+    // Con el id del negocio, su cuenta propia en Mathyu (plan Plataforma).
+    return empresa.id ? { email, password, cuenta: cuentaMathyu(empresa.id) } : { email, password };
   }
 
   /** Estado de la conexión, sin exponer nunca la contraseña. */
@@ -862,7 +864,7 @@ export class ShalomService {
       // Antes un login fallido en .lat (p. ej. al cambiar a la cuenta de otra
       // persona) no guardaba nada y decía "La API key de Shalom no es válida"
       // (Aroma 360 / Nexora, 25-11).
-      const validadaEnMathyu = await this.validarCuentaEnMathyu(username, password);
+      const validadaEnMathyu = await this.validarCuentaEnMathyu(username, password, empresaId);
 
       let instanceId = empresa.shalomInstanceId ?? null;
       try {
@@ -939,11 +941,11 @@ export class ShalomService {
    * Mathyu apagado o caído (se sigue solo con .lat). Un rechazo del courier se
    * le muestra al negocio tal cual: es su correo o su contraseña.
    */
-  private async validarCuentaEnMathyu(email: string, password: string): Promise<boolean> {
+  private async validarCuentaEnMathyu(email: string, password: string, empresaId?: number): Promise<boolean> {
     const mathyu = this.lat.mathyuCliente;
     if (!mathyu?.activo) return false;
     try {
-      await mathyu.conectarCuentaShalom({ email, password });
+      await mathyu.conectarCuentaShalom(empresaId ? { email, password, cuenta: cuentaMathyu(empresaId) } : { email, password });
       return true;
     } catch (e: any) {
       // Shalom bloqueó el ingreso (ingreso-shalom.ts): no es la contraseña.
@@ -1520,7 +1522,12 @@ export class ShalomService {
         } else {
           // 4xx: Shalom (vía Mathyu) rechazó los datos.
           this.logger.error(`Mathyu rechazó la guía del comprobante ${comprobanteId}: ${error?.message}`);
-          throw new BadRequestException(`Shalom rechazó el envío: ${mensajeRechazoMathyu(error?.message)}`);
+          // Un límite del intermediario (plan, saldo) no es un rechazo de Shalom.
+          throw new BadRequestException(
+            esLimiteDelIntermediario(error?.message)
+              ? mensajeRechazoMathyu(error?.message)
+              : `Shalom rechazó el envío: ${mensajeRechazoMathyu(error?.message)}`,
+          );
         }
       }
     }

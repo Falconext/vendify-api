@@ -59,7 +59,21 @@ export interface MathyuTracking {
 export interface CredencialesPro {
   email: string;
   password: string;
+  /**
+   * Identificador de la cuenta en Mathyu (plan Plataforma: una por negocio).
+   * Sin él se usa la cuenta única de antes, que se cambia en cada guía.
+   */
+  cuenta?: string;
 }
+
+/** Cómo se llama en Mathyu la cuenta Shalom Pro de un negocio. */
+export const cuentaMathyu = (empresaId: number): string => `emp-${empresaId}`;
+
+/**
+ * Plan Plataforma (02-12): cada negocio tiene su cuenta conectada y cada guía
+ * dice con cuál se crea. `MATHYU_MULTICUENTA=off` vuelve a la cuenta única.
+ */
+const multicuenta = (): boolean => process.env.MATHYU_MULTICUENTA !== 'off';
 
 /** Tamaños que acepta `POST /shalom/shipments` (los validó el 20-11). */
 export type PaqueteMathyu = 'envelope' | 'xxs' | 'xs' | 's' | 'm' | 'l';
@@ -197,6 +211,9 @@ const ETAPA_POR_STATUS: Record<string, 'registrado' | 'transito' | 'destino' | '
   DELIVERED: 'entregado',
 };
 
+const mismoCorreo = (a: unknown, b: string): boolean => String(a ?? '').toLowerCase() === b.toLowerCase();
+const correoTapado = (email: string): string => email.replace(/(.{2}).+(@.+)/, '$1***$2');
+
 export class MathyuClient {
   private readonly logger = new Logger(MathyuClient.name);
   /** Fila de operaciones que dependen de la cuenta conectada. */
@@ -296,24 +313,40 @@ export class MathyuClient {
   // ─── Shalom Pro: cuenta del negocio ────────────────────────────────────────
 
   /**
-   * Corre `fn` con la cuenta Shalom Pro del negocio conectada en Mathyu. Antes
-   * se pregunta a Mathyu cuál tiene conectada (0,3 s): recordarlo en memoria no
-   * alcanza, porque otro servidor (otra réplica, una prueba local) con la misma
-   * key pudo cambiarla y la guía saldría en la cuenta Shalom de otro negocio.
+   * Corre `fn` con la cuenta Shalom Pro del negocio lista en Mathyu.
+   *
+   * Plan Plataforma: cada negocio tiene su propia cuenta (`creds.cuenta`) y
+   * solo se conecta la primera vez, si cambió el correo o si se pide
+   * (`reconectar`, al guardar la contraseña). `fn` recibe el identificador
+   * para mandarlo en la operación.
+   *
+   * Sin `cuenta` (o con `MATHYU_MULTICUENTA=off`) queda la cuenta única de
+   * antes: se pregunta cuál está conectada y se cambia si es otra. Recordarlo
+   * en memoria no alcanza, porque otro servidor con la misma key pudo
+   * cambiarla y la guía saldría en la cuenta Shalom de otro negocio.
    * Las operaciones van en fila dentro de este servidor.
    */
-  private conCuenta<T>(creds: CredencialesPro, fn: () => Promise<T>): Promise<T> {
+  private conCuenta<T>(creds: CredencialesPro, fn: (cuenta: string | null) => Promise<T>, reconectar = false): Promise<T> {
     const turno = this.fila.then(async () => {
+      if (multicuenta() && creds.cuenta) {
+        const lista = await this.json<{ account?: string; email?: string }[]>('shalom', 'GET', '/shalom/pro/accounts');
+        const actual = (Array.isArray(lista) ? lista : []).find((a) => a?.account === creds.cuenta);
+        if (reconectar || !actual || !mismoCorreo(actual.email, creds.email)) {
+          await this.json('shalom', 'PUT', `/shalom/pro/accounts/${encodeURIComponent(creds.cuenta)}`, { email: creds.email, password: creds.password }, TIMEOUT_GUIA_MATHYU_MS);
+          this.logger.log(`Mathyu: cuenta Shalom Pro ${creds.cuenta} conectada (${correoTapado(creds.email)})`);
+        }
+        return fn(creds.cuenta);
+      }
       const actual = await this.json<{ email?: string }>('shalom', 'GET', '/shalom/pro/account').catch((e: any) => {
         // 404 = no hay cuenta conectada; cualquier otro error se propaga.
         if (e?.mathyuStatus === 404) return null;
         throw e;
       });
-      if (String(actual?.email ?? '').toLowerCase() !== creds.email.toLowerCase()) {
+      if (!mismoCorreo(actual?.email, creds.email)) {
         await this.json('shalom', 'PUT', '/shalom/pro/account', { email: creds.email, password: creds.password }, TIMEOUT_GUIA_MATHYU_MS);
-        this.logger.log(`Mathyu: cuenta Shalom Pro conectada (${creds.email.replace(/(.{2}).+(@.+)/, '$1***$2')})`);
+        this.logger.log(`Mathyu: cuenta Shalom Pro conectada (${correoTapado(creds.email)})`);
       }
-      return fn();
+      return fn(null);
     });
     // La fila sigue aunque este turno falle.
     this.fila = turno.catch(() => undefined);
@@ -322,23 +355,26 @@ export class MathyuClient {
 
   /**
    * Conecta la cuenta Shalom Pro en Mathyu sin hacer nada más: sirve para
-   * comprobar el correo y la contraseña al guardarlos en Configuración.
+   * comprobar el correo y la contraseña al guardarlos en Configuración. Con
+   * cuenta propia se vuelve a ingresar siempre: el correo puede ser el mismo
+   * y la contraseña, nueva.
    */
   conectarCuentaShalom(creds: CredencialesPro): Promise<void> {
-    return this.conCuenta(creds, async () => undefined);
+    return this.conCuenta(creds, async () => undefined, true);
   }
 
   /** Crea una guía real en la cuenta Shalom Pro del negocio. */
   crearGuiaShalom(creds: CredencialesPro, input: GuiaShalomInput): Promise<GuiaShalomCreada> {
-    return this.conCuenta(creds, () =>
-      this.json<GuiaShalomCreada>('shalom', 'POST', '/shalom/shipments', input, TIMEOUT_GUIA_MATHYU_MS),
+    return this.conCuenta(creds, (cuenta) =>
+      this.json<GuiaShalomCreada>('shalom', 'POST', '/shalom/shipments', cuenta ? { ...input, account: cuenta } : input, TIMEOUT_GUIA_MATHYU_MS),
     );
   }
 
   /** Rótulo (`label`) o ticket (`ticket`) en PDF de una guía creada por Mathyu. */
   documentoShalom(creds: CredencialesPro, oseId: string, tipo: 'label' | 'ticket'): Promise<{ buffer: Buffer; contentType: string }> {
-    return this.conCuenta(creds, async () => {
-      const res = await this.request('shalom', 'GET', `/shalom/shipments/${encodeURIComponent(oseId)}/${tipo}`, undefined, TIMEOUT_GUIA_MATHYU_MS);
+    return this.conCuenta(creds, async (cuenta) => {
+      const deCuenta = cuenta ? `?account=${encodeURIComponent(cuenta)}` : '';
+      const res = await this.request('shalom', 'GET', `/shalom/shipments/${encodeURIComponent(oseId)}/${tipo}${deCuenta}`, undefined, TIMEOUT_GUIA_MATHYU_MS);
       return { buffer: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get('content-type') || 'application/pdf' };
     });
   }

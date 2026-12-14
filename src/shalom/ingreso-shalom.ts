@@ -10,6 +10,20 @@ export function esBloqueoDeIngresoShalom(mensaje: string | null | undefined): bo
   return /verificaci[oó]n de seguridad/i.test(String(mensaje ?? ''));
 }
 
+const AVISO_CONEXION =
+  'No pudimos generar la guía desde aquí en este momento (es un problema de nuestra conexión con Shalom, no de tus datos). Tu venta y tu despacho están guardados: créala en la web de Shalom y pega aquí el N° de orden.';
+
+/**
+ * El rechazo no es de Shalom sino del intermediario: el plan contratado, sus
+ * cuentas o su saldo (02-12: "Tu plan permite 1 cuenta de Shalom Pro y en los
+ * últimos 30 días ya conectaste 9 distintas…" le salió tal cual al negocio al
+ * emitir una boleta). Eso lo arregla la plataforma, no el negocio: no se le
+ * muestra.
+ */
+export function esLimiteDelIntermediario(mensaje: string | null | undefined): boolean {
+  return /tu plan permite|plan plataforma|insufficient balance|no se pudo crear sesi[oó]n/i.test(String(mensaje ?? ''));
+}
+
 /**
  * El texto de Mathyu trae instrucciones para programadores ("vuelve a conectar
  * la cuenta con PUT /v1/shalom/pro/account"): al negocio se le dice dónde se
@@ -17,6 +31,7 @@ export function esBloqueoDeIngresoShalom(mensaje: string | null | undefined): bo
  */
 export function mensajeRechazoMathyu(mensaje: string | null | undefined): string {
   const texto = String(mensaje ?? '').trim();
+  if (esLimiteDelIntermediario(texto)) return AVISO_CONEXION;
   const sinRuta = texto
     .replace(/\s*Si cambiaste la contraseña[^.]*\b(PUT|POST|GET|DELETE)\b[^.]*\/v1\/\S*/i, '')
     .replace(/\.{2,}/g, '.')
