@@ -117,6 +117,16 @@ const CAMPOS_DESPACHO_LISTA = {
 } as const;
 
 import { ESTADOS_OT, esEstadoOT, filtroEstadoOT } from './utils/estado-ot';
+import { problemasNotaCredito, problemasNotaDebito } from './reglas-nota';
+
+/** Notas que ya cuentan sobre el comprobante (emitidas o en camino a SUNAT). */
+const ESTADOS_NOTA_VIGENTE: EstadoSunat[] = [
+  EstadoSunat.EMITIDO,
+  EstadoSunat.PENDIENTE,
+  EstadoSunat.ENVIADO,
+  EstadoSunat.FALLIDO_ENVIO,
+  EstadoSunat.PENDIENTE_CONCILIACION,
+];
 @Injectable()
 export class ComprobanteService {
   private readonly logger = new Logger(ComprobanteService.name);
@@ -1676,6 +1686,49 @@ export class ComprobanteService {
     });
 
     return { pago, comprobanteActualizado };
+  }
+
+  /** "F0A1-105" se guarda a veces con ceros ("F0A1-00000105"). */
+  private variantesNumDoc(serie: string, correlativo: string | number): string[] {
+    const n = Number(correlativo);
+    return [`${serie}-${correlativo}`, `${serie}-${n}`, `${serie}-${String(n).padStart(8, '0')}`];
+  }
+
+  /**
+   * Nota de débito: antes solo se guardaban el motivo y el documento afectado,
+   * sin mirarlos. SUNAT no los cruza y aceptó una ND sobre una factura que no
+   * existe y otra con un motivo de nota de crédito.
+   */
+  private async validarNotaDebito(input: any, empresaId: number, clienteId: number | null) {
+    const motivo = input.motivoId
+      ? await this.prisma.motivoNota.findUnique({ where: { id: Number(input.motivoId) } })
+      : null;
+    const [serie, corr] = String(input.numDocAfectado || '').trim().toUpperCase().split('-');
+    const tipoAfectado = serie?.startsWith('B') ? '03' : serie?.startsWith('F') ? '01' : null;
+    const afectado =
+      tipoAfectado && corr && Number(corr) > 0
+        ? await this.prisma.comprobante.findFirst({
+            where: { empresaId, tipoDoc: tipoAfectado, serie, correlativo: Number(corr) },
+            select: { estadoEnvioSunat: true, clienteId: true, mtoImpVenta: true },
+          })
+        : null;
+    const problemas = problemasNotaDebito({
+      motivoTipo: motivo?.tipo ?? null,
+      afectado: afectado
+        ? {
+            estadoEnvioSunat: String(afectado.estadoEnvioSunat),
+            clienteId: afectado.clienteId,
+            mtoImpVenta: Number(afectado.mtoImpVenta),
+            detalles: [],
+          }
+        : null,
+      clienteId,
+      detalles: Array.isArray(input.detalles) ? input.detalles : [],
+    });
+    if (problemas.length) {
+      throw new BadRequestException(`No se emitió la nota de débito: ${problemas.join(' ')}`);
+    }
+    return tipoAfectado;
   }
 
   private round2(n: number): number {
@@ -3919,6 +3972,11 @@ export class ComprobanteService {
       empresaId,
       'Uno de los productos no existe o no pertenece a la empresa',
     );
+    // El tipo del afectado sale de la serie (F/B): la serie de la ND depende de él.
+    const tipoAfectadoND =
+      formalTipo === '08'
+        ? await this.validarNotaDebito(input, empresaId, finalClienteId)
+        : null;
 
     // Descuento global en factura/boleta: SUNAT no admite un descuento global "suelto" sin
     // AllowanceCharge, así que se prorratea bajando el valor unitario de cada línea (igual
@@ -4160,7 +4218,7 @@ export class ComprobanteService {
           : undefined,
       ...(formalTipo === '08'
         ? {
-            tipDocAfectado: tipDocAfectado ?? null,
+            tipDocAfectado: tipoAfectadoND ?? tipDocAfectado ?? null,
             numDocAfectado: numDocAfectado ?? null,
             motivoId: motivoId ?? null,
           }
@@ -4225,7 +4283,7 @@ export class ComprobanteService {
       : await this.crearComprobanteConReintento(
           dataBase,
           formalTipo,
-          tipDocAfectado ?? null,
+          tipoAfectadoND ?? tipDocAfectado ?? null,
           empresaId,
           20,
           input?.claveIdempotencia,
@@ -5146,6 +5204,54 @@ export class ComprobanteService {
       throw new BadRequestException('Documento afectado no encontrado');
     }
 
+    // 4.1) Guarda: no permitir NC sobre un comprobante ya ANULADO (evita
+    // revertir el stock más de una vez y dejar el inventario inflado).
+    if (afectado.estadoEnvioSunat === EstadoSunat.ANULADO) {
+      throw new BadRequestException(
+        'El comprobante afectado ya fue anulado / ya tiene una nota de crédito',
+      );
+    }
+
+    // 4.2) Lo que SUNAT no revisa: estado del comprobante, mismo cliente,
+    // cantidades y monto contra lo que ya se acreditó (reglas-nota.ts).
+    const previas = await this.prisma.comprobante.findMany({
+      where: {
+        empresaId,
+        tipoDoc: '07',
+        numDocAfectado: { in: this.variantesNumDoc(serieAF, corrAF) },
+        estadoEnvioSunat: { in: ESTADOS_NOTA_VIGENTE },
+      },
+      select: {
+        mtoImpVenta: true,
+        motivo: { select: { codigo: true } },
+        detalles: { select: { productoId: true, cantidad: true } },
+      },
+    });
+    const problemas = problemasNotaCredito({
+      motivoCodigo: motivoNota.codigo,
+      afectado: {
+        estadoEnvioSunat: String(afectado.estadoEnvioSunat),
+        clienteId: afectado.clienteId,
+        mtoImpVenta: Number(afectado.mtoImpVenta),
+        detalles: afectado.detalles.map((d) => ({
+          productoId: d.productoId,
+          cantidad: Number(d.cantidad),
+          mtoPrecioUnitario: Number(d.mtoPrecioUnitario),
+        })),
+      },
+      clienteId: finalClienteId,
+      detalles: Array.isArray(detalles) ? detalles : [],
+      montoDescuentoGlobal,
+      previas: previas.map((n) => ({
+        motivoCodigo: n.motivo?.codigo ?? '',
+        total: Number(n.mtoImpVenta),
+        detalles: n.detalles.map((d) => ({ productoId: d.productoId, cantidad: Number(d.cantidad) })),
+      })),
+    });
+    if (problemas.length) {
+      throw new BadRequestException(`No se emitió la nota de crédito: ${problemas.join(' ')}`);
+    }
+
     // 5) Variables de totales originales
     let mtoOperGravadas = afectado.mtoOperGravadas;
     let totalIGV = afectado.mtoIGV;
@@ -5229,6 +5335,14 @@ export class ComprobanteService {
           mtoPrecioUnitario: orig.mtoPrecioUnitario,
         });
       }
+      // La cabecera sale de las líneas corregidas, no de toda la factura:
+      // con los totales del comprobante SUNAT rechazaba con 3277 (FCA1-11).
+      mtoOperGravadas = this.round2(
+        detalleFinal
+          .filter((d) => Number(d.tipAfeIgv) === 10)
+          .reduce((sum, d) => sum + Number(d.mtoBaseIgv), 0),
+      );
+      totalIGV = this.round2(detalleFinal.reduce((sum, d) => sum + Number(d.igv), 0));
     }
 
     // --- Motivo 04 = Descuento global
