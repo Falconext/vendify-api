@@ -62,6 +62,7 @@ import {
   parseEnStock,
   type SortCatalogo,
 } from './orden-catalogo';
+import { precioComprador, precioEnRango, precioLineaTienda } from './precio-tienda';
 import { NOTA_CONVERTIDA } from '../comprobante/convertidos';
 import type { DisponibilidadCarritoDto } from './dto/disponibilidad-carrito.dto';
 import type { ValidarCuponTiendaDto } from './cupones/dto/cupon-tienda.dto';
@@ -1372,16 +1373,27 @@ export class TiendaService {
   async obtenerRangoPreciosTienda(slug: string, sede?: unknown) {
     const { ctx } = await this.contextoPublico(slug, sede);
 
-    // Rango de los productos que el listado muestra (mismo filtro).
-    const result = await this.prisma.producto.aggregate({
+    // Rango de los productos que el listado muestra (mismo filtro), con el
+    // precio que ve el comprador (oferta vigente): el mismo que filtra
+    // `minPrice`/`maxPrice` y ordena "precio".
+    const filas = await this.prisma.producto.findMany({
       where: await this.whereCatalogoPublico(ctx),
-      _min: { precioUnitario: true },
-      _max: { precioUnitario: true },
+      select: {
+        precioUnitario: true,
+        precioOferta: true,
+        fechaInicioOferta: true,
+        fechaFinOferta: true,
+      },
     });
+    const ahora = new Date();
+    const precios = (filas ?? []).map((p) => precioComprador(p, ahora));
 
+    // reduce y no Math.min(...): un catálogo grande no revienta la pila.
+    const min = precios.reduce((a, b) => Math.min(a, b), Infinity);
+    const max = precios.reduce((a, b) => Math.max(a, b), 0);
     return {
-      min: Number(result._min.precioUnitario || 0),
-      max: Number(result._max.precioUnitario || 1000),
+      min: Number.isFinite(min) ? min : 0,
+      max: max || 1000,
     };
   }
 
@@ -1541,13 +1553,12 @@ export class TiendaService {
       where.AND.push(...filtroBusquedaTienda(search, vocabulario));
       where.AND.push(...filtroOrganosSistemas(organo, sistema));
 
-      // Filtro por rango de precios
-      if (minPrice !== undefined || maxPrice !== undefined) {
-        const priceFilter: any = {};
-        if (minPrice !== undefined) priceFilter.gte = minPrice;
-        if (maxPrice !== undefined) priceFilter.lte = maxPrice;
-        where.precioUnitario = priceFilter;
-      }
+      // Filtro por rango de precios: sobre el precio que ve el comprador
+      // (oferta vigente), así que se resuelve en memoria con los ids.
+      const rangoPrecio =
+        minPrice !== undefined || maxPrice !== undefined
+          ? { min: minPrice, max: maxPrice }
+          : undefined;
 
       // Filtro por mayorista
       if (wholesale) {
@@ -1593,7 +1604,7 @@ export class TiendaService {
       const orderBy = ordenEnBase(sortAplicado);
       let total: number;
       let itemsRaw: any[];
-      if (orderBy && !soloEnStock) {
+      if (orderBy && !soloEnStock && !rangoPrecio) {
         total = await this.prisma.producto.count({ where });
         itemsRaw =
           total > 0
@@ -1611,6 +1622,7 @@ export class TiendaService {
           where,
           sortAplicado,
           soloEnStock,
+          rangoPrecio,
         );
         total = ids.length;
         const pagina = ids.slice(skip, skip + take);
@@ -1655,6 +1667,7 @@ export class TiendaService {
     where: Prisma.ProductoWhereInput,
     sort: SortCatalogo,
     soloEnStock: boolean,
+    rangoPrecio?: { min?: number; max?: number },
   ): Promise<number[]> {
     const candidatos = await this.prisma.producto.findMany({
       where,
@@ -1671,6 +1684,12 @@ export class TiendaService {
       },
     });
     let lista = candidatos ?? [];
+    const ahora = new Date();
+    if (rangoPrecio) {
+      lista = lista.filter((p) =>
+        precioEnRango(precioComprador(p, ahora), rangoPrecio),
+      );
+    }
     if (soloEnStock && lista.length) {
       const mapa = await this.stockTienda.cargarEnLotes(
         ctx,
@@ -1682,7 +1701,7 @@ export class TiendaService {
       sort === 'mas_vendidos' && lista.length
         ? await this.unidadesVendidasRecientes(ctx.empresaId, lista)
         : undefined;
-    return ordenarCatalogo(lista, sort, { ventas }).map((p) => p.id);
+    return ordenarCatalogo(lista, sort, { ventas, ahora }).map((p) => p.id);
   }
 
   /**
@@ -2747,6 +2766,21 @@ export class TiendaService {
     const codigoSeguimiento =
       `PT-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
 
+    // La tarjeta se cobra con el total del servidor, pero el formulario de
+    // Niubiz/Culqi se abrió con el que calculó el navegador: si el servidor
+    // cobraría más de lo que el comprador vio (un precio que cambió con el
+    // carrito abierto, una oferta que venció), no se cobra.
+    if (
+      dto.medioPago === 'TARJETA' &&
+      dto.total != null &&
+      Number.isFinite(Number(dto.total)) &&
+      Math.round(total * 100) > Math.round(Number(dto.total) * 100)
+    ) {
+      throw new BadRequestException(
+        `El total de tu pedido cambió a S/ ${total.toFixed(2)}. Revisa tu carrito antes de pagar.`,
+      );
+    }
+
     let referenciaTarjeta: string | null = null;
     if (dto.medioPago === 'TARJETA') {
       if (!empresa.id) {
@@ -2942,9 +2976,11 @@ export class TiendaService {
   }
 
   /**
-   * Líneas del pedido con el precio que resuelve el servidor (variante,
-   * presentación). La usan crear el pedido y validar un cupón, para que el
-   * descuento que ve el checkout sea el mismo que después se cobra.
+   * Líneas del pedido con el precio que resuelve el servidor (oferta vigente,
+   * variante, presentación; ver precio-tienda.ts). La usan crear el pedido y
+   * validar un cupón, para que el descuento que ve el checkout sea el mismo
+   * que después se cobra. `ahora` es uno solo para todo el pedido: una oferta
+   * que vence a mitad del cálculo no deja líneas con reglas distintas.
    */
   private async resolverLineasPedido(
     empresaId: number,
@@ -2956,6 +2992,7 @@ export class TiendaService {
       presentacionCodigo?: string;
     }>,
     filtroStock: Prisma.ProductoWhereInput,
+    ahora = new Date(),
   ) {
     let subtotal = 0;
     const itemsData: {
@@ -3002,6 +3039,7 @@ export class TiendaService {
 
       // Variante elegida (color/talla/medida): es un Producto hijo real, así que
       // la línea pasa a ser suya y el stock y el comprobante salen solos.
+      let esVariante = false;
       if (item.varianteId && item.varianteId !== item.productoId) {
         const variante = await this.prisma.producto.findFirst({
           where: {
@@ -3017,6 +3055,7 @@ export class TiendaService {
           );
         }
         producto = variante;
+        esVariante = true;
       }
 
       // Presentación elegida (ej. "rollo de 12 m"): el producto es el mismo y
@@ -3024,8 +3063,11 @@ export class TiendaService {
       // (cantidad × unidadesPorPaquete) para que el stock y el comprobante
       // cuadren, y el precio del paquete se reparte entre esas unidades: así el
       // subtotal es exactamente el precio que vio el comprador.
+      // Sin presentación: el precio que muestra la tienda (oferta vigente si
+      // la hay). Antes se cobraba siempre el regular aunque la tienda mostrara
+      // la oferta.
       let cantidadBase = item.cantidad;
-      let precioUnit = Number(producto.precioUnitario);
+      let precioUnit = precioLineaTienda(producto, { esVariante }, ahora);
       let observacion = item.observacion;
 
       if (item.presentacionCodigo) {

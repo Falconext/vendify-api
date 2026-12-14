@@ -356,10 +356,9 @@ describe('Tienda por sede · catálogo', () => {
     await service.obtenerCategoriasTienda('krezka', '2');
     await service.obtenerMarcasTienda('krezka', '2');
     await service.obtenerRangoPreciosTienda('krezka', '2');
-    const [cats, marcas] = prisma.producto.findMany.mock.calls
-      .slice(-2)
+    const [cats, marcas, precios] = prisma.producto.findMany.mock.calls
+      .slice(-3)
       .map((c: any[]) => c[0].where);
-    const precios = prisma.producto.aggregate.mock.calls[0][0].where;
     const sinFiltrosDelComprador = { ...whereListado };
     expect(cats).toEqual(sinFiltrosDelComprador);
     expect(precios).toEqual(sinFiltrosDelComprador);
@@ -770,5 +769,38 @@ describe('Tienda por sede · panel', () => {
     expect(prisma.empresa.update.mock.calls[0][0].data).toEqual({
       aceptaRecojo: false,
     });
+  });
+});
+
+describe('Facetas de precio · precio que ve el comprador (precio-tienda.ts)', () => {
+  // Polo a S/ 50 en oferta a S/ 15 (vigente); gorra a S/ 20 sin oferta.
+  const conOferta = [
+    { ...POLO, precioOferta: '15.00', fechaInicioOferta: null, fechaFinOferta: new Date(Date.now() + 86_400_000) },
+    { ...GORRA, precioOferta: null, fechaInicioOferta: null, fechaFinOferta: null },
+  ];
+  const conCatalogo = (prisma: any, productos: any[]) => {
+    prisma.producto.findMany = jest.fn(({ where }: any) =>
+      Promise.resolve(where?.id?.in ? productos.filter((p) => where.id.in.includes(p.id)) : productos),
+    );
+  };
+
+  it('el rango usa la oferta vigente (y una vencida no cuenta)', async () => {
+    const { service, prisma } = armar();
+    conCatalogo(prisma, conOferta);
+    await expect(service.obtenerRangoPreciosTienda('krezka')).resolves.toEqual({ min: 15, max: 20 });
+    conCatalogo(prisma, [{ ...conOferta[0], fechaFinOferta: new Date(Date.now() - 1000) }, conOferta[1]]);
+    await expect(service.obtenerRangoPreciosTienda('krezka')).resolves.toEqual({ min: 20, max: 50 });
+    conCatalogo(prisma, []);
+    await expect(service.obtenerRangoPreciosTienda('krezka')).resolves.toEqual({ min: 0, max: 1000 });
+  });
+
+  it('minPrice/maxPrice filtran por el precio con oferta, no por el regular', async () => {
+    const { service, prisma } = armar();
+    conCatalogo(prisma, conOferta);
+    const r: any = await service.obtenerProductosTienda('krezka', 1, 30, '', '', 10, 16);
+    expect(r.data.map((p: any) => p.id)).toEqual([POLO.id]);
+    expect(r.total).toBe(1);
+    const r2: any = await service.obtenerProductosTienda('krezka', 1, 30, '', '', 18, 60);
+    expect(r2.data.map((p: any) => p.id)).toEqual([GORRA.id]);
   });
 });

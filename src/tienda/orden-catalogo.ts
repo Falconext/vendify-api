@@ -17,6 +17,8 @@
  * debe romper la tienda.
  */
 
+import { precioComprador } from './precio-tienda';
+
 export const SORTS_CATALOGO = [
   'relevancia',
   'precio_asc',
@@ -79,25 +81,8 @@ const fecha = (v: unknown): Date | null => {
   return Number.isNaN(d.getTime()) ? null : d;
 };
 
-/**
- * Precio que ve el comprador. Misma regla que la tienda (frontend
- * templates/shared/pricing.ts): la oferta cuenta si es > 0, menor al precio
- * regular y está dentro de sus fechas (ambas opcionales).
- */
-export function precioComprador(
-  p: CandidatoCatalogo,
-  ahora = new Date(),
-): number {
-  const regular = Number(p.precioUnitario ?? 0) || 0;
-  if (p.precioOferta == null) return regular;
-  const oferta = Number(p.precioOferta);
-  if (!(oferta > 0) || !(oferta < regular)) return regular;
-  const inicio = fecha(p.fechaInicioOferta);
-  const fin = fecha(p.fechaFinOferta);
-  if (inicio && inicio > ahora) return regular;
-  if (fin && fin < ahora) return regular;
-  return oferta;
-}
+/** Regla única del precio que ve el comprador: ver precio-tienda.ts. */
+export { precioComprador };
 
 const nombre = (p: CandidatoCatalogo) => String(p.descripcion ?? '');
 const comparaNombre = (a: CandidatoCatalogo, b: CandidatoCatalogo) =>

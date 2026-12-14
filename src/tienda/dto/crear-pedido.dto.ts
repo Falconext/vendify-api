@@ -139,6 +139,15 @@ export class CrearPedidoDto {
   adelanto?: number;
 
   /**
+   * Total que el checkout le mostró al comprador. No decide nada del pedido
+   * (lo calcula el servidor); solo frena un cobro con tarjeta por MÁS de lo
+   * que el comprador vio.
+   */
+  @IsNumber()
+  @IsOptional()
+  total?: number;
+
+  /**
    * Sede donde compra (tienda en modo CLIENTE: obligatoria si la tienda ofrece
    * varias sedes y debe ser una de ellas). En SEDE y TODAS se ignora: la sede
    * la decide la configuración (ver tienda/stock-tienda.ts).
