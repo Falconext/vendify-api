@@ -33,7 +33,19 @@ import { DespachoConfigDto } from './dto/despacho-config.dto';
 import { RepartidorService } from '../repartidor/repartidor.service';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
 import { planPermiteShalomPro } from '../shalom/shalom.util';
-import { documentoParaGuia } from '../shalom/shalom.service';
+import { documentoParaGuia, TAMANOS_SHALOM } from '../shalom/shalom.service';
+
+/**
+ * Tamaño del envío para el Excel de Shalom Pro. El formulario guarda el tamaño
+ * elegido solo como `shalomTipoProducto` (900002 = XXS…); `shalomTamano` lo
+ * llena la guía creada por API. Sin esto, el Excel caía al tamaño por defecto
+ * del negocio (Gerni 10-12: un M salía XS).
+ */
+export function tamanoShalomDelEnvio(e: { shalomTamano?: string | null; shalomTipoProducto?: number | string | null }): string {
+  if (e.shalomTamano) return String(e.shalomTamano);
+  const id = Number(e.shalomTipoProducto ?? 0);
+  return TAMANOS_SHALOM.find((t) => t.id === id)?.key ?? '';
+}
 import { parseFechaSoloDia } from '../common/utils/fecha';
 import { cobradoEnOrigenOT } from '../comprobante/cobrado-en-origen';
 import { limpiarPendiente } from '../common/couriers/guia-pendiente';
@@ -2226,7 +2238,7 @@ export class EnvioDespachoService {
         observaciones: String(e.observaciones || '').trim(),
         turno: String(e.turnoEnvio || ''),
         nroPaquetes: Number(e.nroPaquetes ?? 1) || 1,
-        tamano: String(e.shalomTamano || ''),
+        tamano: tamanoShalomDelEnvio(e),
         contenido: [e.tipoMercaderia, e.contenidoPaquete].filter(Boolean).join(' '),
         revisarProducto: !!e.revisarProducto,
         sede: String(c.sede?.nombre || ''),
