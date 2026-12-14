@@ -262,8 +262,15 @@ export function mensajeEncuesta(plantilla: string | null | undefined, v: Variabl
     asesor: v.asesor?.trim() || 'nuestro equipo',
     enlace: v.enlace,
   };
-  let texto = base.replace(/\{\{\s*(nombre|empresa|asesor|enlace)\s*\}\}/gi, (_m, k: string) =>
-    valores[k.toLowerCase()],
+  // "S.A.C." seguido del punto de la frase ("en *{{empresa}}*.") salía "S.A.C..":
+  // si la plantilla ya pone un punto justo después, el del nombre se quita.
+  let texto = base.replace(
+    /\{\{\s*(nombre|empresa|asesor|enlace)\s*\}\}([*_~]?\.)?/gi,
+    (_m, k: string, puntoDespues?: string) => {
+      const valor = valores[k.toLowerCase()];
+      if (!puntoDespues) return valor;
+      return `${k.toLowerCase() === 'enlace' ? valor : valor.replace(/\.+$/, '')}${puntoDespues}`;
+    },
   );
   if (!/\{\{\s*enlace\s*\}\}/i.test(base)) texto = `${texto.trimEnd()}\n${v.enlace}`;
   // Sin nombre de pila queda "Hola  👋" o "Hola ,": se limpia el hueco.

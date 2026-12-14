@@ -272,6 +272,22 @@ describe('encuestaDeLaCadena', () => {
 });
 
 describe('mensajeEncuesta', () => {
+  it('no duplica el punto cuando el nombre del negocio ya termina en punto', () => {
+    const v = { nombre: 'Prueba Uno', empresa: 'MODA & LINEA S.A.C.', asesor: 'Steysy', enlace: 'https://x/encuesta/abc' };
+    const t = mensajeEncuesta(null, v);
+    expect(t).toContain('*MODA & LINEA S.A.C*.');
+    expect(t).not.toContain('..');
+    expect(mensajeEncuesta('Compraste en {{empresa}}. Opina: {{enlace}}', v)).toBe(
+      'Compraste en MODA & LINEA S.A.C. Opina: https://x/encuesta/abc',
+    );
+    // Sin punto después en la plantilla, el nombre queda entero.
+    expect(mensajeEncuesta('{{empresa}} te saluda: {{enlace}}', v)).toBe(
+      'MODA & LINEA S.A.C. te saluda: https://x/encuesta/abc',
+    );
+    // Un enlace seguido de punto no pierde nada.
+    expect(mensajeEncuesta('Opina en {{enlace}}.', v)).toBe('Opina en https://x/encuesta/abc.');
+  });
+
   const vars = { nombre: 'LUIS RAMOS', empresa: 'Punto Ferretero', asesor: 'Juan', enlace: 'https://x.pe/encuesta/abc' };
 
   it('texto de fábrica con las cuatro variables', () => {
