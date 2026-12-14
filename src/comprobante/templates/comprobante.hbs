@@ -249,7 +249,7 @@
         <span class="val">{{clienteNumDoc}}</span>
         <span class="lbl">EMAIL:</span>
         <span class="val">{{#if clienteEmail}}{{clienteEmail}}{{else}}-{{/if}}</span>
-        <span class="lbl">TELF:</span>
+        <span class="lbl">CELULAR:</span>
         <span class="val">{{#if clienteTelefono}}{{clienteTelefono}}{{else}}-{{/if}}</span>
         <span class="lbl">DIR:</span>
         <span class="val">{{#if clienteDireccion}}{{clienteDireccion}}{{else}}-{{/if}}</span>
@@ -276,10 +276,10 @@
         {{#if devolucion}}<span class="lbl">DEVOLUCIÓN:</span>
         <span class="val">{{simboloMoneda}} {{devolucion}}</span>{{else}}<span class="lbl">VUELTO:</span>
         <span class="val">{{simboloMoneda}} {{vuelto}}</span>{{/if}}
-        <span class="lbl">PAGADO:</span>
+        <span class="lbl">{{#if adelanto}}ADELANTO{{else}}PAGADO{{/if}}:</span>
         <span class="val">{{simboloMoneda}} {{pagado}}</span>
         {{#if saldoPendiente}}
-        <span class="lbl">SALDO:</span>
+        <span class="lbl">SALDO PENDIENTE:</span>
         <span class="val">{{simboloMoneda}} {{saldoPendiente}}</span>
         {{/if}}
         <span class="lbl">VENDEDOR:</span>

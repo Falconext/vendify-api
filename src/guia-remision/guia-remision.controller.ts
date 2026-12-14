@@ -92,7 +92,7 @@ export class GuiaRemisionController {
   findOne(@Param('id', ParseIntPipe) id: number, @Request() req) {
     const empresaId = req.user.empresaId;
     const sedeId = req.user.sedeId;
-    return this.guiaRemisionService.findOne(id, empresaId, sedeId);
+    return this.guiaRemisionService.findOneConCelular(id, empresaId, sedeId);
   }
 
   @Patch(':id/estado-sunat')

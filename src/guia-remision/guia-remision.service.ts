@@ -505,6 +505,33 @@ export class GuiaRemisionService {
     return guia;
   }
 
+  /**
+   * Celular del destinatario para imprimir la guía. La guía no lo guarda: sale
+   * del cliente vinculado o, si se emitió escribiendo el documento a mano, del
+   * cliente de la empresa con ese mismo RUC/DNI.
+   */
+  async celularDestinatario(guia: {
+    empresaId: number;
+    destinatarioNumDoc?: string | null;
+    cliente?: { telefono?: string | null } | null;
+  }): Promise<string> {
+    const delVinculado = guia.cliente?.telefono?.trim();
+    if (delVinculado) return delVinculado;
+    const nroDoc = guia.destinatarioNumDoc?.trim();
+    if (!nroDoc) return '';
+    const cliente = await this.prisma.cliente.findFirst({
+      where: { empresaId: guia.empresaId, nroDoc, telefono: { gt: '' } },
+      select: { telefono: true },
+      orderBy: { id: 'desc' },
+    });
+    return cliente?.telefono?.trim() || '';
+  }
+
+  async findOneConCelular(id: number, empresaId: number, sedeId?: number) {
+    const guia = await this.findOne(id, empresaId, sedeId);
+    return { ...guia, destinatarioCelular: await this.celularDestinatario(guia) };
+  }
+
   async update(
     id: number,
     updateDto: UpdateGuiaRemisionDto,
@@ -1309,6 +1336,7 @@ export class GuiaRemisionService {
             ? 'DNI'
             : 'DOC',
       destinatarioNumDoc: guia.destinatarioNumDoc,
+      destinatarioCelular: await this.celularDestinatario(guia),
       // GRE-T: quién entrega los bienes (el remitente no es el emisor)
       remitenteBienesRazonSocial: (
         guia.greTRemitenteRazonSocial || ''

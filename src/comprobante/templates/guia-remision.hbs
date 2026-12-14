@@ -143,6 +143,7 @@
       <table>
         <tr><td>RAZÓN SOCIAL:</td><td>{{destinatarioRazonSocial}}</td></tr>
         <tr><td>{{destinatarioTipoDoc}}:</td><td>{{destinatarioNumDoc}}</td></tr>
+        {{#if destinatarioCelular}}<tr><td>CELULAR:</td><td>{{destinatarioCelular}}</td></tr>{{/if}}
         {{#if esTransportista}}{{#if remitenteBienesRazonSocial}}
         <tr><td>REMITENTE:</td><td>{{remitenteBienesRazonSocial}}</td></tr>
         <tr><td>DOC. REMITENTE:</td><td>{{remitenteBienesNumDoc}}</td></tr>

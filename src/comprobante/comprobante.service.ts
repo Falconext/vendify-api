@@ -7500,7 +7500,7 @@ export class ComprobanteService {
         // La fecha de entrega programada se imprime en el ticket: el cliente se
         // lleva el papel y quiere saber cuándo le llega (negocio que despacha
         // por día de entrega).
-        envioDespacho: { select: { fechaEstimada: true, turnoEnvio: true } },
+        envioDespacho: { select: { fechaEstimada: true, turnoEnvio: true, celularDest: true } },
         // Necesarias para imprimir la leyenda de Ley de Amazonía (código 2000).
         leyendas: { select: { code: true, value: true } },
         tipoDetraccion: true,
@@ -7643,6 +7643,13 @@ export class ComprobanteService {
     // suele ser el total → pagado 0 y no debe mostrarse un medio de pago
     // cobrado (EFECTIVO) ni el total como "pagado".
     const saldoPendiente = Math.max(0, Number((full as any).saldo || 0));
+    // Celular del cliente: el de su ficha; si no lo tiene, el que se anotó al
+    // coordinar el envío de esta venta.
+    const celularCliente = String(
+      (full.cliente as any)?.telefono?.trim() ||
+        (full as any)?.envioDespacho?.celularDest?.trim() ||
+        '',
+    );
     const montoPagado = Math.max(0, mtoImpVenta - saldoPendiente);
     const pdfData: any = {
       tipoMoneda: (full as any)?.tipoMoneda || 'PEN',
@@ -7688,13 +7695,13 @@ export class ComprobanteService {
       clienteDireccion: (full.cliente?.direccion || '-').toUpperCase(),
       // Celular del cliente y día de entrega: el ticket solo mostraba la fecha
       // de emisión, y el celular que salía arriba es el del negocio.
-      clienteCelular: (full.cliente as any)?.telefono || '',
+      clienteCelular: celularCliente,
       fechaEnvioProgramado: diaDeEnvio(
         (full as any)?.envioDespacho?.fechaEstimada,
       ),
       turnoEnvioProgramado: (full as any)?.envioDespacho?.turnoEnvio || '',
       clienteEmail: (full.cliente as any)?.email || undefined,
-      clienteTelefono: (full.cliente as any)?.telefono || undefined,
+      clienteTelefono: celularCliente || undefined,
       productos,
       isDocumentoFiscal,
       mtoOperGravadas: Number(full.mtoOperGravadas || 0).toFixed(2),
@@ -7722,6 +7729,9 @@ export class ComprobanteService {
       ...cobroDeEdicion((full as any).paymentDetails, esVentaCredito),
       saldoPendiente:
         saldoPendiente > 0 ? saldoPendiente.toFixed(2) : undefined,
+      // Venta con saldo por cobrar y algo ya cobrado: lo pagado es un adelanto.
+      adelanto:
+        saldoPendiente > 0 && montoPagado > 0 ? montoPagado.toFixed(2) : undefined,
       // Cobranza en campo: prioriza el vendedor de campo atribuido.
       vendedor: ((full as any).vendedorCampoNombre || full.usuario?.nombre || 'ADMIN').toUpperCase(),
       // Ley de Amazonía: leyenda 2000 del Catálogo 52, impresa junto a las
