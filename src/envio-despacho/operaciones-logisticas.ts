@@ -139,6 +139,14 @@ export function filaEva(e: OperacionEnvio): Record<string, string | number> {
   };
 }
 
+/**
+ * Shalom y Olva llevan el paquete por agencia: no usan repartidor propio. Un
+ * repartidor guardado en un despacho de ellos es el que quedó de antes.
+ */
+export function esCourierDeAgencia(transportista: string | null | undefined): boolean {
+  return /SHALOM|OLVA/i.test(String(transportista ?? ''));
+}
+
 /** Tamaño de Shalom → texto de su columna MERCADERIA ("PAQUETE XS"). */
 const mercaderiaShalom = (tamano: string) => {
   const t = (tamano || '').toUpperCase().trim();

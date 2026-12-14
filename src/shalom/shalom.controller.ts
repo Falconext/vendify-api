@@ -20,6 +20,7 @@ import {
   ConectarInstanciaDto,
   ConfigInstanciaDto,
   CrearGuiaDto,
+  DatosExcelShalomDto,
 } from './dto/shalom.dto';
 import { Auditar } from '../auditoria/auditar.decorator';
 import { AUD } from '../auditoria/reglas';
@@ -87,6 +88,13 @@ export class ShalomController {
   @Auditar(AUD.shalomEditar)
   actualizarInstancia(@Body() dto: ConfigInstanciaDto, @User() user: any) {
     return this.service.actualizarConfigInstancia(user.empresaId, dto);
+  }
+
+  /** Agencia de origen y tamaño por defecto para el Excel de Shalom Pro (sin conectar la cuenta). */
+  @Patch('datos-excel')
+  @Auditar(AUD.shalomEditar)
+  actualizarDatosExcel(@Body() dto: DatosExcelShalomDto, @User() user: any) {
+    return this.service.actualizarDatosExcel(user.empresaId, dto);
   }
 
   @Post('instancia/reconectar')

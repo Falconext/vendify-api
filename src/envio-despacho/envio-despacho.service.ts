@@ -20,6 +20,7 @@ import {
 import * as XLSX from 'xlsx';
 import {
   consolidarProductos,
+  esCourierDeAgencia,
   filaEva,
   filaGeneral,
   filaShalom,
@@ -256,6 +257,7 @@ export class EnvioDespachoService {
       },
     );
 
+    const sinRepartidor = esCourierDeAgencia(dto.transportista);
     const envio = await this.prisma.envioDespacho.create({
       data: {
         comprobanteId,
@@ -267,7 +269,7 @@ export class EnvioDespachoService {
         fechaEstimada: dto.fechaEstimada
           ? parseFechaSoloDia(dto.fechaEstimada)
           : null,
-        ...(repartidorId !== undefined && { repartidorId }),
+        ...(repartidorId !== undefined && !sinRepartidor && { repartidorId }),
         ...this.pickFields(dto),
       },
       include: { repartidor: true },
@@ -433,6 +435,9 @@ export class EnvioDespachoService {
     );
 
     const estadoCambia = dto.estado && dto.estado !== envio.estado;
+    // Shalom u Olva llevan el paquete: un repartidor que quedó de cuando era
+    // reparto propio se seguía mostrando en el panel ("INDRIVE" en un Shalom Pro).
+    const quitarRepartidor = esCourierDeAgencia(dto.transportista ?? envio.transportista);
 
     const updated = await this.prisma.envioDespacho.update({
       where: { comprobanteId },
@@ -451,7 +456,9 @@ export class EnvioDespachoService {
         ...(dto.fechaEstimada !== undefined && {
           fechaEstimada: parseFechaSoloDia(dto.fechaEstimada),
         }),
-        ...(repartidorId !== undefined && { repartidorId }),
+        ...(quitarRepartidor
+          ? { repartidorId: null }
+          : repartidorId !== undefined && { repartidorId }),
         historial,
         ...this.pickFields(dto),
       },
@@ -2243,6 +2250,33 @@ export class EnvioDespachoService {
         logo: empresa?.logo || null,
       },
       envios: envios.map((e) => e.op),
+    };
+  }
+
+  /**
+   * Antes de bajar el Excel de Shalom Pro: qué filas saldrían sin los datos que
+   * Shalom exige (ORIGEN, MERCADERIA, DESTINO) y que harían que rechace el
+   * archivo entero. Se avisa en la pantalla en vez de enterarse en el portal.
+   */
+  async revisarExcelShalom(empresaId: number, comprobanteIds: number[]) {
+    const ops = (await this.enviosParaOperaciones(empresaId, comprobanteIds))
+      .map((e) => e.op)
+      .filter((o) => o.courier.includes('SHALOM'));
+    const empresa = await this.prisma.empresa.findUnique({
+      where: { id: empresaId },
+      select: { shalomAgenciaOrigenNombre: true, shalomAgenciaOrigenId: true, shalomTamanoDefault: true },
+    });
+    const origen = {
+      nombre: empresa?.shalomAgenciaOrigenNombre || '',
+      id: empresa?.shalomAgenciaOrigenId,
+      tamanoDefault: empresa?.shalomTamanoDefault,
+    };
+    const filas = ops.map((o) => ({ ref: o.referencia, fila: filaShalom(o, origen) }));
+    return {
+      envios: ops.length,
+      sinOrigen: ops.length > 0 && !String(filas[0]?.fila.ORIGEN ?? '').trim(),
+      sinMercaderia: filas.filter((f) => !String(f.fila.MERCADERIA ?? '').trim()).map((f) => f.ref),
+      sinDestino: filas.filter((f) => !String(f.fila.DESTINO ?? '').trim()).map((f) => f.ref),
     };
   }
 

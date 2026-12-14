@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Post,
+  HttpCode,
   Put,
   Patch,
   Delete,
@@ -216,6 +217,13 @@ export class EnvioDespachoController {
       dto.comprobanteIds,
       user.sub ?? user.id,
     );
+  }
+
+  /** Qué filas del Excel de Shalom Pro saldrían sin ORIGEN, MERCADERIA o DESTINO. */
+  @Post('operaciones/revisar-shalom')
+  @HttpCode(200)
+  revisarExcelShalom(@User() user: any, @Body() dto: OperacionesLogisticasDto) {
+    return this.service.revisarExcelShalom(user.empresaId, dto.comprobanteIds);
   }
 
   /** Plantilla de carga masiva del courier (Shalom, Dinsides, Eva) o Excel general. */

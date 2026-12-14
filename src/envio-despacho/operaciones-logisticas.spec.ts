@@ -4,6 +4,7 @@ import {
   filaEva,
   filaGeneral,
   agenciaShalomPlantilla,
+  esCourierDeAgencia,
   filaShalom,
   metodoCobroEva,
   type OperacionEnvio,
@@ -88,6 +89,11 @@ describe('plantillas', () => {
     expect(fila['DESCRIPCION DEL PRODUCTO (especifique el nombre de producto a entregar)']).toBe(
       '1 TRIPODE SMAR TRACK INTELIGENTE\n2 CABLE DE CARGA RAPIDA',
     );
+  });
+
+  it('Shalom y Olva no usan repartidor propio; el resto sí', () => {
+    for (const c of ['SHALOM_PRO', 'SHALOM_COD', 'shalom', 'OLVA']) expect(esCourierDeAgencia(c)).toBe(true);
+    for (const c of ['PROPIOS', 'OTRA_AGENCIA', '', null, undefined]) expect(esCourierDeAgencia(c)).toBe(false);
   });
 
   it('Shalom: DNI, agencia de destino y tamaño como "PAQUETE XS"', () => {

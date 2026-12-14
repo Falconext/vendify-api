@@ -38,6 +38,18 @@ export class ConfigInstanciaDto {
 }
 
 /**
+ * Datos que el Excel de carga masiva de Shalom Pro necesita en cada fila y que
+ * el plan Negocio (sin cuenta conectada) no tenía dónde guardar: la agencia de
+ * origen y el tamaño de paquete por defecto.
+ */
+export class DatosExcelShalomDto {
+  @IsOptional() @IsString() agenciaOrigenId?: string;
+  @IsOptional() @IsString() agenciaOrigenNombre?: string;
+  /** Tamaño de paquete por defecto (SOBRE|XXS|XS|S|M|L). */
+  @IsOptional() @IsString() tamanoDefault?: string;
+}
+
+/**
  * Overrides al generar la guía. Todo es opcional: por defecto se toman los datos
  * ya cargados en el despacho y en el comprobante.
  */

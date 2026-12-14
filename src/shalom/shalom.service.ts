@@ -16,6 +16,7 @@ import {
 } from './shalom-lat.service';
 import {
   derivarEstadoShalom,
+  planPermiteShalom,
   planPermiteShalomPro,
   ShalomDerivado,
   ShalomEstado,
@@ -814,6 +815,47 @@ export class ShalomService {
       claveEnRotulo: empresa.shalomClaveEnRotulo,
       tamanoDefault: empresa.shalomTamanoDefault ?? 'XS',
     };
+  }
+
+  /**
+   * Agencia de origen y tamaño por defecto para el Excel de Shalom Pro, sin
+   * conectar la cuenta. Pedido de un negocio en plan Negocio (02-12): su Excel
+   * salía sin ORIGEN ni MERCADERIA y Shalom lo rechazaba, porque esos datos
+   * solo se guardaban al conectar la cuenta (plan Corporativo).
+   */
+  async actualizarDatosExcel(
+    empresaId: number,
+    dto: { agenciaOrigenId?: string; agenciaOrigenNombre?: string; tamanoDefault?: string },
+  ) {
+    const empresa = await this.prisma.empresa.findUnique({
+      where: { id: empresaId },
+      select: { plan: { select: { nombre: true, features: { select: { featureKey: true, enabled: true } } } } },
+    });
+    if (!empresa) throw new NotFoundException('Empresa no encontrada');
+    if (!planPermiteShalom(empresa.plan)) {
+      throw new ForbiddenException('Tu plan no incluye Shalom. Consulta con tu asesor para habilitarlo.');
+    }
+    const tamano = dto.tamanoDefault !== undefined ? tamanoPorKey(dto.tamanoDefault) : undefined;
+    if (dto.tamanoDefault !== undefined && dto.tamanoDefault !== '' && !tamano) {
+      throw new BadRequestException('El tamaño debe ser SOBRE, XXS, XS, S, M o L.');
+    }
+    const origenId = dto.agenciaOrigenId?.trim() || null;
+    if (dto.agenciaOrigenId !== undefined && origenId && !dto.agenciaOrigenNombre?.trim()) {
+      throw new BadRequestException('Falta el nombre de la agencia de origen.');
+    }
+    await this.prisma.empresa.update({
+      where: { id: empresaId },
+      data: {
+        ...(dto.agenciaOrigenId !== undefined
+          ? {
+              shalomAgenciaOrigenId: origenId,
+              shalomAgenciaOrigenNombre: origenId ? dto.agenciaOrigenNombre!.trim() : null,
+            }
+          : {}),
+        ...(dto.tamanoDefault !== undefined ? { shalomTamanoDefault: tamano?.key ?? null } : {}),
+      },
+    });
+    return this.getInstancia(empresaId);
   }
 
   private instanciaDeshabilitada() {
