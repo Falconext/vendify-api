@@ -49,6 +49,7 @@ import {
   type FilaConVariante,
   type GrupoVariantes,
 } from './carga-variantes';
+import { simbologiaDeCodigo } from './codigo-imprimible.util';
 import {
   esRubroComputo,
   obtenerPlantillaComputo,
@@ -2784,7 +2785,10 @@ export class ProductoService {
         nombre: p.productoPadre?.descripcion ?? p.descripcion,
         descripcion: p.descripcion,
         codigoBarras: p.codigoBarras,
-        valido: esEan13Valido(String(p.codigoBarras ?? '')),
+        // Imprimible con el código que ya tiene: EAN-13 o, si es el propio del
+        // negocio, Code 128. Solo queda fuera el que no tiene ninguno.
+        valido: simbologiaDeCodigo(p.codigoBarras) !== null,
+        simbologia: simbologiaDeCodigo(p.codigoBarras),
         // El precio de la etiqueta es el que paga el cliente: la oferta manda.
         precio: Number(p.precioOferta ?? p.precioUnitario ?? 0),
         variante: this.etiquetaVariante(p.valoresAtributos),
