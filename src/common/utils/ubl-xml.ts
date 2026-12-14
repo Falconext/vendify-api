@@ -1,6 +1,33 @@
-type UblRootName = 'Invoice' | 'CreditNote' | 'DebitNote' | 'DespatchAdvice';
+type UblRootName = 'Invoice' | 'CreditNote' | 'DebitNote' | 'DespatchAdvice' | 'VoidedDocuments' | 'SummaryDocuments';
 
 const ROOT_NAMESPACES: Record<UblRootName, Record<string, string>> = {
+  // Comunicación de baja (RA) y resumen diario (RC): esquemas propios de SUNAT.
+  VoidedDocuments: {
+    xmlns: 'urn:sunat:names:specification:ubl:peru:schema:xsd:VoidedDocuments-1',
+    'xmlns:cac':
+      'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2',
+    'xmlns:cbc':
+      'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2',
+    'xmlns:ds': 'http://www.w3.org/2000/09/xmldsig#',
+    'xmlns:ext':
+      'urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2',
+    'xmlns:sac':
+      'urn:sunat:names:specification:ubl:peru:schema:xsd:SunatAggregateComponents-1',
+    'xmlns:xsi': 'http://www.w3.org/2001/XMLSchema-instance',
+  },
+  SummaryDocuments: {
+    xmlns: 'urn:sunat:names:specification:ubl:peru:schema:xsd:SummaryDocuments-1',
+    'xmlns:cac':
+      'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2',
+    'xmlns:cbc':
+      'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2',
+    'xmlns:ds': 'http://www.w3.org/2000/09/xmldsig#',
+    'xmlns:ext':
+      'urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2',
+    'xmlns:sac':
+      'urn:sunat:names:specification:ubl:peru:schema:xsd:SunatAggregateComponents-1',
+    'xmlns:xsi': 'http://www.w3.org/2001/XMLSchema-instance',
+  },
   Invoice: {
     xmlns: 'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2',
     'xmlns:cac':

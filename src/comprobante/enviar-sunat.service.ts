@@ -4181,6 +4181,80 @@ export class EnviarSunatService {
     return 'RED';
   }
 
+  /**
+   * Token de QPSE de la empresa para la baja (comunicación de baja o resumen
+   * diario). Solo QPSE: con otro proveedor la baja se hace con nota de crédito.
+   */
+  private async tokenQpseParaBaja(empresaId: number) {
+    const empresa = (await (this.prisma.empresa as any).findUnique({
+      where: { id: empresaId },
+      select: { usuarioPse: true, contrasenaPse: true, usaDemo: true, billingProvider: true },
+    })) as { usuarioPse: string | null; contrasenaPse: string | null; usaDemo: boolean; billingProvider: string | null } | null;
+    if (resolveBillingProvider(empresa) !== 'QPSE') {
+      throw new HttpException(
+        'Tu proveedor de facturación no permite dar de baja desde Krezka. Anúlalo con una nota de crédito.',
+        400,
+      );
+    }
+    if (!empresa?.usuarioPse || !empresa?.contrasenaPse) {
+      throw new HttpException('Credenciales QPSE no configuradas en la empresa.', 400);
+    }
+    const usaDemo = !!empresa.usaDemo;
+    const acceso = await this.qpseClient.obtenerTokenAcceso({
+      username: empresa.usuarioPse,
+      password: empresa.contrasenaPse,
+      usaDemo,
+    });
+    if (!acceso.token_acceso) throw new HttpException('No se pudo obtener el token de acceso de QPSE', 502);
+    return { accessToken: acceso.token_acceso, usaDemo };
+  }
+
+  /**
+   * Firma y envía a SUNAT (vía QPSE) una comunicación de baja o un resumen
+   * diario. SUNAT los procesa asíncrono: devuelve un ticket para consultar.
+   */
+  async enviarResumenBaja(input: {
+    empresaId: number;
+    xmlFilename: string;
+    raiz: 'VoidedDocuments' | 'SummaryDocuments';
+    cuerpo: Record<string, any>;
+  }): Promise<{ ticket: string | null; estado: 'ACEPTADO' | 'PENDIENTE' | 'RECHAZADO'; respuesta: any; xml: string }> {
+    const { accessToken, usaDemo } = await this.tokenQpseParaBaja(input.empresaId);
+    const xml = buildUblXml(input.raiz, this.sanitizeUblNode(input.cuerpo) || {});
+    const firmado = await this.qpseClient.firmarXML({
+      accessToken,
+      xmlFilename: input.xmlFilename,
+      xmlContentBase64: Buffer.from(xml, 'utf8').toString('base64'),
+      usaDemo,
+    });
+    if (!firmado.xml) throw new HttpException('QPSE no devolvió el XML firmado de la baja', 502);
+    const respuesta = await this.qpseClient.enviarXML({
+      accessToken,
+      xmlFilename: input.xmlFilename,
+      externalId: firmado.external_id,
+      xmlSignedBase64: firmado.xml,
+      usaDemo,
+    });
+    const ticket = respuesta?.ticket ? String(respuesta.ticket) : null;
+    const estado = this.normalizeQpseStatus(respuesta);
+    return {
+      ticket,
+      // Con ticket, QPSE solo confirma que SUNAT RECIBIÓ el resumen ("Ticket
+      // recibido correctamente", sunat_success: true): el resultado sale de
+      // consultar el ticket. Aceptarlo aquí anulaba sin respuesta de SUNAT.
+      estado: ticket && estado === 'ACEPTADO' ? 'PENDIENTE' : estado,
+      respuesta,
+      xml: this.decodeBase64ToUtf8(firmado.xml),
+    };
+  }
+
+  /** Estado de una baja ya enviada, por el nombre de su archivo (RUC-RA-AAAAMMDD-n). */
+  async consultarTicketBaja(empresaId: number, archivo: string) {
+    const { accessToken, usaDemo } = await this.tokenQpseParaBaja(empresaId);
+    const respuesta = await this.qpseClient.consultarTicket(archivo, accessToken, usaDemo);
+    return { estado: this.normalizeQpseStatus(respuesta), respuesta };
+  }
+
   async anularComprobanteSunat(
     documentId: string,
     empresaId: number,

@@ -43,6 +43,7 @@ import {
 } from '../common/utils/multer.config';
 import { numeroALetras } from './utils/numero-a-letras';
 import { verificarPuedeAnularComprobante } from './puede-anular-comprobante.util';
+import { BajaSunatService } from './baja-sunat.service';
 import { verificarPuedeVenderEnSede } from '../usuarios/puede-vender-en-sede.util';
 import { verificarSinDescuentos } from '../usuarios/sin-descuentos.util';
 import { exigirRestriccionesDeEmision } from '../common/utils/restricciones-asesor';
@@ -60,6 +61,7 @@ export class ComprobanteController {
     private readonly enviarSunat: EnviarSunatService,
     private readonly empresaService: EmpresaService,
     private readonly importarNotaVenta: ImportarNotaVentaService,
+    private readonly bajaSunat: BajaSunatService,
   ) {}
 
   /** La empresa de la URL tiene que ser la del token: sin esto, cambiar el número daba acceso a otra empresa. */
@@ -561,6 +563,26 @@ export class ComprobanteController {
         `No se pudo reemitir a SUNAT: ${error?.message || 'error desconocido'}.`,
       );
     }
+  }
+
+  /** Si se puede dar de baja en SUNAT y cómo va la baja (consulta el ticket si está en trámite). */
+  @Get(':comprobanteId/baja-sunat')
+  @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
+  estadoBajaSunat(@Param('comprobanteId', ParseIntPipe) comprobanteId: number, @User() user: any) {
+    return this.bajaSunat.estado(user.empresaId, comprobanteId);
+  }
+
+  /** Baja en SUNAT sin nota de crédito: comprobante no entregado y dentro de los 7 días. */
+  @Post(':comprobanteId/baja-sunat')
+  @Auditar(AUD.comprobanteAnular)
+  @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
+  darDeBajaSunat(
+    @Param('comprobanteId', ParseIntPipe) comprobanteId: number,
+    @Body() input: { motivo?: string; noEntregado?: boolean },
+    @User() user: any,
+  ) {
+    verificarPuedeAnularComprobante(user);
+    return this.bajaSunat.solicitar(user.empresaId, { id: user.id, nombre: user.nombre }, comprobanteId, input);
   }
 
   @Patch(':comprobanteId/anular')

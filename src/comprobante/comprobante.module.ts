@@ -5,6 +5,7 @@ import { ComprobanteController } from './comprobante.controller';
 import { ComprobantePublicoController } from './comprobante-publico.controller';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { EnviarSunatService } from './enviar-sunat.service';
+import { BajaSunatService } from './baja-sunat.service';
 import { PdfGeneratorService } from './pdf-generator.service';
 import { EmpresaModule } from '../empresa/empresa.module';
 import { KardexModule } from '../kardex/kardex.module';
@@ -38,6 +39,7 @@ import { RegularizarAfectacionService } from './regularizar-afectacion.service';
     ImportarNotaVentaService,
     RolesGuard,
     EnviarSunatService,
+    BajaSunatService,
     PdfGeneratorService,
     QpseClient,
     ApisPeruClient,

@@ -1323,6 +1323,8 @@ export class ComprobanteService {
     comprobanteId: number,
     motivo?: string,
     empresaId?: number,
+    /** SUNAT ya aceptó la baja (baja-sunat.service): se anula aunque esté EMITIDO. */
+    opts: { porBajaSunat?: boolean } = {},
   ) {
     const comp = await this.prisma.comprobante.findUnique({
       where: { id: comprobanteId },
@@ -1351,7 +1353,7 @@ export class ComprobanteService {
     // - Boleta (03): comunicación de baja SUNAT — use Nota de Crédito (botón "Generar NC")
     // - Factura (01): SUNAT exige Nota de Crédito, nunca baja directa
     // - Nota de Débito (08): ídem, use Nota de Crédito
-    if (isFormal && comp.estadoEnvioSunat === 'EMITIDO') {
+    if (isFormal && comp.estadoEnvioSunat === 'EMITIDO' && !opts.porBajaSunat) {
       const tipoNombre =
         comp.tipoDoc === '01'
           ? 'Factura'

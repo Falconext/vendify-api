@@ -467,6 +467,7 @@ model Empresa {
   @@index([producto])
   @@index([brand, producto])
   @@index([whatsappProvider])
+  bajasSunat                    BajaSunat[]
 }
 
 model EmpresaSerie {
@@ -1077,6 +1078,8 @@ model Comprobante {
   cuotas                  Json?
   fechaVencimientoCredito DateTime?
   cliente                 Cliente              @relation(fields: [clienteId], references: [id])
+  /// Bajas en SUNAT (comunicación de baja o resumen diario con estado anulado).
+  bajasSunat              BajaSunat[]
   empresa                 Empresa              @relation(fields: [empresaId], references: [id])
   medioPagoDetraccion     MedioPagoDetraccion? @relation(fields: [medioPagoDetraccionId], references: [id])
   motivo                  MotivoNota?          @relation("ComprobanteMotivo", fields: [motivoId], references: [id])
@@ -3836,4 +3839,38 @@ model GuiaRecibidaFoto {
   creadoEn   DateTime     @default(now())
 
   @@index([guiaId])
+}
+
+/// Baja de una boleta o factura en SUNAT sin nota de crédito (03-12-2026, pedido
+/// de la contadora de PUNTO FERRETERO). Solo procede con comprobantes NO
+/// entregados al cliente y dentro de los 7 días calendario: la factura va en
+/// una comunicación de baja (RA) y la boleta en un resumen diario con estado
+/// "anulado" (RC). SUNAT responde con un ticket; recién con la respuesta
+/// aceptada el comprobante queda anulado en Krezka (stock y cobros incluidos).
+model BajaSunat {
+  id             Int         @id @default(autoincrement())
+  empresaId      Int
+  comprobanteId  Int
+  /// RA (factura) o RC (boleta)
+  tipo           String
+  /// RA-AAAAMMDD-n / RC-AAAAMMDD-n (el n es por empresa, día y tipo)
+  identificador  String
+  fechaGeneracion String
+  correlativo    Int
+  motivo         String
+  /// ENVIANDO | ENVIADA | ACEPTADA | RECHAZADA | ERROR
+  estado         String      @default("ENVIANDO")
+  ticket         String?
+  mensaje        String?
+  respuesta      Json?
+  usuarioId      Int?
+  usuarioNombre  String?
+  creadoEn       DateTime    @default(now())
+  actualizadoEn  DateTime    @updatedAt
+  empresa        Empresa     @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  comprobante    Comprobante @relation(fields: [comprobanteId], references: [id], onDelete: Cascade)
+
+  @@unique([empresaId, tipo, fechaGeneracion, correlativo])
+  @@index([comprobanteId])
+  @@index([estado])
 }
