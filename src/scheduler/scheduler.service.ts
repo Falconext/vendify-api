@@ -9,6 +9,7 @@ import { AlertaStockService } from '../notificaciones/alerta-stock.service';
 import { ResellerService } from '../reseller/reseller.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
+import { VerificarGuiasPendientesService } from './services/verificar-guias-pendientes.service';
 import { LibroReclamacionesService } from '../libro-reclamaciones/libro-reclamaciones.service';
 
 @Injectable()
@@ -23,6 +24,7 @@ export class SchedulerService {
   constructor(
     private readonly verificarSunat: VerificarPendientesSunatService,
     private readonly verificarEnviosShalom: VerificarEnviosShalomService,
+    private readonly verificarGuiasPendientes: VerificarGuiasPendientesService,
     private readonly verificarEnviosOlva: VerificarEnviosOlvaService,
     private readonly notificacionesService: NotificacionesService,
     private readonly inventarioNotificacionesService: InventarioNotificacionesService,
@@ -48,6 +50,24 @@ export class SchedulerService {
       );
     }
     return enabled;
+  }
+
+  // Guías Shalom/Olva pendientes porque el courier no respondía (cada 10 min).
+  // Mismos interruptores que el rastreo de cada courier.
+  @Cron('*/10 * * * *', {
+    name: 'verificar-guias-pendientes',
+    timeZone: 'America/Lima',
+  })
+  async verificarGuiasPendientesCron(): Promise<void> {
+    const couriers = [
+      ...(this.shalomJobsEnabled() ? (['SHALOM'] as const) : []),
+      ...(this.olvaJobsEnabled() ? (['OLVA'] as const) : []),
+    ];
+    try {
+      await this.verificarGuiasPendientes.execute([...couriers]);
+    } catch (error: any) {
+      this.logger.error(`[Guías pendientes] ${error?.message || 'Error desconocido'}`);
+    }
   }
 
   // Rastreo automático de envíos Shalom no entregados (cada 30 min).

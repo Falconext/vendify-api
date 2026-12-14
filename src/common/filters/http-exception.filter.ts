@@ -112,6 +112,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
       // Errores por fila (p. ej. entradas y salidas de inventario): la
       // pantalla marca cada fila con lo suyo en vez de un solo aviso.
       ...(Array.isArray(rawObj?.problemas) ? { problemas: rawObj.problemas } : {}),
+      // Courier caído (disponibilidad-courier.ts): la pantalla lo distingue de
+      // un rechazo de datos y deja la guía como pendiente.
+      ...(rawObj?.codigo === 'COURIER_CAIDO' ? { codigo: rawObj.codigo, courier: rawObj.courier } : {}),
     });
   }
 }

@@ -2,6 +2,7 @@ import { Module, forwardRef } from '@nestjs/common';
 import { ScheduleModule } from '@nestjs/schedule';
 import { SchedulerService } from './scheduler.service';
 import { VerificarPendientesSunatService } from './services/verificar-pendientes-sunat.service';
+import { VerificarGuiasPendientesService } from './services/verificar-guias-pendientes.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificacionesModule } from '../notificaciones/notificaciones.module';
 import { ComprobanteModule } from '../comprobante/comprobante.module';
@@ -35,6 +36,7 @@ import { LibroReclamacionesModule } from '../libro-reclamaciones/libro-reclamaci
     VerificarPendientesSunatService,
     VerificarEnviosShalomService,
     VerificarEnviosOlvaService,
+    VerificarGuiasPendientesService,
     PrismaService,
   ],
   exports: [

@@ -1,10 +1,14 @@
 import {
+  Optional,
   BadRequestException,
   HttpException,
   Injectable,
   Logger,
 } from '@nestjs/common';
 import { separarGuiaOlva } from './olva.util';
+import { esCaidaDelCourier, esEstadoDeCaida, excepcionCaida, mensajeCaida, SaludCourier, TIMEOUT_COURIER_MS } from '../common/couriers/disponibilidad-courier';
+import { guardarAgencias, leerAgencias } from '../common/couriers/respaldo-agencias';
+import { PrismaService } from '../prisma/prisma.service';
 
 /** Agencia Olva normalizada para el frontend (misma forma que ShalomAgencia). */
 export interface OlvaAgencia {
@@ -93,6 +97,16 @@ export interface OlvaCotizacionInput {
  */
 @Injectable()
 export class OlvaApiService {
+  constructor(@Optional() private readonly prisma?: PrismaService) {}
+
+  /** Salud del intermediario (ver disponibilidad-courier.ts). */
+  private readonly salud = new SaludCourier();
+
+  /** ¿Está caído? Para avisarlo en el panel. */
+  estadoServicio() {
+    return this.salud.estado();
+  }
+
   private readonly logger = new Logger(OlvaApiService.name);
   private agenciasCache: OlvaAgencia[] | null = null;
   private lastCacheTime = 0;
@@ -124,14 +138,32 @@ export class OlvaApiService {
     path: string,
     opts: { body?: object; idempotencyKey?: string } = {},
   ): Promise<Response> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      method,
-      headers: {
-        ...this.headers(),
-        ...(opts.idempotencyKey ? { 'Idempotency-Key': opts.idempotencyKey } : {}),
-      },
-      ...(opts.body ? { body: JSON.stringify(opts.body) } : {}),
-    });
+    // Corte rápido: si acaba de no responder, no se espera de nuevo (ver SaludCourier).
+    if (this.salud.enPausa()) {
+      const err: any = new Error(`Olva no respondió hace un momento`);
+      err.courierCaido = true;
+      throw err;
+    }
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers: {
+          ...this.headers(),
+          ...(opts.idempotencyKey ? { 'Idempotency-Key': opts.idempotencyKey } : {}),
+        },
+        signal: AbortSignal.timeout(TIMEOUT_COURIER_MS),
+        ...(opts.body ? { body: JSON.stringify(opts.body) } : {}),
+      });
+    } catch (e: any) {
+      // Sin respuesta (timeout o red caída): es caída del courier, no se reintenta
+      // para no pasar de TIMEOUT_COURIER_MS por intento.
+      this.salud.fallo(new Date(), true);
+      this.logger.error(`Olva ${method} ${path} → sin respuesta (${e?.name ?? e?.message})`);
+      const err: any = new Error(`Olva no respondió`);
+      err.courierCaido = true;
+      throw err;
+    }
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       // El proveedor devuelve { error, details, statusCode }.
@@ -148,10 +180,12 @@ export class OlvaApiService {
       this.logger.error(
         `Olva ${method} ${path} → ${res.status} ${text.slice(0, 300)}`,
       );
+      if (esEstadoDeCaida(res.status)) this.salud.fallo();
       const err: any = new Error(mensaje || `Olva respondió ${res.status}`);
       err.olvaStatus = res.status;
       throw err;
     }
+    this.salud.exito();
     return res;
   }
 
@@ -167,7 +201,7 @@ export class OlvaApiService {
         return await this.request(method, path, opts);
       } catch (err: any) {
         lastErr = err;
-        if (!this.RETRYABLE_STATUS.has(err?.olvaStatus)) throw err;
+        if (!(this.RETRYABLE_STATUS.has(err?.olvaStatus) || esEstadoDeCaida(err?.olvaStatus))) throw err;
         this.logger.warn(
           `Olva ${err?.olvaStatus} en ${path}: reintentando (${intento + 1}/3)…`,
         );
@@ -180,8 +214,8 @@ export class OlvaApiService {
   /** Traduce un error del proveedor a un mensaje claro para el usuario final. */
   private mensajeOlva(err: any, doc: string): string {
     const s = err?.olvaStatus;
-    if (s === 500 || s === 502 || s === 503 || s === 504) {
-      return 'Olva no está disponible en este momento. Intenta de nuevo en unos minutos.';
+    if (esCaidaDelCourier(err, 'olvaStatus')) {
+      return `${mensajeCaida('OLVA', this.salud.estado().desde)} Intenta de nuevo en unos minutos.`;
     }
     if (s === 501) {
       // El proveedor devuelve 501 cuando la operación está en modo mock o el
@@ -247,6 +281,10 @@ export class OlvaApiService {
     success: boolean;
     data: OlvaAgencia[];
     total?: number;
+    /** De dónde salió la lista cuando el courier no respondió. */
+    respaldo?: { origen: 'memoria' | 'guardada' | 'historial'; guardadoEn: Date | null };
+    /** Estado del intermediario cuando falló (para el aviso del panel). */
+    caida?: { caido: boolean; desde: Date | null; mensaje: string };
   }> {
     const now = Date.now();
     if (this.agenciasCache && now - this.lastCacheTime < this.CACHE_TTL_MS) {
@@ -264,6 +302,10 @@ export class OlvaApiService {
       this.agenciasCache = items.map((a) => this.mapAgencia(a));
       this.lastCacheTime = now;
       this.logger.log(`Olva cache: ${this.agenciasCache.length} agencias`);
+      // La lista buena queda guardada: sobrevive a reinicios con el courier caído.
+      void guardarAgencias(this.prisma, 'OLVA', this.agenciasCache).catch((e) =>
+        this.logger.warn(`No se guardó el respaldo de agencias Olva: ${e?.message}`),
+      );
       return {
         success: true,
         data: this.agenciasCache,
@@ -271,9 +313,13 @@ export class OlvaApiService {
       };
     } catch (error: any) {
       this.logger.error(`Error Olva ${path}`, error?.message);
+      const caida = { ...this.salud.estado(), mensaje: mensajeCaida('OLVA', this.salud.estado().desde) };
       if (this.agenciasCache)
-        return { success: true, data: this.agenciasCache };
-      return { success: false, data: [] };
+        return { success: true, data: this.agenciasCache, respaldo: { origen: 'memoria', guardadoEn: new Date(this.lastCacheTime) }, caida };
+      // Servidor recién reiniciado con el courier caído: la última lista guardada.
+      const respaldo = await leerAgencias<any>(this.prisma, 'OLVA');
+      if (respaldo) return { success: true, data: respaldo.data, total: respaldo.data.length, respaldo, caida };
+      return { success: false, data: [], caida };
     }
   }
 
@@ -479,6 +525,8 @@ export class OlvaApiService {
     } catch (error: any) {
       this.logger.error('Error Olva /shipments', error?.message);
       if (error instanceof HttpException) throw error;
+      // Olva caído: 503 con código, para dejar la guía pendiente y reintentarla.
+      if (esCaidaDelCourier(error, 'olvaStatus')) throw excepcionCaida('OLVA', '', this.salud.estado().desde);
       throw new BadRequestException(
         this.mensajeOlva(error, 'el registro del envío'),
       );

@@ -27,6 +27,12 @@ export class OlvaController {
 
   // ─── Catálogo (todos los planes con el módulo) ────────────────────────────
 
+  /** ¿El intermediario está caído? Para el aviso del panel (disponibilidad-courier.ts). */
+  @Get('estado')
+  estado() {
+    return this.service.estadoServicio();
+  }
+
   @Get('agencias')
   getAgencias(@User() user: any) {
     return this.service.getAgencias(user?.empresaId);

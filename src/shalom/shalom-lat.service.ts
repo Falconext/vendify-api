@@ -1,4 +1,7 @@
-import { BadRequestException, HttpException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, HttpException, Injectable, Logger, Optional } from '@nestjs/common';
+import { esCaidaDelCourier, esEstadoDeCaida, excepcionCaida, mensajeCaida, SaludCourier, TIMEOUT_COURIER_MS } from '../common/couriers/disponibilidad-courier';
+import { guardarAgencias, leerAgencias, agenciaDesdeEtiqueta } from '../common/couriers/respaldo-agencias';
+import { PrismaService } from '../prisma/prisma.service';
 
 export interface ShalomAgencia {
   terId: string;
@@ -125,6 +128,16 @@ export interface ShalomInstanciaInput {
  */
 @Injectable()
 export class ShalomLatService {
+  constructor(@Optional() private readonly prisma?: PrismaService) {}
+
+  /** Salud del intermediario (ver disponibilidad-courier.ts). */
+  private readonly salud = new SaludCourier();
+
+  /** ¿Está caído? Para avisarlo en el panel. */
+  estadoServicio() {
+    return this.salud.estado();
+  }
+
   private readonly logger = new Logger(ShalomLatService.name);
   private agenciasCache: ShalomAgencia[] | null = null;
   private lastCacheTime = 0;
@@ -157,11 +170,29 @@ export class ShalomLatService {
     path: string,
     opts: { body?: object } = {},
   ): Promise<Response> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      method,
-      headers: this.headers(),
-      ...(opts.body ? { body: JSON.stringify(opts.body) } : {}),
-    });
+    // Corte rápido: si acaba de no responder, no se espera de nuevo (ver SaludCourier).
+    if (this.salud.enPausa()) {
+      const err: any = new Error(`Shalom no respondió hace un momento`);
+      err.courierCaido = true;
+      throw err;
+    }
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers: this.headers(),
+        signal: AbortSignal.timeout(TIMEOUT_COURIER_MS),
+        ...(opts.body ? { body: JSON.stringify(opts.body) } : {}),
+      });
+    } catch (e: any) {
+      // Sin respuesta (timeout o red caída): es caída del courier, no se reintenta
+      // para no pasar de TIMEOUT_COURIER_MS por intento.
+      this.salud.fallo(new Date(), true);
+      this.logger.error(`Shalom ${method} ${path} → sin respuesta (${e?.name ?? e?.message})`);
+      const err: any = new Error(`Shalom no respondió`);
+      err.courierCaido = true;
+      throw err;
+    }
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       // El proveedor devuelve { error: "mensaje" } o { error: "Bad Request",
@@ -176,10 +207,12 @@ export class ShalomLatService {
       this.logger.error(
         `Shalom ${method} ${path} → ${res.status} ${text.slice(0, 300)}`,
       );
+      if (esEstadoDeCaida(res.status)) this.salud.fallo();
       const err: any = new Error(mensaje || `Shalom respondió ${res.status}`);
       err.shalomStatus = res.status;
       throw err;
     }
+    this.salud.exito();
     return res;
   }
 
@@ -195,7 +228,7 @@ export class ShalomLatService {
         return await this.request(method, path, opts);
       } catch (err: any) {
         lastErr = err;
-        if (!this.RETRYABLE_STATUS.has(err?.shalomStatus)) throw err;
+        if (!(this.RETRYABLE_STATUS.has(err?.shalomStatus) || esEstadoDeCaida(err?.shalomStatus))) throw err;
         this.logger.warn(
           `Shalom ${err?.shalomStatus} en ${path}: reintentando (${intento + 1}/3)…`,
         );
@@ -208,8 +241,8 @@ export class ShalomLatService {
   /** Traduce un error del proveedor a un mensaje claro para el usuario final. */
   private mensajeShalom(err: any, doc: string): string {
     const s = err?.shalomStatus;
-    if (s === 500 || s === 502 || s === 503 || s === 504) {
-      return 'Shalom no está disponible en este momento (su servicio no respondió). Intenta de nuevo en unos minutos.';
+    if (esCaidaDelCourier(err, 'shalomStatus')) {
+      return `${mensajeCaida('SHALOM', this.salud.estado().desde)} Intenta de nuevo en unos minutos.`;
     }
     if (s === 404) {
       return `No se pudo obtener ${doc}. Verifica el N° de orden y la clave, o intenta de nuevo en unos minutos.`;
@@ -231,6 +264,19 @@ export class ShalomLatService {
     return err?.message || `No se pudo obtener ${doc} de Shalom.`;
   }
 
+  /** Agencias Shalom ya usadas en despachos (id + etiqueta guardada): último recurso. */
+  private async agenciasDelHistorial(): Promise<ShalomAgencia[]> {
+    if (!this.prisma) return [];
+    const filas = await this.prisma.$queryRaw<{ terId: string; etiqueta: string }[]>`
+      SELECT DISTINCT ON ("shalomAgenciaDestinoId") "shalomAgenciaDestinoId" AS "terId", "agenciaDestino" AS etiqueta
+      FROM "EnvioDespacho"
+      WHERE "shalomAgenciaDestinoId" IS NOT NULL AND "shalomAgenciaDestinoId" <> ''
+        AND "agenciaDestino" IS NOT NULL AND "agenciaDestino" <> ''
+      ORDER BY "shalomAgenciaDestinoId", "id" DESC`.catch(() => []);
+    return filas.map((f) => agenciaDesdeEtiqueta(f.terId, f.etiqueta)).filter((a) => a.terId && a.nombre)
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }
+
   // ─── Agencias ──────────────────────────────────────────────────────────────
   // GET /agencies → { success, total, data: [ { ter_id, lugar, zona, provincia,
   //                   departamento, direccion, telefono, latitud, longitud } ] }
@@ -238,6 +284,10 @@ export class ShalomLatService {
     success: boolean;
     data: ShalomAgencia[];
     total?: number;
+    /** De dónde salió la lista cuando el courier no respondió. */
+    respaldo?: { origen: 'memoria' | 'guardada' | 'historial'; guardadoEn: Date | null };
+    /** Estado del intermediario cuando falló (para el aviso del panel). */
+    caida?: { caido: boolean; desde: Date | null; mensaje: string };
   }> {
     const now = Date.now();
     if (this.agenciasCache && now - this.lastCacheTime < this.CACHE_TTL_MS) {
@@ -286,6 +336,10 @@ export class ShalomLatService {
       });
       this.lastCacheTime = now;
       this.logger.log(`Shalom cache: ${this.agenciasCache.length} agencias`);
+      // La lista buena queda guardada: sobrevive a reinicios con el courier caído.
+      void guardarAgencias(this.prisma, 'SHALOM', this.agenciasCache).catch((e) =>
+        this.logger.warn(`No se guardó el respaldo de agencias Shalom: ${e?.message}`),
+      );
       return {
         success: true,
         data: this.agenciasCache,
@@ -293,9 +347,16 @@ export class ShalomLatService {
       };
     } catch (error: any) {
       this.logger.error(`Error Shalom ${path}`, error?.message);
+      const caida = { ...this.salud.estado(), mensaje: mensajeCaida('SHALOM', this.salud.estado().desde) };
       if (this.agenciasCache)
-        return { success: true, data: this.agenciasCache };
-      return { success: false, data: [] };
+        return { success: true, data: this.agenciasCache, respaldo: { origen: 'memoria', guardadoEn: new Date(this.lastCacheTime) }, caida };
+      // Servidor recién reiniciado con el courier caído: la última lista guardada.
+      const respaldo = await leerAgencias<any>(this.prisma, 'SHALOM');
+      if (respaldo) return { success: true, data: respaldo.data, total: respaldo.data.length, respaldo, caida };
+      // Nunca se guardó una lista: las agencias que ya se usaron en despachos.
+      const historial = await this.agenciasDelHistorial();
+      if (historial.length) return { success: true, data: historial, total: historial.length, respaldo: { origen: 'historial', guardadoEn: null }, caida };
+      return { success: false, data: [], caida };
     }
   }
 
@@ -516,6 +577,8 @@ export class ShalomLatService {
     } catch (error: any) {
       this.logger.error('Error Shalom /account/register', error?.message);
       if (error instanceof HttpException) throw error;
+      // Shalom caído: 503 con código, para dejar la guía pendiente y reintentarla.
+      if (esCaidaDelCourier(error, 'shalomStatus')) throw excepcionCaida('SHALOM', '', this.salud.estado().desde);
       throw new BadRequestException(this.mensajeShalom(error, 'el registro del envío'));
     }
   }
@@ -583,6 +646,7 @@ export class ShalomLatService {
     const res = await fetch(`${this.baseUrl}/account/register`, {
       method: 'POST',
       headers: this.headers(),
+      signal: AbortSignal.timeout(TIMEOUT_COURIER_MS),
       body: JSON.stringify({
         instanceId,
         origen,

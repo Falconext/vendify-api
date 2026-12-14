@@ -21,6 +21,8 @@ import { ConectarInstanciaDto, CrearGuiaDto } from './dto/shalom.dto';
 import { destinatarioNoCuadra } from './destinatario-guia';
 import { destinoDelEnvio } from '../envio-despacho/destino-envio';
 import { lineasDelRotulo } from './rotulo-datos';
+import { esCaidaDelCourier, excepcionCaida } from '../common/couriers/disponibilidad-courier';
+import { limpiarPendiente, marcarPendiente } from '../common/couriers/guia-pendiente';
 
 export type { ShalomAgencia, ShalomOrderInput } from './shalom-lat.service';
 
@@ -192,6 +194,10 @@ export class ShalomService {
   // agencias, comprobante, etiqueta y cotización solo requieren la API key global
   // (sin cuenta Shalom Pro). El proveedor legacy (api.shalom-api-peru.com) quedó
   // retirado; `oseId` ya no se usa (la nueva API indexa por orderNumber+orderCode).
+  estadoServicio() {
+    return this.lat.estadoServicio();
+  }
+
   async getAgencias(_empresaId?: number) {
     return this.lat.getAgencias();
   }
@@ -1008,7 +1014,49 @@ export class ShalomService {
    * N° de orden / clave devueltos en el EnvioDespacho, que es justo lo que el
    * rastreo (y el cron) necesitan para seguir el envío.
    */
+  /**
+   * Genera la guía Shalom del despacho. Si Shalom no responde (caída del
+   * intermediario), el despacho queda con la guía pendiente y el job
+   * VerificarGuiasPendientes la reintenta sola cada 10 min (guia-pendiente.ts).
+   */
   async crearGuiaDesdeDespacho(
+    comprobanteId: number,
+    empresaId: number,
+    dto: CrearGuiaDto = {},
+    opts: { desdeReintento?: boolean } = {},
+  ) {
+    try {
+      const r = await this.crearGuiaAhora(comprobanteId, empresaId, dto);
+      // La guía ya salió: limpiar el pendiente no puede tumbarla.
+      try {
+        await this.prisma.envioDespacho.updateMany({
+          where: { comprobanteId, comprobante: { empresaId }, guiaPendiente: true },
+          data: limpiarPendiente,
+        });
+      } catch {
+        /* se reintenta en la próxima vuelta del job, que ve el N° de orden */
+      }
+      return r;
+    } catch (e: any) {
+      if (opts.desdeReintento || !esCaidaDelCourier(e, 'shalomStatus') && e?.getResponse?.()?.codigo !== 'COURIER_CAIDO') throw e;
+      const envio = await this.prisma.envioDespacho.findFirst({
+        where: { comprobanteId, comprobante: { empresaId } },
+        select: { id: true, guiaPendiente: true },
+      });
+      if (envio && !envio.guiaPendiente) {
+        await this.prisma.envioDespacho.update({
+          where: { id: envio.id },
+          data: marcarPendiente('SHALOM', dto, String(e?.getResponse?.()?.message ?? e?.message ?? '')),
+        });
+      }
+      throw excepcionCaida(
+        'SHALOM',
+        'La guía quedó pendiente: la reintentamos sola cada 10 minutos (hasta 2 horas) y te avisamos cuando salga. Si es urgente, genérala en la web de Shalom y pega aquí el N° de orden.',
+      );
+    }
+  }
+
+  private async crearGuiaAhora(
     comprobanteId: number,
     empresaId: number,
     dto: CrearGuiaDto = {},
@@ -1053,7 +1101,11 @@ export class ShalomService {
       );
     }
 
-    const agencias = (await this.lat.getAgencias()).data ?? [];
+    const catalogo = await this.lat.getAgencias();
+    const agencias = catalogo.data ?? [];
+    // Shalom caído: no se puede registrar igual; mejor dejarla pendiente que
+    // culpar a la configuración por una agencia que falta en la lista de respaldo.
+    if (catalogo.caida) throw excepcionCaida('SHALOM', '', catalogo.caida.desde);
     const origen = this.resolverAgencia(
       agencias,
       dto.origenId ?? empresa.shalomAgenciaOrigenId,

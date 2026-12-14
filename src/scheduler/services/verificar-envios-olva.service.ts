@@ -61,7 +61,8 @@ export class VerificarEnviosOlvaService {
       where: {
         transportista: { in: OLVA_COURIERS },
         olvaEntregado: false,
-        nroOrden: { not: null },
+        // Ni null ni vacío: un '' ocupaba un lugar en cada corrida (ya corregido en Shalom).
+        AND: [{ nroOrden: { not: null } }, { nroOrden: { not: '' } }],
         // Opt-in por empresa: solo se auto-rastrea (y auto-notifica por WhatsApp)
         // a los clientes de empresas que activaron el rastreo automático.
         comprobante: { empresa: { olvaAutoTrackingActivo: true } },

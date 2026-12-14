@@ -30,6 +30,8 @@ import { planPermiteShalomPro } from '../shalom/shalom.util';
 import { documentoParaGuia } from '../shalom/shalom.service';
 import { parseFechaSoloDia } from '../common/utils/fecha';
 import { cobradoEnOrigenOT } from '../comprobante/cobrado-en-origen';
+import { limpiarPendiente } from '../common/couriers/guia-pendiente';
+import { rastreoPublico } from '../common/couriers/rastreo-publico';
 
 /** Mensaje que saldría al cliente, armado sin enviarlo (vista previa). */
 type MensajeArmado = { telefono: string; texto: string };
@@ -411,6 +413,9 @@ export class EnvioDespachoService {
     const updated = await this.prisma.envioDespacho.update({
       where: { comprobanteId },
       data: {
+        // N° de orden pegado a mano (guía hecha en la web del courier): la guía
+        // pendiente ya no hace falta reintentarla (guia-pendiente.ts).
+        ...(String(dto.nroOrden ?? '').trim() && envio.guiaPendiente ? limpiarPendiente : {}),
         ...(dto.estado !== undefined && { estado: dto.estado as any }),
         // La hora de la entrega se sella cuando pasa a ENTREGADO: el reclamo
         // "no me llegó" siempre se discute con una fecha, y dentro del
@@ -850,6 +855,8 @@ export class EnvioDespachoService {
           transportista: true,
           agenciaDestino: true,
           claveEnvio: true,
+          nroOrden: true,
+          claveOrden: true,
         },
       }),
     ]);
@@ -896,8 +903,17 @@ export class EnvioDespachoService {
         ? config?.mensajeEnCaminoAgencia
         : config?.mensajeEntregadoAgencia,
     ) as string;
+    // Rastreo en la web del courier (Shalom/Olva): sirve aunque nuestro rastreo
+    // esté caído (rastreo-publico.ts). El enlace se agrega solo si el texto del
+    // negocio no lo puso con {{rastreo}}.
+    const rastreo = rastreoPublico(envio?.transportista, envio?.nroOrden, envio?.claveOrden);
+    const conRastreo =
+      esEnCamino && rastreo && !/\{\{rastreo\}\}/.test(plantilla)
+        ? `${plantilla}\n\n${rastreo.texto}`
+        : plantilla;
 
-    const mensaje = plantilla
+    const mensaje = conRastreo
+      .replace(/\{\{rastreo\}\}/g, rastreo?.url ?? '')
       .replace(/\{\{nombre\}\}/g, nombre)
       .replace(/\{\{pedido\}\}/g, pedidoRef)
       .replace(/\{\{repartidor\}\}/g, repartidorNombre ?? 'Sin asignar')

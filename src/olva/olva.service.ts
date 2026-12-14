@@ -22,6 +22,8 @@ import {
   CotizarOlvaDto,
   CrearGuiaOlvaDto,
 } from './dto/olva.dto';
+import { esCaidaDelCourier, excepcionCaida } from '../common/couriers/disponibilidad-courier';
+import { limpiarPendiente, marcarPendiente } from '../common/couriers/guia-pendiente';
 
 export type { OlvaAgencia } from './olva-api.service';
 
@@ -48,6 +50,10 @@ export class OlvaService {
   ) {}
 
   // ─── Catálogo ──────────────────────────────────────────────────────────────
+
+  estadoServicio() {
+    return this.api.estadoServicio();
+  }
 
   async getAgencias(_empresaId?: number) {
     return this.api.getAgencias();
@@ -347,7 +353,49 @@ export class OlvaService {
    * Genera la guía en Olva desde el despacho de un comprobante y guarda el
    * número devuelto en `nroOrden` (lo que el rastreo necesita después).
    */
+  /**
+   * Genera la guía Olva del despacho. Si Olva no responde (caída del
+   * intermediario), el despacho queda con la guía pendiente y el job
+   * VerificarGuiasPendientes la reintenta sola cada 10 min (guia-pendiente.ts).
+   */
   async crearGuiaDesdeDespacho(
+    comprobanteId: number,
+    empresaId: number,
+    dto: CrearGuiaOlvaDto = {},
+    opts: { desdeReintento?: boolean } = {},
+  ) {
+    try {
+      const r = await this.crearGuiaAhora(comprobanteId, empresaId, dto);
+      // La guía ya salió: limpiar el pendiente no puede tumbarla.
+      try {
+        await this.prisma.envioDespacho.updateMany({
+          where: { comprobanteId, comprobante: { empresaId }, guiaPendiente: true },
+          data: limpiarPendiente,
+        });
+      } catch {
+        /* se reintenta en la próxima vuelta del job, que ve el N° de orden */
+      }
+      return r;
+    } catch (e: any) {
+      if (opts.desdeReintento || !esCaidaDelCourier(e, 'olvaStatus') && e?.getResponse?.()?.codigo !== 'COURIER_CAIDO') throw e;
+      const envio = await this.prisma.envioDespacho.findFirst({
+        where: { comprobanteId, comprobante: { empresaId } },
+        select: { id: true, guiaPendiente: true },
+      });
+      if (envio && !envio.guiaPendiente) {
+        await this.prisma.envioDespacho.update({
+          where: { id: envio.id },
+          data: marcarPendiente('OLVA', dto, String(e?.getResponse?.()?.message ?? e?.message ?? '')),
+        });
+      }
+      throw excepcionCaida(
+        'OLVA',
+        'La guía quedó pendiente: la reintentamos sola cada 10 minutos (hasta 2 horas) y te avisamos cuando salga. Si es urgente, genérala en la web de Olva y pega aquí el N° de orden.',
+      );
+    }
+  }
+
+  private async crearGuiaAhora(
     comprobanteId: number,
     empresaId: number,
     dto: CrearGuiaOlvaDto = {},
@@ -387,7 +435,10 @@ export class OlvaService {
       );
     }
 
-    const agencias = (await this.api.getAgencias()).data ?? [];
+    const catalogo = await this.api.getAgencias();
+    const agencias = catalogo.data ?? [];
+    // Olva caído: no se puede registrar igual; la guía queda pendiente.
+    if (catalogo.caida) throw excepcionCaida('OLVA', '', catalogo.caida.desde);
 
     // Origen: la agencia configurada por el negocio (o la que llegue en el DTO).
     const origen = this.resolverAgencia(

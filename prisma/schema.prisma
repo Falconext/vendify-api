@@ -2626,6 +2626,16 @@ model EnvioDespacho {
 
   @@index([comprobanteId])
   @@index([repartidorId])
+  // Guía pendiente: el courier no respondió al generarla (disponibilidad-courier.ts).
+  // Se reintenta sola cada 10 min hasta 12 veces (guia-pendiente.ts).
+  guiaPendiente        Boolean   @default(false)
+  guiaPendienteCourier String?   // SHALOM | OLVA
+  guiaPendienteDatos   Json?     // lo que se pidió al generarla (tamaño, agencia…)
+  guiaIntentos         Int       @default(0)
+  guiaProximoIntento   DateTime?
+  guiaUltimoError      String?
+
+  @@index([guiaPendiente, guiaProximoIntento])
 }
 
 model Repartidor {
@@ -3953,4 +3963,14 @@ model BajaSunat {
   @@unique([empresaId, tipo, fechaGeneracion, correlativo])
   @@index([comprobanteId])
   @@index([estado])
+}
+
+/// Última lista buena de agencias de cada courier (SHALOM | OLVA). Si el
+/// intermediario no responde, y el servidor reinició y perdió su copia en
+/// memoria, las agencias salen de aquí (disponibilidad-courier.ts).
+model CatalogoCourier {
+  courier       String   @id
+  data          Json
+  total         Int      @default(0)
+  actualizadoEn DateTime @updatedAt
 }
