@@ -755,7 +755,7 @@ describe('ShalomService (proveedor único api.shalom-api.lat)', () => {
       const { svc, prisma } = build();
       prisma.empresa.findUnique.mockResolvedValue({ shalomTamanoDefault: 'XXS' });
       const r = await svc.productos(1);
-      expect(r.map((t: any) => t.key)).toEqual(['SOBRE', 'XXS', 'XS', 'S', 'M', 'L']);
+      expect(r.map((t: any) => t.key)).toEqual(['SOBRE', 'XXS', 'XS', 'S', 'M', 'L', 'OTRA']);
       expect(r.find((t: any) => t.porDefecto)?.key).toBe('XXS');
       expect(r.find((t: any) => t.key === 'XS')?.content).toBe('PAQUETE XS');
     });
@@ -767,7 +767,7 @@ describe('ShalomService (proveedor único api.shalom-api.lat)', () => {
       const r = await svc.tarifaPorTamano(1, '7');
       expect(lat.quote).toHaveBeenCalledWith(128, 7);
       expect(r.leadTime).toBe('96 horas');
-      expect(r.tamanos.map((t: any) => [t.key, t.precio])).toEqual([['SOBRE', 8], ['XXS', 8], ['XS', 10], ['S', 12], ['M', 20], ['L', 28]]);
+      expect(r.tamanos.map((t: any) => [t.key, t.precio])).toEqual([['SOBRE', 8], ['XXS', 8], ['XS', 10], ['S', 12], ['M', 20], ['L', 28], ['OTRA', null]]);
     });
 
     it('crear guía con tamaño fijo XXS manda content "PAQUETE XXS" sin tocar el catálogo y guarda el flete', async () => {

@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { normalizarLimite } from '../../shalom/limites-agencia';
 import { esEstadoDeCaida } from './disponibilidad-courier';
 
 /**
@@ -44,6 +45,9 @@ export interface MathyuAgenciaShalom {
   airService?: boolean;
   receivesShipments?: boolean;
   sendsShipments?: boolean;
+  /** Hasta qué recibe / envía la agencia, según Shalom (limites-agencia.ts). */
+  receiveLimit?: unknown;
+  sendLimit?: unknown;
 }
 
 export interface MathyuTracking {
@@ -75,8 +79,11 @@ export const cuentaMathyu = (empresaId: number): string => `emp-${empresaId}`;
  */
 const multicuenta = (): boolean => process.env.MATHYU_MULTICUENTA !== 'off';
 
-/** Tamaños que acepta `POST /shalom/shipments` (los validó el 20-11). */
-export type PaqueteMathyu = 'envelope' | 'xxs' | 'xs' | 's' | 'm' | 'l';
+/**
+ * Tamaños que acepta `POST /shalom/shipments` (los validó el 20-11). `custom`
+ * = "Otra medida" de Shalom Pro, con peso y medidas (habilitado 03-12).
+ */
+export type PaqueteMathyu = 'envelope' | 'xxs' | 'xs' | 's' | 'm' | 'l' | 'custom';
 
 /** Peso (kg) y medidas (cm) del bulto; obligatorios con `package: 'custom'`. */
 export interface MedidasBultoMathyu {
@@ -141,6 +148,7 @@ export interface GuiaShalomCreada {
 export function paqueteMathyu(tamanoKey: string | null | undefined): PaqueteMathyu {
   const k = String(tamanoKey ?? '').toUpperCase();
   if (k === 'SOBRE') return 'envelope';
+  if (k === 'OTRA') return 'custom';
   if (k === 'XXS' || k === 'XS' || k === 'S' || k === 'M' || k === 'L') return k.toLowerCase() as PaqueteMathyu;
   return 'xs';
 }
@@ -165,6 +173,8 @@ export function agenciaShalomDesdeMathyu(a: MathyuAgenciaShalom) {
     direccion: a.address ? limpio(a.address) : undefined,
     latitud: a.latitude != null ? String(a.latitude) : undefined,
     longitud: a.longitude != null ? String(a.longitude) : undefined,
+    limiteRecibe: normalizarLimite(a.receiveLimit),
+    limiteEnvia: normalizarLimite(a.sendLimit),
   };
 }
 
@@ -417,6 +427,19 @@ export class MathyuClient {
    */
   conectarCuentaShalom(creds: CredencialesPro): Promise<void> {
     return this.conCuenta(creds, async () => undefined, true);
+  }
+
+  /**
+   * Flete de un bulto en soles para una ruta, el mismo que Shalom Pro cobra al
+   * crear la guía (`POST /shalom/shipments/quote`). Cuesta una consulta.
+   */
+  cotizarShalom(
+    creds: CredencialesPro,
+    input: { origin: string; destination: string; package: PaqueteMathyu } & MedidasBultoMathyu,
+  ): Promise<{ price?: number; currency?: string; package?: string }> {
+    return this.conCuenta(creds, (cuenta) =>
+      this.json<any>('shalom', 'POST', '/shalom/shipments/quote', cuenta ? { ...input, account: cuenta } : input, TIMEOUT_GUIA_MATHYU_MS),
+    );
   }
 
   /** Crea una guía real en la cuenta Shalom Pro del negocio. */

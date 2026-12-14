@@ -15,13 +15,13 @@
  *   medidas completas, por peso y caja; si a alguno le faltan medidas, solo por
  *   peso (PUNTO FERRETERO 03-12). Con un producto sin peso no se adivina.
  * - Si no entra en ningún tamaño (más de 10 kg o más grande que el L), Shalom
- *   lo cobra como "Otra medida": no se sugiere tamaño y se avisa (`excedeShalom`).
+ *   lo cobra como "Otra medida": se sugiere OTRA y se avisa (`excedeShalom`).
  * - N° de paquetes: cada unidad de un producto con `paquetesEnvio` va en esos
  *   paquetes propios (una escalera en 2 bultos); los productos sin ese dato
  *   van juntos en UNA caja común. Solo se sugiere si algún producto lo tiene.
  */
 
-export type TamanoShalomKey = 'SOBRE' | 'XXS' | 'XS' | 'S' | 'M' | 'L';
+export type TamanoShalomKey = 'SOBRE' | 'XXS' | 'XS' | 'S' | 'M' | 'L' | 'OTRA';
 
 type Medida = number | string | { toString(): string } | null | undefined;
 
@@ -165,9 +165,11 @@ export function paqueteSugerido(lineas: LineaPaquete[]): PaqueteSugerido {
   const largoCm = hayMedidas ? r2(largo) : null;
   const conPeso = contadas > 0 && sinPeso.length === 0 && pesoKg !== null;
   const tamanoSegun = !conPeso ? null : completos && hayMedidas ? ('PESO_Y_MEDIDAS' as const) : ('PESO' as const);
-  const shalomTamano = !tamanoSegun
+  const entraEn = !tamanoSegun
     ? null
     : tamanoShalomPara(gramos / 1000, tamanoSegun === 'PESO_Y_MEDIDAS' ? [largo, ancho, alto] : null);
+  // Lo que no entra en el L va como "Otra medida" (Mathyu `custom`, 03-12).
+  const shalomTamano: TamanoShalomKey | null = entraEn ?? (tamanoSegun ? 'OTRA' : null);
   return {
     pesoKg,
     altoCm,
@@ -179,7 +181,7 @@ export function paqueteSugerido(lineas: LineaPaquete[]): PaqueteSugerido {
     sinPeso,
     shalomTamano,
     tamanoSegun,
-    excedeShalom: tamanoSegun !== null && shalomTamano === null,
+    excedeShalom: tamanoSegun !== null && entraEn === null,
     nroPaquetes: hayPaquetes ? paquetesPropios + (hayCajaComun ? 1 : 0) : null,
   };
 }

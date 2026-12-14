@@ -86,20 +86,20 @@ describe('paqueteSugerido', () => {
     expect(p.tamanoSegun).toBe('PESO');
   });
 
-  it('PUNTO FERRETERO: cortadora 20 kg + máscara 1 kg = 21 kg, no entra en el L → Otra medida', () => {
+  it('PUNTO FERRETERO: cortadora 20 kg + máscara 1 kg = 21 kg, no entra en el L → sugiere OTRA MEDIDA', () => {
     const p = paqueteSugerido([
       { cantidad: 1, descripcion: 'CORTADORA DE PLASMA CUT 60 REDBO', pesoGramos: 20000 },
       { cantidad: 1, descripcion: 'MASCARAS DE SOLDAR XTD', pesoGramos: 1000 },
     ]);
     expect(p.pesoKg).toBe(21);
-    expect(p.shalomTamano).toBeNull();
+    expect(p.shalomTamano).toBe('OTRA');
     expect(p.tamanoSegun).toBe('PESO');
     expect(p.excedeShalom).toBe(true);
   });
 
   it('liviano pero más grande que la caja L → Otra medida', () => {
     const p = paqueteSugerido([{ cantidad: 1, descripcion: 'Escalera', pesoGramos: 4000, altoCm: 10, anchoCm: 40, largoCm: 150 }]);
-    expect(p.shalomTamano).toBeNull();
+    expect(p.shalomTamano).toBe('OTRA');
     expect(p.excedeShalom).toBe(true);
   });
 

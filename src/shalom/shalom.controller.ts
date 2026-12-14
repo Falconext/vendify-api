@@ -131,6 +131,18 @@ export class ShalomController {
     return this.service.claveSugerida(user.empresaId);
   }
 
+  // Hasta qué tamaño/peso recibe la agencia de destino (y envía la de origen).
+  @Get('limites-ruta')
+  limitesRuta(@Query('destinoId') destinoId: string, @Query('origenId') origenId: string | undefined, @User() user: any) {
+    return this.service.limitesDeRuta(user.empresaId, destinoId, origenId || undefined);
+  }
+
+  // Flete de "Otra medida" (peso y medidas) para la ruta. Cuesta una consulta en Mathyu.
+  @Post('cotizar-otra-medida')
+  cotizarOtraMedida(@Body() dto: any, @User() user: any) {
+    return this.service.cotizarOtraMedida(user.empresaId, dto ?? {});
+  }
+
   // Tarifa por tamaño para la ruta origen (empresa) → destino, cotizada en Shalom.
   @Get('tarifa')
   tarifa(

@@ -154,6 +154,8 @@ export function esCourierDeAgencia(transportista: string | null | undefined): bo
 const mercaderiaShalom = (tamano: string) => {
   const t = (tamano || '').toUpperCase().trim();
   if (!t) return '';
+  // "Otra medida" no es una mercadería de la plantilla: se completa en Shalom Pro.
+  if (t === 'OTRA') return '';
   return t === 'SOBRE' ? 'SOBRE' : `PAQUETE ${t}`;
 };
 

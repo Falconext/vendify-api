@@ -1,4 +1,5 @@
 import { nombreDeOtraAgencia } from '../envio-despacho/agencia-transporte';
+import { fueraDeLimite } from './limites-agencia';
 import { tamanoShalomPara } from '../envio-despacho/paquete-sugerido';
 import {
   BadRequestException,
@@ -79,6 +80,9 @@ const TARIFA_POR_TAMANO: Record<
   S: { patron: /\bS\b/, tarifaKey: 'cajapaquetes', content: 'PAQUETE S' },
   M: { patron: /\bM\b/, tarifaKey: 'cajapaquetem', content: 'PAQUETE M' },
   L: { patron: /\bL\b/, tarifaKey: 'cajapaquetel', content: 'PAQUETE L' },
+  // "Otra medida": más de 10 kg o más grande que el L. Solo por Mathyu
+  // (`package: 'custom'` con peso y medidas); la tarifa se cotiza aparte.
+  OTRA: { patron: /OTRA MEDIDA/, tarifaKey: '', content: 'OTRA MEDIDA' },
 };
 const TAMANO_DEFECTO = TARIFA_POR_TAMANO.XS;
 
@@ -95,6 +99,7 @@ export const TAMANOS_SHALOM: { id: number; key: string; nombre: string }[] = [
   { id: 900004, key: 'S', nombre: 'PAQUETE S' },
   { id: 900005, key: 'M', nombre: 'PAQUETE M' },
   { id: 900006, key: 'L', nombre: 'PAQUETE L (grande)' },
+  { id: 900007, key: 'OTRA', nombre: 'OTRA MEDIDA (más de 10 kg o más grande que el L)' },
 ];
 /** Shalom rechaza como clave de retiro cualquier año del calendario (1900–2099). */
 export const esAnioCalendario = (clave: string) => /^(19|20)\d{2}$/.test(clave);
@@ -1225,6 +1230,53 @@ export class ShalomService {
    * según la cotización real de Shalom (POST /account/quote). Sirve para que la
    * cajera vea cuánto pagará el cliente al recoger antes de elegir el tamaño.
    */
+  /**
+   * Flete de "Otra medida" para la ruta (Mathyu `POST /shalom/shipments/quote`
+   * con `package: 'custom'`). Cuesta una consulta, por eso se pide a mano.
+   */
+  /**
+   * Hasta qué recibe la agencia de destino (y envía la de origen de la
+   * empresa), de la lista de agencias ya cargada: no gasta consultas.
+   */
+  async limitesDeRuta(empresaId: number, destinoId: string, origenId?: string) {
+    const empresa = await this.prisma.empresa.findUnique({ where: { id: empresaId }, select: { shalomAgenciaOrigenId: true } });
+    const agencias: any[] = (await this.lat.getAgencias()).data ?? [];
+    const buscar = (id?: string | null) => (id ? agencias.find((a) => String(a.terId) === String(id)) : undefined);
+    const destino = buscar(destinoId);
+    const origen = buscar(origenId || empresa?.shalomAgenciaOrigenId);
+    return {
+      destino: destino ? { nombre: destino.nombre, limiteRecibe: destino.limiteRecibe ?? null } : null,
+      origen: origen ? { nombre: origen.nombre, limiteEnvia: origen.limiteEnvia ?? null } : null,
+    };
+  }
+
+  async cotizarOtraMedida(
+    empresaId: number,
+    dto: { destinoId?: string | number; origenId?: string | number; pesoKg?: number; largoCm?: number; anchoCm?: number; altoCm?: number },
+  ) {
+    const empresa = await this.empresaConShalomPro(empresaId);
+    const credsPro = this.credencialesPro(empresa);
+    if (!this.lat.mathyuCliente?.activo || !credsPro) {
+      throw new BadRequestException('Conecta tu cuenta Shalom Pro para cotizar "Otra medida".');
+    }
+    const origen = String(dto.origenId || empresa.shalomAgenciaOrigenId || '');
+    const destino = String(dto.destinoId || '');
+    const medidas = [dto.pesoKg, dto.largoCm, dto.anchoCm, dto.altoCm].map((v) => Number(v) || 0);
+    if (!origen || !destino) throw new BadRequestException('Falta la agencia de origen o la de destino para cotizar.');
+    if (medidas.some((v) => !v)) throw new BadRequestException('Pon el peso y el largo, ancho y alto para cotizar.');
+    const q = await this.lat.mathyuCliente.cotizarShalom(credsPro, {
+      origin: origen,
+      destination: destino,
+      package: 'custom',
+      weightKg: medidas[0],
+      lengthCm: medidas[1],
+      widthCm: medidas[2],
+      heightCm: medidas[3],
+    });
+    const precio = Number(q?.price);
+    return { precio: Number.isFinite(precio) && precio > 0 ? precio : null, moneda: q?.currency ?? 'PEN' };
+  }
+
   async tarifaPorTamano(empresaId: number, destinoId: string | number, origenId?: string | number) {
     const empresa = await this.prisma.empresa.findUnique({
       where: { id: empresaId },
@@ -1304,7 +1356,7 @@ export class ShalomService {
         select: { nroOrden: true, claveOrden: true, claveEnvio: true },
       })
       .catch(() => null);
-    await this.exigirQueEntreEnPaqueteShalom(comprobanteId, empresaId);
+    await this.exigirQueEntreEnPaqueteShalom(comprobanteId, empresaId, dto);
     try {
       const r = await this.crearGuiaAhora(comprobanteId, empresaId, dto);
       await this.anotarGuiaEnHistorial(comprobanteId, empresaId, previo, r, opts.user);
@@ -1343,20 +1395,22 @@ export class ShalomService {
    * tamaño menor la cobra mal y la agencia la rechaza (PUNTO FERRETERO 03-12:
    * combo de 21 kg). La venta queda guardada; la guía se hace en Shalom Pro.
    */
-  private async exigirQueEntreEnPaqueteShalom(comprobanteId: number, empresaId: number) {
+  private async exigirQueEntreEnPaqueteShalom(comprobanteId: number, empresaId: number, dto: CrearGuiaDto = {}) {
     const envio = await this.prisma.envioDespacho
       .findFirst({
         where: { comprobanteId, comprobante: { empresaId } },
-        select: { pesoKg: true, altoCm: true, anchoCm: true, largoCm: true },
+        select: { pesoKg: true, altoCm: true, anchoCm: true, largoCm: true, shalomTipoProducto: true },
       })
       .catch(() => null);
+    // Con "Otra medida" elegida va como `custom` con su peso y medidas.
+    if (tamanoPorId(Number(dto.tipoProducto ?? envio?.shalomTipoProducto ?? 0))?.key === 'OTRA') return;
     const peso = Number(envio?.pesoKg) || 0;
     if (!peso) return;
     const lados = [envio?.largoCm, envio?.anchoCm, envio?.altoCm].map((v) => Number(v) || 0);
     if (tamanoShalomPara(peso, lados.every((l) => l > 0) ? (lados as [number, number, number]) : null)) return;
     throw new BadRequestException({
       codigo: 'PAQUETE_EXCEDE_SHALOM',
-      message: `El paquete pesa ${Math.round(peso * 100) / 100} kg y no entra en ningún paquete de Shalom (el L es hasta 10 kg y 42×30×23 cm). En Shalom va como "Otra medida": regístralo en Shalom Pro y pega aquí el N° de orden y la clave. La venta quedó guardada.`,
+      message: `El paquete pesa ${Math.round(peso * 100) / 100} kg y no entra en ningún paquete de Shalom (el L es hasta 10 kg y 42×30×23 cm). En "Tamaño del paquete" elige OTRA MEDIDA y completa el largo, ancho y alto. La venta quedó guardada.`,
     });
   }
 
@@ -1571,6 +1625,24 @@ export class ShalomService {
     }
     const tamanoKey = Object.keys(TARIFA_POR_TAMANO).find((k) => TARIFA_POR_TAMANO[k] === tamano) ?? 'XS';
 
+    // "Otra medida": Shalom la cobra por peso y medidas, así que van las cuatro.
+    const pesoKg = Number(envio.pesoKg) || 0;
+    const ladosCm = [envio.largoCm, envio.anchoCm, envio.altoCm].map((v) => Number(v) || 0) as [number, number, number];
+    if (tamanoKey === 'OTRA') {
+      if (!pesoKg || ladosCm.some((l) => !l)) {
+        throw new BadRequestException('Para "Otra medida" completa el peso (kg) y el largo, ancho y alto (cm) del paquete.');
+      }
+      if (!porMathyu) {
+        throw new BadRequestException('"Otra medida" se genera con tu cuenta Shalom Pro conectada. Regístrala en Shalom Pro y pega aquí el N° de orden y la clave.');
+      }
+    }
+    // Agencias que solo reciben (o envían) hasta cierto tamaño, peso o volumen:
+    // mejor avisar aquí que un pedido rebotado.
+    const fueraDeAgencia =
+      fueraDeLimite((destino as any).limiteRecibe, { tamano: tamanoKey, pesoKg, ladosCm }, destino.nombre, 'recibe') ??
+      fueraDeLimite((origen as any).limiteEnvia, { tamano: tamanoKey, pesoKg, ladosCm }, origen.nombre, 'envía');
+    if (fueraDeAgencia) throw new BadRequestException(fueraDeAgencia);
+
     // Clave de retiro (4 dígitos que presenta el destinatario en agencia). Si no
     // se manda, el proveedor reutiliza la última clave de la cuenta Shalom Pro y
     // Shalom la rechaza con "No puede usar la clave del día anterior" — así se
@@ -1602,6 +1674,9 @@ export class ShalomService {
           origin: String(origen.terId),
           destination: String(destino.terId),
           package: paqueteMathyu(tamanoKey),
+          ...(tamanoKey === 'OTRA'
+            ? { weightKg: pesoKg, lengthCm: ladosCm[0], widthCm: ladosCm[1], heightCm: ladosCm[2] }
+            : {}),
           payer: 'sender',
           quantity: Number(envio.nroPaquetes) > 0 ? Number(envio.nroPaquetes) : 1,
           air: false,
