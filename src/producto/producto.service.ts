@@ -35,7 +35,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { S3Service } from '../s3/s3.service';
 import { KardexService } from '../kardex/kardex.service';
 import { DigemidService } from '../digemid/digemid.service';
-import { sincronizarVariantes, type VarianteConfig } from './variantes.util';
+import {
+  normalizedComboKey,
+  sincronizarVariantes,
+  type VarianteConfig,
+} from './variantes.util';
 import {
   esRubroComputo,
   obtenerPlantillaComputo,
@@ -77,6 +81,7 @@ import {
 } from '../compras/stock-en-camino';
 import { agruparAtributos, parsearFiltroVariante } from './filtro-variante';
 import { conStockDeSede } from './stock-variante-sede';
+import { valorDeVariantes } from './valor-inventario-variantes';
 import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
 @Injectable()
 export class ProductoService {
@@ -826,6 +831,13 @@ export class ProductoService {
         data.variantesConfig || [],
         sedeId,
       );
+      // Producto nuevo: el costo escrito para cada talla vale en todas las
+      // sedes, como el del padre al crearlo.
+      await this.aplicarCostosDeVariantes(
+        nuevo.id,
+        empresaId,
+        data.variantesConfig,
+      );
       await this.sincronizarDisponibilidadVariantes(nuevo.id);
     }
 
@@ -1435,6 +1447,7 @@ export class ProductoService {
               moneda: true,
               precioOferta: true,
               stock: true,
+              costoPromedio: true,
               estado: true,
               valoresAtributos: true,
               imagenUrl: true,
@@ -1445,6 +1458,7 @@ export class ProductoService {
                 },
                 select: {
                   stock: true,
+                  costoPromedio: true,
                   sedeId: true,
                   visibleEnSede: true,
                   vendibleEnSede: true,
@@ -1723,6 +1737,11 @@ export class ProductoService {
             : null,
           costoUnitario: Number(p.costoPromedio) || 0,
           costoFijo: Number((p as any).costoFijo) || 0,
+          // Con tallas: suma de cada talla (su stock × su costo neto, como el
+          // resto de la lista). null = producto sin variantes (stock × costo).
+          valorInventario:
+            valorDeVariantes((p as any).variantes, params.sedeId, false)
+              ?.valor ?? null,
           comisionPorVenta: Number((p as any).comisionPorVenta) || 0,
           comisionPorcentaje: Number((p as any).comisionPorcentaje) || 0,
           loteFefoCodigo: loteFefoActual?.lote || null,
@@ -1801,6 +1820,17 @@ export class ProductoService {
             },
             select: { stock: true },
           },
+          variantes: {
+            where: { estado: { in: [EstadoType.ACTIVO, EstadoType.INACTIVO] } },
+            select: {
+              stock: true,
+              costoPromedio: true,
+              stocks: {
+                where: { ...(params.sedeId ? { sedeId: params.sedeId } : {}) },
+                select: { stock: true, costoPromedio: true },
+              },
+            },
+          },
           lotes: {
             where: { activo: true, stockActual: { gt: 0 } },
             select: { stockActual: true },
@@ -1830,7 +1860,11 @@ export class ProductoService {
       const costo = Number(p.costoPromedio) || 0;
 
       totalCantidad += stockTotal;
-      totalValorInventario += stockTotal * costo;
+      // Con tallas, cada una con su costo (antes: todo al costo del padre).
+      const deVariantes = usaStockLotes
+        ? null
+        : valorDeVariantes((p as any).variantes, params.sedeId, false);
+      totalValorInventario += deVariantes ? deVariantes.valor : stockTotal * costo;
     }
 
     return { totalProductos, totalCantidad, totalValorInventario };
@@ -2108,7 +2142,8 @@ export class ProductoService {
             moneda: true,
             precioOferta: true,
             stock: true,
-            stocks: { select: { sedeId: true, stock: true } },
+            stocks: { select: { sedeId: true, stock: true, costoPromedio: true } },
+            costoPromedio: true,
             estado: true,
             valoresAtributos: true,
             imagenUrl: true,
@@ -2152,9 +2187,18 @@ export class ProductoService {
           const varianteImagenUrl = normalizePersistentImageUrl(
             variante.imagenUrl as string | null,
           );
+          // El costo de la talla en la sede que se está viendo (el editor lo
+          // muestra en su columna Costo), como el del padre.
+          const filaSede = sedeId
+            ? (variante.stocks || []).find((f: any) => f.sedeId === sedeId)
+            : undefined;
+          const costoUnitario = Number(
+            filaSede?.costoPromedio ?? variante.costoPromedio ?? 0,
+          );
           return {
             // El stock de la sede que se está viendo, no la suma de todas.
             ...conStockDeSede(variante, sedeId),
+            costoUnitario,
             imagenUrl: varianteImagenUrl,
             imagenUrlDisplay: await signIfS3(varianteImagenUrl),
           };
@@ -2925,6 +2969,49 @@ export class ProductoService {
    * salían con S/ 112.10 en vez de S/ 95). Una variante con costo propio
    * distinto (compras a otro precio) no se toca.
    */
+  /**
+   * Costo por talla/color escrito en la tabla de variantes (pañales S a 7, XL a
+   * 10). Solo vienen las tallas que el usuario tocó: las demás siguen con su
+   * costo (de compras, o el del padre). Misma regla que el costo del padre: el
+   * costo escrito manda y las sedes vuelven a leerlo; si el número no cambió
+   * (redondeo del IGV), no se reescribe nada.
+   */
+  private async aplicarCostosDeVariantes(
+    padreId: number,
+    empresaId: number,
+    configs: VarianteConfig[] | undefined,
+  ) {
+    const conCosto = (configs || []).filter(
+      (c) =>
+        c?.costoUnitario !== undefined &&
+        c?.costoUnitario !== null &&
+        Number.isFinite(Number(c.costoUnitario)) &&
+        Number(c.costoUnitario) >= 0,
+    );
+    if (conCosto.length === 0) return;
+    const variantes = await this.prisma.producto.findMany({
+      where: { productoPadreId: padreId, empresaId },
+      select: { id: true, valoresAtributos: true, costoPromedio: true },
+    });
+    for (const config of conCosto) {
+      const clave = normalizedComboKey(config.valoresAtributos || {});
+      const variante = variantes.find(
+        (v) =>
+          v.valoresAtributos &&
+          normalizedComboKey(v.valoresAtributos as any) === clave,
+      );
+      if (!variante) continue;
+      const anterior = Number(variante.costoPromedio ?? 0);
+      const nuevo = Number(config.costoUnitario);
+      if (Math.abs(nuevo - anterior) < 0.005) continue;
+      await this.prisma.producto.update({
+        where: { id: variante.id },
+        data: { costoPromedio: new Decimal(nuevo) },
+      });
+      await this.resetearCostoPorSede(variante.id, anterior, nuevo);
+    }
+  }
+
   private async propagarCostoAVariantes(
     padreId: number,
     empresaId: number,
@@ -3642,6 +3729,14 @@ export class ProductoService {
         data.variantesConfig || [],
         // null = "Todas las sedes": el stock de las variantes no se toca.
         data.stockSedeId !== undefined ? data.stockSedeId : data.sedeId,
+      );
+      // Después de sincronizar (que conserva el costo de cada talla) y de
+      // propagar el del padre: el costo que el usuario escribió en una talla
+      // gana.
+      await this.aplicarCostosDeVariantes(
+        actualizado.id,
+        data.empresaId,
+        data.variantesConfig,
       );
       await this.sincronizarDisponibilidadVariantes(actualizado.id);
     }

@@ -6,6 +6,12 @@ export type VarianteConfig = {
   codigo?: string;
   precioUnitario?: number;
   stock?: number;
+  /**
+   * Costo NETO de esta talla/color escrito a mano en el editor. Solo llega si el
+   * usuario lo tocó; sin él la variante conserva su costo (o el del padre).
+   * Se aplica después de sincronizar, en ProductoService.aplicarCostosDeVariantes.
+   */
+  costoUnitario?: number;
   imagenUrl?: string | null;
   codigoBarras?: string | null;
   estado?: 'ACTIVO' | 'INACTIVO';
@@ -59,7 +65,7 @@ const normalizeValor = (value: unknown) => {
 };
 
 // Clave de combinaci\u00f3n tolerante a diferencias de may\u00fasculas/espacios.
-const normalizedComboKey = (combo: Record<string, string>) =>
+export const normalizedComboKey = (combo: Record<string, string>) =>
   Object.entries(combo || {})
     .map(
       ([key, value]) =>

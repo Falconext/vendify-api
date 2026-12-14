@@ -293,6 +293,8 @@ export class UpdateProductoDto {
     codigo?: string;
     precioUnitario?: number;
     stock?: number;
+    /** Costo neto de la talla, solo si se editó en la tabla de variantes. */
+    costoUnitario?: number;
     imagenUrl?: string | null;
     codigoBarras?: string | null;
     estado?: 'ACTIVO' | 'INACTIVO';
