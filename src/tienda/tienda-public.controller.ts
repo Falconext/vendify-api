@@ -43,6 +43,10 @@ export class TiendaPublicController {
     @Query('sede') sede?: string,
     @Query('organo') organo = '',
     @Query('sistema') sistema = '',
+    // Orden y "solo con stock": se validan en orden-catalogo.ts (un valor
+    // desconocido es `relevancia`, nunca un error).
+    @Query('sort') sort?: unknown,
+    @Query('enStock') enStock?: unknown,
   ) {
     const min =
       minPrice && !isNaN(Number(minPrice)) ? Number(minPrice) : undefined;
@@ -63,6 +67,7 @@ export class TiendaPublicController {
       sede,
       organo,
       sistema,
+      { sort, enStock },
     );
   }
 

@@ -258,6 +258,29 @@ export function disponibleEnOtrasSedes(
 }
 
 /**
+ * ¿Se puede comprar ya? (filtro "Solo con stock"). El producto o alguna de sus
+ * variantes debe ser vendible en la sede/modo y tener stock disponible
+ * (reservas y provisión descontadas). Un servicio no lleva stock: basta con
+ * que sea vendible.
+ */
+export function conStockEnTienda(
+  ctx: ContextoStockTienda,
+  producto: { id: number; variantes?: Array<{ id: number }> | null },
+  mapa: Map<number, ProductoConStock>,
+): boolean {
+  const ids = [
+    producto.id,
+    ...(Array.isArray(producto.variantes) ? producto.variantes.map((v) => v.id) : []),
+  ];
+  return ids.some((id) => {
+    const p = mapa.get(id);
+    if (!p) return false;
+    const st = stockTiendaDe(ctx, p);
+    return st.vendible && (p.esServicio || st.stock > 0);
+  });
+}
+
+/**
  * Cuántos combos arma la tienda: el mínimo entre los componentes de
  * stock ÷ cantidad por combo. No vendible si algún componente no lo es.
  */
@@ -407,6 +430,20 @@ export class StockTienda {
       sedeIds,
       sinFilaUsaStockGlobal: ctx.sinFilaUsaStockGlobal,
     });
+  }
+
+  /** `cargar` por lotes: el filtro "Solo con stock" mira todo el catálogo. */
+  async cargarEnLotes(
+    ctx: ContextoStockTienda,
+    productoIds: number[],
+    lote = 1000,
+  ): Promise<Map<number, ProductoConStock>> {
+    const total = new Map<number, ProductoConStock>();
+    for (let i = 0; i < productoIds.length; i += lote) {
+      const parte = await this.cargar(ctx, productoIds.slice(i, i + lote));
+      parte.forEach((v, k) => total.set(k, v));
+    }
+    return total;
   }
 
   /** Ids de los productos y de sus variantes (las variantes son Productos). */

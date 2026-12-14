@@ -47,10 +47,22 @@ import {
   MODOS_STOCK_TIENDA,
   StockTienda,
   mensajeSedeDistinta,
+  conStockEnTienda,
   stockDeCombo,
   stockTiendaDe,
   type ContextoStockTienda,
 } from './stock-tienda';
+import {
+  DIAS_MAS_VENDIDOS,
+  TIPOS_INFORMALES,
+  TIPOS_NO_VENTA,
+  normalizarSortCatalogo,
+  ordenEnBase,
+  ordenarCatalogo,
+  parseEnStock,
+  type SortCatalogo,
+} from './orden-catalogo';
+import { NOTA_CONVERTIDA } from '../comprobante/convertidos';
 import type { DisponibilidadCarritoDto } from './dto/disponibilidad-carrito.dto';
 import { envioPublico, soloCamposDeEnvio } from './envio-tienda.util';
 import { filtroBusquedaTienda, sinTildes } from './busqueda-tienda.util';
@@ -1369,6 +1381,7 @@ export class TiendaService {
     sede?: unknown,
     organo = '',
     sistema = '',
+    opciones: { sort?: unknown; enStock?: unknown } = {},
   ) {
     try {
       // Sin tienda en el plan, la tienda no existe (404 neutro).
@@ -1458,8 +1471,10 @@ export class TiendaService {
         );
       };
 
-      const skip = Math.max(0, (Number(page) || 1) - 1) * (Number(limit) || 30);
       const take = Math.max(1, Math.min(100, Number(limit) || 30));
+      const pageNumber = Math.max(1, Math.floor(Number(page) || 1));
+      // Con el `take` ya acotado: con limit=200 la página 2 empezaba en 200.
+      const skip = (pageNumber - 1) * take;
 
       const select = {
         id: true,
@@ -1499,11 +1514,6 @@ export class TiendaService {
           },
         },
       } as const;
-
-      const baseOrder = [
-        { destacado: 'desc' as const },
-        { descripcion: 'asc' as const },
-      ];
 
       // Productos de la tienda (publicados, o todos si no publicó ninguno) con
       // el filtro de stock de la sede; encima, los filtros del comprador.
@@ -1558,29 +1568,151 @@ export class TiendaService {
         where.AND.push({ OR: condicionesCategoriaPorNombre(cats) });
       }
 
-      const pageNumber = Number(page) || 1;
-      const total = await this.prisma.producto.count({ where });
-      const itemsRaw: any[] =
-        total > 0
+      // Orden sobre TODO el catálogo filtrado (ver orden-catalogo.ts): lo que
+      // la base sabe ordenar va con orderBy; precio con oferta, más vendidos
+      // y "solo con stock" se resuelven con los ids y luego se pagina.
+      const sortAplicado = normalizarSortCatalogo(opciones.sort);
+      const soloEnStock = parseEnStock(opciones.enStock);
+      const orderBy = ordenEnBase(sortAplicado);
+      let total: number;
+      let itemsRaw: any[];
+      if (orderBy && !soloEnStock) {
+        total = await this.prisma.producto.count({ where });
+        itemsRaw =
+          total > 0
+            ? await this.prisma.producto.findMany({
+                where,
+                select,
+                orderBy,
+                skip,
+                take,
+              })
+            : [];
+      } else {
+        const ids = await this.idsCatalogoOrdenados(
+          ctx,
+          where,
+          sortAplicado,
+          soloEnStock,
+        );
+        total = ids.length;
+        const pagina = ids.slice(skip, skip + take);
+        const filas: any[] = pagina.length
           ? await this.prisma.producto.findMany({
-              where,
+              where: { id: { in: pagina }, empresaId: ctx.empresaId },
               select,
-              orderBy: baseOrder,
-              skip,
-              take,
             })
           : [];
+        const porId = new Map(filas.map((f) => [f.id, f]));
+        itemsRaw = pagina.map((id) => porId.get(id)).filter(Boolean);
+      }
 
       // `stock` y `variantes[].stock` pasan a ser los de la tienda (sede/modo).
       const conStock = await this.stockTienda.aplicar(ctx, itemsRaw);
       const items = await hydratePublicProducts(conStock);
 
-      return { data: items, total, page: pageNumber, limit: take };
+      // `sortAplicado`: la tienda sabe que el orden vino del servidor y no
+      // reordena lo cargado (un backend viejo no lo manda).
+      return {
+        data: items,
+        total,
+        page: pageNumber,
+        limit: take,
+        sortAplicado,
+        enStock: soloEnStock,
+      };
     } catch (e: any) {
       console.error('Error in obtenerProductosTienda:', e);
       if (e?.code === 'P2002') console.error('Prisma Unique constraint failed');
       throw e;
     }
+  }
+
+  /**
+   * Ids del catálogo filtrado, ya ordenados (y sin los agotados con
+   * `soloEnStock`). Trae solo lo necesario para ordenar; la página se carga
+   * después con el select completo.
+   */
+  private async idsCatalogoOrdenados(
+    ctx: ContextoStockTienda,
+    where: Prisma.ProductoWhereInput,
+    sort: SortCatalogo,
+    soloEnStock: boolean,
+  ): Promise<number[]> {
+    const candidatos = await this.prisma.producto.findMany({
+      where,
+      select: {
+        id: true,
+        descripcion: true,
+        precioUnitario: true,
+        precioOferta: true,
+        fechaInicioOferta: true,
+        fechaFinOferta: true,
+        creadoEn: true,
+        destacado: true,
+        variantes: { select: { id: true } },
+      },
+    });
+    let lista = candidatos ?? [];
+    if (soloEnStock && lista.length) {
+      const mapa = await this.stockTienda.cargarEnLotes(
+        ctx,
+        StockTienda.idsConVariantes(lista),
+      );
+      lista = lista.filter((p) => conStockEnTienda(ctx, p, mapa));
+    }
+    const ventas =
+      sort === 'mas_vendidos' && lista.length
+        ? await this.unidadesVendidasRecientes(ctx.empresaId, lista)
+        : undefined;
+    return ordenarCatalogo(lista, sort, { ventas }).map((p) => p.id);
+  }
+
+  /**
+   * Unidades vendidas en los últimos DIAS_MAS_VENDIDOS días por producto
+   * (sumando sus variantes). Mismo criterio que el ranking del dashboard: sin
+   * anulados, sin notas de crédito/débito, cotizaciones ni OT, y sin las notas
+   * ya convertidas a boleta/factura (cuenta su formal). Si la consulta falla,
+   * el catálogo sigue saliendo (orden por destacados y nombre).
+   */
+  private async unidadesVendidasRecientes(
+    empresaId: number,
+    productos: Array<{ id: number; variantes?: Array<{ id: number }> | null }>,
+  ): Promise<Map<number, number>> {
+    const desde = new Date(Date.now() - DIAS_MAS_VENDIDOS * 24 * 60 * 60 * 1000);
+    let filas: Array<{ productoId: number | null; _sum: { cantidad: number | null } }> = [];
+    try {
+      filas = (await this.prisma.detalleComprobante.groupBy({
+        by: ['productoId'],
+        where: {
+          productoId: { not: null },
+          comprobante: {
+            empresaId,
+            fechaEmision: { gte: desde },
+            estadoEnvioSunat: { not: 'ANULADO' },
+            tipoDoc: { notIn: TIPOS_NO_VENTA },
+            NOT: { tipoDoc: { in: TIPOS_INFORMALES }, ...NOTA_CONVERTIDA },
+          },
+        },
+        _sum: { cantidad: true },
+      })) as any;
+    } catch (e) {
+      console.error('Más vendidos de la tienda: no se pudo leer ventas', e);
+      return new Map();
+    }
+    const porProducto = new Map<number, number>();
+    for (const f of filas ?? []) {
+      if (f.productoId != null) porProducto.set(f.productoId, Number(f._sum?.cantidad ?? 0));
+    }
+    return new Map(
+      productos.map((p) => [
+        p.id,
+        [p.id, ...(p.variantes ?? []).map((v) => v.id)].reduce(
+          (acc, id) => acc + (porProducto.get(id) ?? 0),
+          0,
+        ),
+      ]),
+    );
   }
 
   async obtenerProductosRelacionados(
