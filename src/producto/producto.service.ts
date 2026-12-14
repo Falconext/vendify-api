@@ -2720,7 +2720,11 @@ export class ProductoService {
    * Datos mínimos para imprimir etiquetas: el código de barras más lo que el
    * usuario puede decidir mostrar (nombre, variante, precio).
    */
-  async datosEtiquetas(empresaId: number, productoIds: number[]) {
+  async datosEtiquetas(
+    empresaId: number,
+    productoIds: number[],
+    sedeId?: number,
+  ) {
     const ids = [...new Set(productoIds.map(Number).filter(Number.isInteger))];
     if (!ids.length)
       throw new BadRequestException('Indica al menos un producto.');
@@ -2744,6 +2748,10 @@ export class ProductoService {
         productoPadreId: true,
         productoPadre: { select: { descripcion: true } },
         _count: { select: { variantes: true } },
+        stock: true,
+        stocks: sedeId
+          ? { where: { sedeId }, select: { stock: true } }
+          : false,
       },
       orderBy: { id: 'asc' },
     });
@@ -2763,6 +2771,11 @@ export class ProductoService {
         precio: Number(p.precioOferta ?? p.precioUnitario ?? 0),
         variante: this.etiquetaVariante(p.valoresAtributos),
         esVariante: p.productoPadreId != null,
+        // Para "solo con stock": el de la sede activa, igual que el listado de
+        // productos (sin fila en la sede = 0); sin sede, el global.
+        stock: Number(
+          sedeId ? ((p as any).stocks?.[0]?.stock ?? 0) : (p.stock ?? 0),
+        ),
       }));
   }
 

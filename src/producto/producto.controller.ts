@@ -1172,6 +1172,7 @@ export class ProductoController {
     const datos = await this.service.datosEtiquetas(
       user.empresaId,
       Array.isArray(body?.productoIds) ? body.productoIds : [],
+      user.sedeId ?? undefined,
     );
     res.locals.message = 'Datos de etiquetas obtenidos correctamente';
     return datos;

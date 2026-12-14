@@ -15,6 +15,9 @@ import {
   type OperacionReprecio,
 } from '../common/utils/reprecio-masivo';
 
+/** Productos que se reprecian de una vez; más que esto, se pide filtrar. */
+export const TOPE_PRODUCTOS_REPRECIO = 5000;
+
 export interface FiltroReprecio {
   productoIds?: number[];
   categoriaId?: number;
@@ -89,9 +92,18 @@ export class ReprecioMasivoService {
           : false,
       },
       orderBy: { descripcion: 'asc' },
-      take: 1000,
+      // Uno más que el tope para saber si se pasó.
+      take: TOPE_PRODUCTOS_REPRECIO + 1,
     });
     if (productos.length === 0) return { filas: [], total: 0 };
+    // Antes se cortaba en 1000 sin avisar: "Todas" en un catálogo de 1500
+    // dejaba 500 productos con el precio viejo. Si se pasa del tope, se pide
+    // filtrar en vez de aplicar a medias.
+    if (productos.length > TOPE_PRODUCTOS_REPRECIO) {
+      throw new BadRequestException(
+        `Son más de ${TOPE_PRODUCTOS_REPRECIO} productos. Filtra por categoría y aplícalo por partes.`,
+      );
+    }
 
     const items = await this.prisma.listaPrecioItem.findMany({
       where: {
