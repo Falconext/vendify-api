@@ -596,7 +596,9 @@ export class ComprobanteService {
                 // líneas desde aquí.
                 productoId: true,
                 producto: {
-                  select: { id: true, descripcion: true, imagenUrl: true, tipoAfectacionIGV: true },
+                  // codigo/codigoBarras: el PDF e impresión que salen desde la
+                  // lista los ponen en la columna CÓDIGO (sin ellos, "-").
+                  select: { id: true, descripcion: true, imagenUrl: true, tipoAfectacionIGV: true, codigo: true, codigoBarras: true },
                 },
                 unidad: true,
                 descripcion: true,
@@ -1004,7 +1006,9 @@ export class ComprobanteService {
           select: {
             tipAfeIgv: true,
             producto: {
-              select: { id: true, descripcion: true, imagenUrl: true, tipoAfectacionIGV: true },
+              // codigo/codigoBarras: el PDF e impresión que salen desde la
+              // lista los ponen en la columna CÓDIGO (sin ellos, "-").
+              select: { id: true, descripcion: true, imagenUrl: true, tipoAfectacionIGV: true, codigo: true, codigoBarras: true },
             },
             unidad: true,
             descripcion: true,
