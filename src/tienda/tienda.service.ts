@@ -190,6 +190,26 @@ const TEMPLATE_IMAGE_FIELDS = new Set([
   'modaCollection4Image',
 ]);
 
+/**
+ * Patrón de claves de imagen de plantilla (además del Set explícito de arriba).
+ * Toda plantilla con editor en vivo nombra sus imágenes con estos sufijos
+ * (p.ej. construccionHeroImageUrl, carterasHeroImage, joyeriaSlide2Image,
+ * modaHeroImg, mayeCatalogBannerUrl, urbanoGallery1). La versión para celular
+ * agrega `Mobile` al final (urbanoHeroImgMobile). Aceptarlas por patrón evita
+ * que este allow-list quede desactualizado cada vez que se agrega una plantilla nueva.
+ * Solo camelCase alfanumérico (sin puntos/guiones bajos) → sin riesgo de prototype pollution.
+ */
+const TEMPLATE_IMAGE_FIELD_PATTERN =
+  /^[a-z][A-Za-z0-9]{2,64}(Image|ImageUrl|Img|Url|Gallery\d+)(Mobile)?$/;
+
+export function isTemplateImageField(campo: string): boolean {
+  return (
+    typeof campo === 'string' &&
+    (TEMPLATE_IMAGE_FIELDS.has(campo) ||
+      TEMPLATE_IMAGE_FIELD_PATTERN.test(campo))
+  );
+}
+
 const PREMIUM_TEMPLATE_PURCHASE_KEYS = [
   'plantillasPremiumCompradas',
   'premiumTemplatesPurchased',
@@ -1029,7 +1049,7 @@ export class TiendaService {
     campo: string,
     file: { buffer: Buffer; mimetype?: string },
   ) {
-    if (!TEMPLATE_IMAGE_FIELDS.has(campo)) {
+    if (!isTemplateImageField(campo)) {
       throw new BadRequestException('Campo de template inválido');
     }
     if (!file || !file.buffer) {
