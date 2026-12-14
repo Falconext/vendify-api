@@ -264,7 +264,7 @@
   </div>
 
   <div class="footer-bottom">
-    <div class="usuario-label">USUARIO: {{usuario}} {{fechaImpresion}}</div>
+    <div class="usuario-label">{{#unless ocultarUsuario}}USUARIO: {{usuario}} {{fechaImpresion}}{{/unless}}</div>
     {{#unless ocultarMarcaSistema}}
     <div class="marca-label"><span class="marca-name">{{sistemaNombre}} ™</span>{{#if mostrarWebSistema}} · Guía emitida a través de {{sistemaWeb}}{{/if}}</div>
     {{/unless}}

@@ -378,7 +378,7 @@
 
     <!-- ── BOTTOM STRIP ────────────────────────────────────────────── -->
     <div class="footer-bottom">
-        <div class="usuario-label">USUARIO: {{usuario}}</div>
+        <div class="usuario-label">{{#unless ocultarUsuario}}USUARIO: {{usuario}}{{/unless}}</div>
         {{#unless ocultarMarcaSistema}}
         <div class="marca-label">
             <span class="marca-name">{{sistemaNombre}} ™</span><br>

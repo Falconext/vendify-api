@@ -496,6 +496,7 @@ export class AuthService {
             mostrarMarcaSistema: true,
             // Usuario principal: el panel limita también a los demás admins.
             usuarioPrincipalId: true,
+            mostrarUsuarioPdf: true,
             formatoImpresionDefault: true,
             imprimirAutomatico: true,
             permitirFechaAnteriorEnSerie: true,
@@ -720,6 +721,7 @@ export class AuthService {
             mostrarMarcaSistema: true,
             // Usuario principal: el panel limita también a los demás admins.
             usuarioPrincipalId: true,
+            mostrarUsuarioPdf: true,
             formatoImpresionDefault: true,
             imprimirAutomatico: true,
             permitirFechaAnteriorEnSerie: true,

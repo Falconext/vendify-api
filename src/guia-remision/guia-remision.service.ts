@@ -1433,6 +1433,7 @@ export class GuiaRemisionService {
       mostrarWebSistema:
         ((empresa as any).facturaFormatoConfig?.marcaWeb?.visible === true) ||
         ((empresa as any).boletaFormatoConfig?.marcaWeb?.visible === true),
+      ocultarUsuario: empresa.mostrarUsuarioPdf === false,
       sistemaNombre: process.env.APP_NAME || 'Falconext',
       sistemaWeb: (
         process.env.APP_URL ||

@@ -181,6 +181,10 @@ export class UpdateEmpresaDto {
   @IsBoolean()
   mostrarMarcaSistema?: boolean;
 
+  @IsOptional()
+  @IsBoolean()
+  mostrarUsuarioPdf?: boolean;
+
   /** Formato preseleccionado al imprimir: TICKET | A4 | A5. */
   @IsOptional()
   @IsIn(['TICKET', 'A4', 'A5'])

@@ -568,6 +568,7 @@ export class PdfGeneratorService {
     tpx?: Record<string, { px: number; factor: number }>;
     // Perfil → Configuración → "Mostrar la marca del sistema" apagado.
     ocultarMarcaSistema?: boolean;
+    ocultarUsuario?: boolean;
 
     // Otros
     formaPago: string;

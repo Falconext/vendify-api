@@ -1292,6 +1292,8 @@ export class EmpresaService {
         updateData.mostrarQrSunat = dto.mostrarQrSunat;
       if (dto.mostrarMarcaSistema !== undefined)
         updateData.mostrarMarcaSistema = dto.mostrarMarcaSistema;
+      if (dto.mostrarUsuarioPdf !== undefined)
+        updateData.mostrarUsuarioPdf = dto.mostrarUsuarioPdf;
       if (dto.formatoImpresionDefault !== undefined)
         updateData.formatoImpresionDefault = dto.formatoImpresionDefault;
       if (dto.imprimirAutomatico !== undefined)

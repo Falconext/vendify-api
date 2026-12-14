@@ -2625,6 +2625,7 @@ export class EnviarSunatService {
               fc: buildFiscalFormatoFc(comp.empresa, comp.tipoDoc),
               ocultarMarcaSistema:
                 (comp.empresa as any).mostrarMarcaSistema === false,
+              ocultarUsuario: (comp.empresa as any).mostrarUsuarioPdf === false,
             };
 
             const pdfBuffer =
@@ -3897,6 +3898,7 @@ export class EnviarSunatService {
         fc: buildFiscalFormatoFc((comp as any).empresa, comp.tipoDoc),
         ocultarMarcaSistema:
           (comp as any).empresa?.mostrarMarcaSistema === false,
+        ocultarUsuario: (comp as any).empresa?.mostrarUsuarioPdf === false,
       };
 
       const pdfBuffer =

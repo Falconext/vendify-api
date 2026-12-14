@@ -29,6 +29,7 @@ const CAMPOS_PREFERENCIA = [
   'posComprobanteDefault',
   'mostrarQrSunat',
   'mostrarMarcaSistema',
+  'mostrarUsuarioPdf',
   'kitsComoUnaLinea',
   'paquetesComoUnaLinea',
   'formatoImpresionDefault',

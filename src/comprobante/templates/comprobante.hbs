@@ -497,7 +497,7 @@
     {{/if}}
     {{/if}}
     <div class="brand-bottom">
-      <div class="brand-left">USUARIO: {{usuario}} {{fechaImpresion}}</div>
+      <div class="brand-left">{{#unless ocultarUsuario}}USUARIO: {{usuario}} {{fechaImpresion}}{{/unless}}</div>
       {{#unless ocultarMarcaSistema}}
       <div class="brand-right">
         <div class="brand-name">{{sistemaNombre}} ™</div>

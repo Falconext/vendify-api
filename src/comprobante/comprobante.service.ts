@@ -7980,6 +7980,7 @@ export class ComprobanteService {
       // Perfil → Configuración → "Mostrar la marca del sistema": apaga el pie de
       // marca en ticket, A4/A5 y cotización.
       ocultarMarcaSistema: (full.empresa as any).mostrarMarcaSistema === false,
+      ocultarUsuario: (full.empresa as any).mostrarUsuarioPdf === false,
       sistemaNombre: process.env.APP_NAME || 'Vendify',
       sistemaWeb: (
         process.env.APP_URL ||
