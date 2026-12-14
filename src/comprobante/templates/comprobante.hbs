@@ -279,7 +279,7 @@
         <span class="lbl">{{#if adelanto}}ADELANTO{{else}}PAGADO{{/if}}:</span>
         <span class="val">{{simboloMoneda}} {{pagado}}</span>
         {{#if saldoPendiente}}
-        <span class="lbl">SALDO PENDIENTE:</span>
+        <span class="lbl">{{#if etiquetaSaldo}}{{etiquetaSaldo}}{{else}}SALDO PENDIENTE{{/if}}:</span>
         <span class="val">{{simboloMoneda}} {{saldoPendiente}}</span>
         {{/if}}
         <span class="lbl">VENDEDOR:</span>

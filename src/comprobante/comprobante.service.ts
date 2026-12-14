@@ -1,4 +1,5 @@
 import { normalizarCanalVenta } from './canal-venta';
+import { esEnvioContraentrega } from '../envio-despacho/saldo-contraentrega';
 import { ventanaTurnoAbierto } from '../caja/turno-abierto';
 import { resolverDespachoAgrupado, selectDespachoAgrupado } from '../envio-despacho/despacho-agrupado';
 import { num, round3 } from '../common/utils/stock';
@@ -117,6 +118,9 @@ const CAMPOS_DESPACHO_LISTA = {
   nroPaquetes: true,
   turnoEnvio: true,
   creadoEn: true,
+  // Para imprimir "Saldo contraentrega" en vez de crédito al reimprimir.
+  montoCOD: true,
+  tipoVentaReparto: true,
 } as const;
 
 import { ESTADOS_OT, esEstadoOT, filtroEstadoOT } from './utils/estado-ot';
@@ -1225,6 +1229,9 @@ export class ComprobanteService {
         tipoDetraccion: true,
         medioPagoDetraccion: true,
         pagos: true,
+        // Respaldo del celular del cliente al reimprimir (web y móvil), y lo
+        // que dice si el saldo se cobra contraentrega.
+        envioDespacho: { select: { celularDest: true, transportista: true, montoCOD: true, tipoVentaReparto: true } },
       },
     });
 
@@ -8003,7 +8010,17 @@ export class ComprobanteService {
         // La fecha de entrega programada se imprime en el ticket: el cliente se
         // lleva el papel y quiere saber cuándo le llega (negocio que despacha
         // por día de entrega).
-        envioDespacho: { select: { fechaEstimada: true, turnoEnvio: true, celularDest: true } },
+        envioDespacho: {
+          select: {
+            fechaEstimada: true,
+            turnoEnvio: true,
+            celularDest: true,
+            // Saldo contraentrega (utils de envio-despacho/saldo-contraentrega).
+            transportista: true,
+            montoCOD: true,
+            tipoVentaReparto: true,
+          },
+        },
         // Necesarias para imprimir la leyenda de Ley de Amazonía (código 2000).
         leyendas: { select: { code: true, value: true } },
         tipoDetraccion: true,
@@ -8155,6 +8172,14 @@ export class ComprobanteService {
         '',
     );
     const montoPagado = Math.max(0, mtoImpVenta - saldoPendiente);
+    // Nota de venta con envío contraentrega: el saldo lo paga el cliente al
+    // recibir, no es un crédito (PUNTO FERRETERO, 03-12). Solo cambia lo que
+    // se imprime; el saldo sigue por cobrar.
+    const saldoContraentrega =
+      full.tipoDoc === 'NV' &&
+      saldoPendiente > 0 &&
+      esEnvioContraentrega((full as any).envioDespacho);
+    const formaPagoVisible = saldoContraentrega ? 'CONTRAENTREGA' : formaPago;
     const pdfData: any = {
       tipoMoneda: (full as any)?.tipoMoneda || 'PEN',
       tipoCambio: (full as any)?.tipoCambio ?? 1,
@@ -8209,7 +8234,8 @@ export class ComprobanteService {
       mtoImpVenta: mtoImpVenta.toFixed(2),
       descuento,
       totalEnLetras: numeroALetras(mtoImpVenta).toUpperCase(),
-      formaPago,
+      formaPago: formaPagoVisible,
+      etiquetaSaldo: saldoContraentrega ? 'SALDO CONTRAENTREGA' : undefined,
       medioPago:
         esVentaCredito && montoPagado <= 0
           ? '—'

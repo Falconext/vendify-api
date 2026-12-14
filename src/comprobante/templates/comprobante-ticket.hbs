@@ -153,7 +153,7 @@
   <p class="row"><span>CONDICIÓN DE PAGO:</span><span>{{formaPago}}</span></p>
   {{#if esCredito}}
     {{#if (pos pagado)}}<p class="row"><span>ADELANTO:</span><span>{{medioPago}} {{simboloMoneda}} {{pagado}}</span></p>{{/if}}
-    {{#if saldoPendiente}}<p class="row"><span>SALDO PENDIENTE:</span><span>{{simboloMoneda}} {{saldoPendiente}}</span></p>{{/if}}
+    {{#if saldoPendiente}}<p class="row"><span>{{#if etiquetaSaldo}}{{etiquetaSaldo}}{{else}}SALDO PENDIENTE{{/if}}:</span><span>{{simboloMoneda}} {{saldoPendiente}}</span></p>{{/if}}
   {{/if}}
   {{#if cuotas}}
   <div class="cuotas">
@@ -173,7 +173,7 @@
   {{#if devolucion}}<p class="row"><span>DEVOLUCIÓN:</span><span>{{simboloMoneda}} {{devolucion}}</span></p>{{else}}{{#if (vis fc 'vuelto')}}<p class="row"><span>VUELTO:</span><span>{{simboloMoneda}} {{vuelto}}</span></p>{{/if}}{{/if}}
   {{#if esCredito}}<p class="row"><span>PAGADO:</span><span>{{simboloMoneda}} {{pagado}}</span></p>
   {{else}}<p class="row"><span>{{#if adelanto}}ADELANTO{{else}}PAGADO{{/if}}:</span><span>{{simboloMoneda}} {{pagado}}</span></p>
-  {{#if saldoPendiente}}<p class="row"><span>SALDO PENDIENTE:</span><span>{{simboloMoneda}} {{saldoPendiente}}</span></p>{{/if}}{{/if}}
+  {{#if saldoPendiente}}<p class="row"><span>{{#if etiquetaSaldo}}{{etiquetaSaldo}}{{else}}SALDO PENDIENTE{{/if}}:</span><span>{{simboloMoneda}} {{saldoPendiente}}</span></p>{{/if}}{{/if}}
   <p class="row"><span>VENDEDOR:</span><span>{{vendedor}}</span></p>
   <hr>
 
