@@ -56,6 +56,7 @@ import {
   tieneDatosCourierProtegidos,
 } from './datos-courier-protegidos';
 import { errorDeTransicion } from './reparto-propio';
+import { conPersona, normalizarPersona, personaAlEditar } from '../repartidor/persona-repartidor';
 
 /**
  * Tamaño del envío para el Excel de Shalom Pro. El formulario guarda el tamaño
@@ -515,6 +516,8 @@ export class EnvioDespachoService {
           ? parseFechaSoloDia(dto.fechaEstimada)
           : null,
         ...(repartidorId !== undefined && !sinRepartidor && { repartidorId }),
+        // Quién de las personas del repartidor lo lleva (INDRIVER → Pepe).
+        ...(repartidorId != null && !sinRepartidor && { repartidorPersona: normalizarPersona(dto.repartidorPersona) }),
         ...this.pickFields(dto),
         ...destino,
         // Peso, medidas y tamaño que no se escribieron: de los productos.
@@ -722,6 +725,12 @@ export class EnvioDespachoService {
         ...(quitarRepartidor
           ? { repartidorId: null }
           : repartidorId !== undefined && { repartidorId }),
+        ...personaAlEditar({
+          quitarRepartidor,
+          persona: dto.repartidorPersona,
+          repartidorId,
+          repartidorActual: envio.repartidorId,
+        }),
         historial,
         ...this.pickFields(dto),
         ...destino,
@@ -1183,6 +1192,7 @@ export class EnvioDespachoService {
         claveOrden: d.claveOrden ?? '',
         repartidorId: d.repartidorId,
         repartidor: d.repartidor?.nombre ?? '—',
+        repartidorPersona: d.repartidorPersona ?? null,
         repartidorData: d.repartidor,
         estado: d.estado,
         creadoEn: d.creadoEn,
@@ -2400,7 +2410,7 @@ export class EnvioDespachoService {
       interno: {
         DOCUMENTO: documento,
         'SEDE ORIGEN': c?.sede?.nombre || '',
-        REPARTIDOR: e.repartidor?.nombre || '',
+        REPARTIDOR: conPersona(e.repartidor?.nombre, e.repartidorPersona) || '',
         ESTADO: EnvioDespachoService.ESTADO_LABEL[e.estado] || e.estado,
         TURNO: e.turnoEnvio || '',
         'N° PAQUETES': e.nroPaquetes ?? 1,
@@ -2443,7 +2453,7 @@ export class EnvioDespachoService {
         tipoVenta: e.tipoVentaReparto || '(sin tipo)',
         formaPago: cobra ? e.formaPagoCobro || '(sin forma)' : 'NO_COBRAR',
         estado: e.estado,
-        repartidor: e.repartidor?.nombre || '(sin repartidor)',
+        repartidor: conPersona(e.repartidor?.nombre, e.repartidorPersona) || '(sin repartidor)',
         sede: c?.sede?.nombre || '(sin sede)',
         totalVenta: this.round2(totalPen),
         costoEnvio,
@@ -2760,7 +2770,7 @@ export class EnvioDespachoService {
         formaPago: e.formaPagoCobro && e.formaPagoCobro !== 'NO_COBRAR' ? String(e.formaPagoCobro) : '',
         tipoVenta: String(e.tipoVentaReparto || ''),
         empaquetador: String(e.empaquetador || '').trim(),
-        repartidor: String(e.repartidor?.nombre || ''),
+        repartidor: String(conPersona(e.repartidor?.nombre, e.repartidorPersona) || ''),
         observaciones: String(e.observaciones || '').trim(),
         turno: String(e.turnoEnvio || ''),
         nroPaquetes: Number(e.nroPaquetes ?? 1) || 1,

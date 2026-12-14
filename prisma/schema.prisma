@@ -2642,6 +2642,8 @@ model EnvioDespacho {
   largoCm                  Float?
   repartidorId             Int?
   repartidor               Repartidor?        @relation(fields: [repartidorId], references: [id], onDelete: SetNull)
+  /// Cuál de las personas del repartidor lleva este paquete (Repartidor.personas).
+  repartidorPersona        String?
   empaquetador             String? // Nombre del empaquetador
   // Datos del destinatario (Shalom)
   nombreDestinatario       String? // Nombre completo del destinatario
@@ -2711,6 +2713,8 @@ model Repartidor {
   activo         Boolean         @default(true)
   /// Color de su etiqueta en la lista de ventas (#RRGGBB): quien alista ubica rápido su pedido.
   color          String?
+  /// Personas de confianza que reparten bajo este nombre (INDRIVER → Pepe, Juan).
+  personas       String[]        @default([])
   empresaId      Int
   empresa        Empresa         @relation(fields: [empresaId], references: [id], onDelete: Cascade)
   sedeId         Int?

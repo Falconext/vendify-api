@@ -339,6 +339,7 @@ export class VentasService {
               nroOrden: true,
               claveOrden: true,
               repartidorId: true,
+              repartidorPersona: true,
               repartidor: { select: { nombre: true, color: true } },
               // Cuántas fotos antes del despacho tiene: la fila lo marca con
               // una cámara. Es un conteo en la misma consulta, no una por fila.
@@ -609,6 +610,8 @@ export class VentasService {
         envioAgrupadoEn: (c.envioDespacho as any)?.agrupadoEn ?? null,
         repartidorId: c.envioDespacho?.repartidorId ?? null,
         repartidor: c.envioDespacho?.repartidor?.nombre ?? 'No aplica',
+        // Quién de sus personas lo lleva (INDRIVER → Pepe).
+        repartidorPersona: (c.envioDespacho as any)?.repartidorPersona ?? null,
         // Color de la etiqueta en la lista: quien alista ubica su pedido rápido.
         repartidorColor: c.envioDespacho?.repartidor?.color ?? null,
         tipoEnvio: c.envioDespacho?.tipoEnvio ?? '—',

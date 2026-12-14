@@ -9,6 +9,7 @@ import {
   UpdateRepartidorDto,
   TipoRepartidorDto,
 } from './dto/repartidor.dto';
+import { normalizarPersonas } from './persona-repartidor';
 
 @Injectable()
 export class RepartidorService {
@@ -64,6 +65,7 @@ export class RepartidorService {
         sedeId: dto.sedeId ?? null,
         activo: dto.activo ?? true,
         color: dto.color || null,
+        personas: normalizarPersonas(dto.personas),
       },
       include: {
         sede: {
@@ -90,6 +92,7 @@ export class RepartidorService {
         ...(dto.sedeId !== undefined && { sedeId: dto.sedeId ?? null }),
         ...(dto.activo !== undefined && { activo: dto.activo }),
         ...(dto.color !== undefined && { color: dto.color || null }),
+        ...(dto.personas !== undefined && { personas: normalizarPersonas(dto.personas) }),
       },
       include: {
         sede: {

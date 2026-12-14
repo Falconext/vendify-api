@@ -1,4 +1,6 @@
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsEnum,
   IsInt,
@@ -6,6 +8,7 @@ import {
   IsOptional,
   IsString,
   Matches,
+  MaxLength,
   Min,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -42,6 +45,14 @@ export class CreateRepartidorDto {
   @IsOptional()
   @Matches(/^(#[0-9a-fA-F]{6})?$/, { message: 'El color debe ser #RRGGBB' })
   color?: string;
+
+  /** Personas que reparten bajo este nombre (INDRIVER → Pepe, Juan). */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @IsString({ each: true })
+  @MaxLength(60, { each: true })
+  personas?: string[];
 }
 
 export class UpdateRepartidorDto extends CreateRepartidorDto {}

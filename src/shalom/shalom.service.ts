@@ -34,6 +34,7 @@ import { mensajeDocumentoNoDisponible, puedeSalirPorLat } from './respaldo-lat';
 import { esBloqueoDeIngresoShalom, esAvisoDeBloqueo, mensajeIngresoRechazado, mensajeRechazoMathyu, esLimiteDelIntermediario } from './ingreso-shalom';
 import { notaGuiaGenerada } from './nota-guia';
 import { exigirPuedeCambiarGuia, tieneDatosCourierProtegidos } from '../envio-despacho/datos-courier-protegidos';
+import { conPersona } from '../repartidor/persona-repartidor';
 
 export type { ShalomAgencia, ShalomOrderInput } from './shalom-lat.service';
 
@@ -407,6 +408,7 @@ export class ShalomService {
         provincia: true,
         referencia: true,
         shalomAgenciaDestinoId: true,
+        repartidorPersona: true,
         repartidor: { select: { nombre: true, color: true } },
         comprobante: {
           select: {
@@ -471,7 +473,7 @@ export class ShalomService {
       // De quién es el paquete, quién lo lleva y qué lleva (para alistar), y en
       // Lima cuánto cobrar (el courier lo pide).
       empresaNombre: (empresa?.nombreComercial || empresa?.razonSocial || '').trim(),
-      repartidor: envio.repartidor?.nombre ?? null,
+      repartidor: conPersona(envio.repartidor?.nombre, envio.repartidorPersona),
       repartidorColor: envio.repartidor?.color ?? null,
       destino: destinoDelEnvio(envio),
       distrito: envio.distrito ?? '',
