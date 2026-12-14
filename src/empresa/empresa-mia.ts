@@ -78,6 +78,8 @@ const CAMPOS_SOLO_ADMIN = [
   'cajaPrellenarMontosCierre',
   'posExigirCpeMedioPago',
   'creditoNotasSinVencimiento',
+  // Control de cobros (voucher repetido): lo decide el administrador.
+  'nroOperacionUnico',
   'mediosPagoExtra',
   'offlineHabilitado',
   'mayoristaMezclaActivo',

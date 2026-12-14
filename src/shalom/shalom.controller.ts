@@ -11,11 +11,14 @@ import {
   UseGuards,
   HttpCode,
   Res,
+  UseInterceptors,
 } from '@nestjs/common';
 import { Response } from 'express';
 import { ShalomService } from './shalom.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { User } from '../common/decorators/user.decorator';
+import { tieneDatosCourierProtegidos } from '../envio-despacho/datos-courier-protegidos';
+import { OcultarClaveRetiroInterceptor } from '../envio-despacho/ocultar-clave-retiro.interceptor';
 import {
   ConectarInstanciaDto,
   ConfigInstanciaDto,
@@ -24,8 +27,11 @@ import {
 } from './dto/shalom.dto';
 import { Auditar } from '../auditoria/auditar.decorator';
 import { AUD } from '../auditoria/reglas';
+import { ComprobantePropioGuard } from '../common/guards/comprobante-propio.guard';
 
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ComprobantePropioGuard)
+// "Datos de Shalom protegidos": ese usuario nunca recibe la clave de retiro.
+@UseInterceptors(OcultarClaveRetiroInterceptor)
 @Controller('shalom')
 export class ShalomController {
   constructor(private readonly service: ShalomService) {}
@@ -73,20 +79,24 @@ export class ShalomController {
   // cuenta Shalom Pro del negocio conectada como instancia en el proveedor.
 
   @Get('instancia')
-  getInstancia(@User() user: any) {
-    return this.service.getInstancia(user.empresaId);
+  async getInstancia(@User() user: any) {
+    const instancia = await this.service.getInstancia(user.empresaId);
+    // Las claves de retiro configuradas tampoco las ve.
+    return tieneDatosCourierProtegidos(user) ? { ...instancia, clavesRetiro: '' } : instancia;
   }
 
   @Post('instancia')
   @Auditar(AUD.shalomConectar)
   @HttpCode(200)
   conectarInstancia(@Body() dto: ConectarInstanciaDto, @User() user: any) {
+    if (tieneDatosCourierProtegidos(user)) delete dto.clavesRetiro;
     return this.service.conectarInstancia(user.empresaId, dto);
   }
 
   @Patch('instancia')
   @Auditar(AUD.shalomEditar)
   actualizarInstancia(@Body() dto: ConfigInstanciaDto, @User() user: any) {
+    if (tieneDatosCourierProtegidos(user)) delete dto.clavesRetiro;
     return this.service.actualizarConfigInstancia(user.empresaId, dto);
   }
 
@@ -113,6 +123,11 @@ export class ShalomController {
   // aleatoria) + las que Shalom rechazaría hoy por ser de ayer.
   @Get('clave-retiro')
   claveRetiro(@User() user: any) {
+    // Con "Datos de Shalom protegidos" la clave la pone el sistema al generar
+    // la guía: no se le sugiere ni se le muestran las del día.
+    if (tieneDatosCourierProtegidos(user)) {
+      return { usadasAyer: [], claveHoy: null, configuradas: [], clave: null, origen: null };
+    }
     return this.service.claveSugerida(user.empresaId);
   }
 

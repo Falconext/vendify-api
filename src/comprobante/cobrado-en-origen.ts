@@ -20,8 +20,16 @@ type PrismaLike = {
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100 + Number.EPSILON) / 100;
 
 /**
- * Monto cobrado en la OT de la que salió `comprobanteOrigenId`. 0 si no hay
- * origen o el origen no es una OT (las NV→boleta tienen su propia cuenta).
+ * Documentos que se convierten en Nota de venta sin dejar de ser previos a la
+ * venta: la Orden de Trabajo y, desde PUNTO FERRETERO (27-11), la Nota de
+ * pedido. Lo que cobraron (el adelanto) se queda en ellos.
+ */
+export const ORIGENES_DE_NOTA_DE_VENTA = ['OT', 'NP'];
+
+/**
+ * Monto cobrado en la OT o la Nota de pedido de la que salió
+ * `comprobanteOrigenId`. 0 si no hay origen o el origen es otra cosa (las
+ * NV→boleta tienen su propia cuenta).
  * Misma regla que `validarOrigenDeConversion`: el mayor entre sus pagos y, si
  * figura COMPLETADO sin filas de pago, su total.
  */
@@ -34,7 +42,7 @@ export async function cobradoEnOrigenOT(
     where: { id: Number(comprobanteOrigenId) },
     select: { tipoDoc: true, estadoPago: true, mtoImpVenta: true },
   });
-  if (!origen || origen.tipoDoc !== 'OT') return 0;
+  if (!origen || !ORIGENES_DE_NOTA_DE_VENTA.includes(origen.tipoDoc)) return 0;
   const { _sum } = await prisma.pago.aggregate({
     where: { comprobanteId: Number(comprobanteOrigenId) },
     _sum: { monto: true },

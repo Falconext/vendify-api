@@ -9,6 +9,8 @@ import {
   Length,
   IsNumber,
   IsBoolean,
+  Min,
+  ValidateIf,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 
@@ -112,6 +114,25 @@ export class CreateUserDto {
   @IsBoolean()
   @IsOptional()
   inventarioSoloLectura?: boolean;
+
+  /** No ve la clave de retiro ni cambia orden, código o tipo de paquete del envío. */
+  @IsBoolean()
+  @IsOptional()
+  datosCourierProtegidos?: boolean;
+
+  /** Jefe de reparto: ve el panel de reparto propio y asigna pedidos a los motorizados. */
+  @IsBoolean()
+  @IsOptional()
+  jefeReparto?: boolean;
+
+  /**
+   * Repartidor al que queda ligado: lo vuelve un motorizado que solo ve sus
+   * entregas. `null` lo desvincula.
+   */
+  @ValidateIf((o) => o.repartidorId !== null && o.repartidorId !== undefined)
+  @IsInt()
+  @Min(1)
+  repartidorId?: number | null;
 
   /** No cambia el estado del despacho (Preparando, En camino, Entregado…). */
   @IsBoolean()

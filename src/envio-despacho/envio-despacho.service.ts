@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { errorNroOrdenShalom } from '../shalom/nro-orden-shalom';
 import { PrismaService } from '../prisma/prisma.service';
+import { comprobantesDelAsesor } from '../common/utils/alcance-lectura';
 import { ESTADOS_EN_AGENCIA, aPaquete, ordenarSinRecoger, resumenSinRecoger } from './sin-recoger';
 import {
   CreateEnvioDespachoDto,
@@ -32,8 +33,29 @@ import { destinoDelEnvio, textoSegunDestino } from './destino-envio';
 import { DespachoConfigDto } from './dto/despacho-config.dto';
 import { RepartidorService } from '../repartidor/repartidor.service';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
+import { PagoService } from '../pago/pago.service';
 import { planPermiteShalomPro } from '../shalom/shalom.util';
 import { documentoParaGuia, TAMANOS_SHALOM } from '../shalom/shalom.service';
+import {
+  camposDesdePaquete,
+  paqueteSugerido,
+  type LineaPaquete,
+  type PaqueteSugerido,
+} from './paquete-sugerido';
+import {
+  direccionDeDomicilio,
+  direccionDestinoDomicilio,
+  direccionParaFichaCliente,
+  elegirUltimaDireccion,
+  referenciaDeEnvio,
+  traeDireccion,
+} from './direccion-domicilio';
+import {
+  exigirPuedeCambiarGuia,
+  protegerCamposCourier,
+  tieneDatosCourierProtegidos,
+} from './datos-courier-protegidos';
+import { errorDeTransicion } from './reparto-propio';
 
 /**
  * Tamaño del envío para el Excel de Shalom Pro. El formulario guarda el tamaño
@@ -122,6 +144,10 @@ const DESPACHO_FIELDS = [
   'shalomTipoProducto',
   'shalomAgenciaDestinoId',
   'pesoKg',
+  // Medidas del paquete (cm): salen de la ficha de los productos o se escriben.
+  'altoCm',
+  'anchoCm',
+  'largoCm',
   'montoCOD',
   'costoEnvio',
   'costoCourier',
@@ -132,6 +158,9 @@ const DESPACHO_FIELDS = [
   'distritoUbigeo',
   'distrito',
   'coordenadas',
+  'provincia',
+  'departamento',
+  'referencia',
   'formaPagoCobro',
   'revisarProducto',
 ] as const;
@@ -179,6 +208,7 @@ export class EnvioDespachoService {
     private prisma: PrismaService,
     private repartidorService: RepartidorService,
     private whatsapp: WhatsAppService,
+    private pagos: PagoService,
     private moduleRef: ModuleRef,
   ) {}
 
@@ -197,6 +227,8 @@ export class EnvioDespachoService {
             id: true,
             url: true,
             tipo: true,
+            // DESPACHO (antes de salir) o ENTREGA: la ficha las separa.
+            etapa: true,
             nota: true,
             tomadaEn: true,
             usuarioNombre: true,
@@ -226,6 +258,195 @@ export class EnvioDespachoService {
       select: { estado: true },
     });
     asegurarPuedeCambiarEstado(user, existente?.estado ?? null, nuevo);
+  }
+
+  /**
+   * "Datos de Shalom protegidos": deja en el pedido solo lo que ese usuario
+   * puede guardar (datos-courier-protegidos.ts). Lo llama el controlador antes
+   * de crear o editar; el rastreo y los jobs entran directo y no se limitan.
+   */
+  async sinDatosCourierProtegidos<T extends Record<string, any>>(
+    user: any,
+    comprobanteId: number,
+    dto: T,
+  ): Promise<T> {
+    if (!tieneDatosCourierProtegidos(user)) return dto;
+    const existente = await this.prisma.envioDespacho.findUnique({
+      where: { comprobanteId },
+      select: { shalomTipoProducto: true, shalomTamano: true, tipoMercaderia: true },
+    });
+    return protegerCamposCourier(user, dto, existente);
+  }
+
+  // ── Paquete sugerido (PUNTO FERRETERO 28-11) ──────────────────────────────
+  // Peso, medidas y tamaño de Shalom calculados de la ficha de los productos
+  // de la venta, para que el asesor no los escriba (paquete-sugerido.ts).
+
+  /**
+   * Arma las líneas del paquete desde lo vendido: cada producto con sus datos
+   * de envío (y los de su padre, si es variante); un kit se abre en sus
+   * componentes. Los servicios no viajan y no cuentan. Un producto que no es
+   * de la empresa se ignora.
+   */
+  private async lineasDePaquete(
+    empresaId: number,
+    entradas: {
+      productoId?: number | null;
+      comboId?: number | null;
+      cantidad: number;
+      descripcion?: string | null;
+    }[],
+  ): Promise<LineaPaquete[]> {
+    const comboIds = [...new Set(entradas.map((e) => Number(e.comboId)).filter((n) => n > 0))];
+    const combos = comboIds.length
+      ? await this.prisma.combo.findMany({
+          where: { id: { in: comboIds }, empresaId },
+          select: { id: true, nombre: true, items: { select: { productoId: true, cantidad: true } } },
+        })
+      : [];
+    const comboPorId = new Map(combos.map((c) => [c.id, c]));
+
+    // Unidades reales por producto, con el kit ya abierto.
+    const unidades: { productoId: number; cantidad: number; descripcion?: string | null }[] = [];
+    const lineas: LineaPaquete[] = [];
+    for (const e of entradas) {
+      const cantidad = Number(e.cantidad);
+      if (!Number.isFinite(cantidad) || cantidad <= 0) continue;
+      const combo = Number(e.comboId) > 0 ? comboPorId.get(Number(e.comboId)) : undefined;
+      if (combo) {
+        for (const c of combo.items) {
+          unidades.push({ productoId: c.productoId, cantidad: Number(c.cantidad) * cantidad });
+        }
+      } else if (Number(e.productoId) > 0) {
+        unidades.push({ productoId: Number(e.productoId), cantidad, descripcion: e.descripcion });
+      } else if (String(e.descripcion ?? '').trim()) {
+        // Ítem libre: no tiene ficha, así que cuenta como "sin datos".
+        lineas.push({ cantidad, descripcion: e.descripcion });
+      }
+    }
+
+    const ids = [...new Set(unidades.map((u) => u.productoId))];
+    const medidas = { pesoGramos: true, altoCm: true, anchoCm: true, largoCm: true } as const;
+    const productos = ids.length
+      ? await this.prisma.producto.findMany({
+          where: { id: { in: ids }, empresaId },
+          select: {
+            id: true,
+            descripcion: true,
+            atributosTecnicos: true,
+            ...medidas,
+            productoPadre: { select: medidas },
+          },
+        })
+      : [];
+    const productoPorId = new Map(productos.map((p) => [p.id, p]));
+    for (const u of unidades) {
+      const p = productoPorId.get(u.productoId);
+      if (!p) continue;
+      const tipo = String((p.atributosTecnicos as any)?.tipoProducto ?? '').toUpperCase();
+      if (tipo === 'SERVICIO') continue;
+      lineas.push({
+        cantidad: u.cantidad,
+        descripcion: p.descripcion || u.descripcion,
+        pesoGramos: p.pesoGramos,
+        altoCm: p.altoCm,
+        anchoCm: p.anchoCm,
+        largoCm: p.largoCm,
+        padre: p.productoPadre,
+      });
+    }
+    return lineas;
+  }
+
+  /** El paquete más el id del selector de tamaños de Shalom que le corresponde. */
+  private conTamanoShalom(paquete: PaqueteSugerido) {
+    return {
+      ...paquete,
+      shalomTipoProducto:
+        TAMANOS_SHALOM.find((t) => t.key === paquete.shalomTamano)?.id ?? null,
+    };
+  }
+
+  /** POS, antes de que exista la venta: el paquete del carrito. */
+  async paqueteSugeridoDeItems(
+    empresaId: number,
+    items: {
+      productoId?: number | null;
+      comboId?: number | null;
+      cantidad: number;
+    }[],
+  ) {
+    const lineas = await this.lineasDePaquete(empresaId, Array.isArray(items) ? items : []);
+    return this.conTamanoShalom(paqueteSugerido(lineas));
+  }
+
+  /**
+   * El paquete de una venta ya guardada. Si el envío agrupa otras notas del
+   * mismo cliente (un solo paquete), sus productos también cuentan.
+   */
+  async paqueteSugeridoDeComprobante(comprobanteId: number, empresaId: number) {
+    await this.validateComprobante(comprobanteId, empresaId);
+    const agrupadas = await this.prisma.envioDespachoNota.findMany({
+      where: { despacho: { comprobanteId } },
+      select: { comprobanteId: true },
+    });
+    const detalles = await this.prisma.detalleComprobante.findMany({
+      where: {
+        comprobanteId: { in: [comprobanteId, ...agrupadas.map((n) => n.comprobanteId)] },
+        comprobante: { empresaId },
+      },
+      select: {
+        productoId: true,
+        cantidad: true,
+        descripcion: true,
+        unidad: true,
+        unidadesPorPaquete: true,
+      },
+    });
+    const lineas = await this.lineasDePaquete(
+      empresaId,
+      detalles
+        // Ítem libre de servicio (unidad ZZ) o el cobro del envío: no van en la caja.
+        .filter(
+          (d) =>
+            d.productoId ||
+            !(String(d.unidad ?? '').toUpperCase() === 'ZZ' || /(env[ií]o|flete|delivery)/i.test(d.descripcion ?? '')),
+        )
+        .map((d) => ({
+          productoId: d.productoId,
+          // Paquete vendido como una línea: viajan cantidad × unidades reales.
+          cantidad: Number(d.cantidad) * (Number(d.unidadesPorPaquete) > 1 ? Number(d.unidadesPorPaquete) : 1),
+          descripcion: d.descripcion,
+        })),
+    );
+    return this.conTamanoShalom(paqueteSugerido(lineas));
+  }
+
+  /**
+   * Al coordinar el envío por courier: el peso, las medidas y el tamaño de
+   * Shalom que la pantalla no mandó y el despacho no tiene salen del paquete
+   * sugerido. Nunca pisa un valor escrito o guardado, y si el cálculo falla el
+   * envío se guarda igual.
+   */
+  private async camposDePaqueteSugerido(
+    comprobanteId: number,
+    empresaId: number,
+    dto: CreateEnvioDespachoDto,
+    guardado: Record<string, any> | null,
+  ): Promise<Record<string, number>> {
+    const transportista = String(dto.transportista ?? guardado?.transportista ?? '').toUpperCase();
+    const esShalom = transportista.includes('SHALOM');
+    if (!esShalom && !transportista.includes('OLVA')) return {};
+    try {
+      const paquete = await this.paqueteSugeridoDeComprobante(comprobanteId, empresaId);
+      return camposDesdePaquete(paquete, dto, guardado, {
+        esShalom,
+        idDeTamano: (key) => TAMANOS_SHALOM.find((t) => t.key === key)?.id,
+      });
+    } catch (e: any) {
+      this.logger.warn(`No se pudo calcular el paquete sugerido del comprobante ${comprobanteId}: ${e?.message}`);
+      return {};
+    }
   }
 
   async create(
@@ -281,6 +502,7 @@ export class EnvioDespachoService {
     );
 
     const sinRepartidor = esCourierDeAgencia(dto.transportista);
+    const destino = await this.camposDeDestino(dto);
     const envio = await this.prisma.envioDespacho.create({
       data: {
         comprobanteId,
@@ -294,6 +516,9 @@ export class EnvioDespachoService {
           : null,
         ...(repartidorId !== undefined && !sinRepartidor && { repartidorId }),
         ...this.pickFields(dto),
+        ...destino,
+        // Peso, medidas y tamaño que no se escribieron: de los productos.
+        ...(await this.camposDePaqueteSugerido(comprobanteId, empresaId, dto, null)),
       },
       include: { repartidor: true },
     });
@@ -304,6 +529,7 @@ export class EnvioDespachoService {
       comprobante.cliente?.telefono,
       dto.celularDest,
     );
+    await this.ligarDireccionAlCliente(comprobante.clienteId, empresaId, envio, !!dto.actualizarFichaCliente);
     return this.withLegacyRepartidor(envio);
   }
 
@@ -316,7 +542,12 @@ export class EnvioDespachoService {
     const existing = await this.prisma.envioDespacho.findUnique({
       where: { comprobanteId },
     });
-    if (existing) return this.update(comprobanteId, empresaId, dto, usuarioId);
+    if (existing) {
+      // Despacho que ya existía sin peso, medidas o tamaño (p. ej. se guardó
+      // antes de elegir Shalom): se completan aquí, sin tocar lo ya guardado.
+      const sugeridos = await this.camposDePaqueteSugerido(comprobanteId, empresaId, dto, existing);
+      return this.update(comprobanteId, empresaId, { ...dto, ...sugeridos }, usuarioId);
+    }
     return this.create(comprobanteId, empresaId, dto, usuarioId);
   }
 
@@ -458,6 +689,7 @@ export class EnvioDespachoService {
     );
 
     const estadoCambia = dto.estado && dto.estado !== envio.estado;
+    const destino = await this.camposDeDestino(dto, envio);
     // Shalom u Olva llevan el paquete: un repartidor que quedó de cuando era
     // reparto propio se seguía mostrando en el panel ("INDRIVE" en un Shalom Pro).
     const quitarRepartidor = esCourierDeAgencia(dto.transportista ?? envio.transportista);
@@ -476,6 +708,14 @@ export class EnvioDespachoService {
           dto.estado === EstadoDespacho.ENTREGADO && {
             entregadoEn: new Date(),
           }),
+        // Reparto propio: si el pedido vuelve a salir (o se entrega), el
+        // intento fallido anterior deja de estar vigente. El historial queda.
+        ...(estadoCambia &&
+          (dto.estado === EstadoDespacho.EN_CAMINO ||
+            dto.estado === EstadoDespacho.ENTREGADO) && {
+            noEntregadoEn: null,
+            noEntregadoMotivo: null,
+          }),
         ...(dto.fechaEstimada !== undefined && {
           fechaEstimada: parseFechaSoloDia(dto.fechaEstimada),
         }),
@@ -484,6 +724,7 @@ export class EnvioDespachoService {
           : repartidorId !== undefined && { repartidorId }),
         historial,
         ...this.pickFields(dto),
+        ...destino,
       },
       include: { repartidor: true },
     });
@@ -494,6 +735,10 @@ export class EnvioDespachoService {
       comprobante.cliente?.telefono,
       dto.celularDest,
     );
+    // Solo si este guardado trae el destino: un cambio de estado no toca la ficha.
+    if (traeDireccion(dto) || dto.actualizarFichaCliente) {
+      await this.ligarDireccionAlCliente(comprobante.clienteId, empresaId, updated, !!dto.actualizarFichaCliente);
+    }
     if (dto.actualizarFichaCliente) {
       await this.completarFichaCliente(
         comprobante.clienteId,
@@ -690,21 +935,39 @@ export class EnvioDespachoService {
     return { shalomAutoTrackingActivo: empresa.shalomAutoTrackingActivo };
   }
 
-  async remove(comprobanteId: number, empresaId: number) {
+  async remove(comprobanteId: number, empresaId: number, user?: any) {
     await this.validateComprobante(comprobanteId, empresaId);
+    // Con "Datos de Shalom protegidos" no se elimina un envío que ya tiene
+    // guía: borrarlo y crearlo de nuevo sería cambiarle el N° de orden.
+    if (tieneDatosCourierProtegidos(user)) {
+      const envio = await this.prisma.envioDespacho.findUnique({
+        where: { comprobanteId },
+        select: { nroOrden: true, claveOrden: true, codigoGuia: true },
+      });
+      exigirPuedeCambiarGuia(user, envio);
+    }
     await this.prisma.envioDespacho.delete({ where: { comprobanteId } });
   }
 
   async listByEmpresa(
     empresaId: number,
-    params?: { estado?: string; page?: number; limit?: number },
+    params?: {
+      estado?: string;
+      page?: number;
+      limit?: number;
+      /** Asesor que solo ve lo suyo: se listan solo sus envíos. */
+      soloDeUsuarioId?: number;
+    },
   ) {
     const page = params?.page ?? 1;
     const limit = params?.limit ?? 50;
     const skip = (page - 1) * limit;
 
     const where: any = {
-      comprobante: { empresaId },
+      comprobante: {
+        empresaId,
+        ...(params?.soloDeUsuarioId ? comprobantesDelAsesor(params.soloDeUsuarioId) : {}),
+      },
       ...(params?.estado ? { estado: params.estado } : {}),
     };
 
@@ -751,6 +1014,8 @@ export class EnvioDespachoService {
       fechaEnvio?: string;
       page?: number;
       limit?: number;
+      /** Asesor que solo ve lo suyo: se listan solo sus envíos. */
+      soloDeUsuarioId?: number;
     },
   ) {
     const page = params?.page ?? 1;
@@ -786,7 +1051,10 @@ export class EnvioDespachoService {
     const [despachos, pedidos] = await Promise.all([
       this.prisma.envioDespacho.findMany({
         where: {
-          comprobante: { empresaId },
+          comprobante: {
+            empresaId,
+            ...(params?.soloDeUsuarioId ? comprobantesDelAsesor(params.soloDeUsuarioId) : {}),
+          },
           ...filtroDespacho,
         },
         orderBy: { creadoEn: 'desc' },
@@ -820,12 +1088,20 @@ export class EnvioDespachoService {
               },
             },
           },
+          // Fotos antes del despacho: la fila las marca con una cámara.
+          _count: {
+            select: {
+              evidencias: { where: { anuladaEn: null, etapa: 'DESPACHO' } },
+            },
+          },
         },
       }),
       this.prisma.pedidoTienda.findMany({
         where: {
           empresaId,
           tipoEntrega: 'ENVIO',
+          // Los pedidos de la tienda no son de ningún asesor.
+          ...(params?.soloDeUsuarioId ? { id: -1 } : {}),
           // Ya pasado a comprobante: el despacho es el de ese documento.
           comprobanteId: null,
           ...(fechaWhere ? { creadoEn: fechaWhere } : {}),
@@ -878,6 +1154,7 @@ export class EnvioDespachoService {
         id: d.id,
         comprobanteId: d.comprobanteId,
         comprobanteTipoDoc: d.comprobante.tipoDoc,
+        fotosDespacho: Number((d as any)._count?.evidencias ?? 0),
         referencia: `${d.comprobante.serie}-${String(d.comprobante.correlativo).padStart(8, '0')}`,
         notasIncluidas: ((d as any).notasExtra ?? []).map(
           (x: any) => `${x.comprobante.serie}-${String(x.comprobante.correlativo).padStart(8, '0')}`,
@@ -894,6 +1171,10 @@ export class EnvioDespachoService {
         courier: nombreDeOtraAgencia(d.transportista, (d as any).agenciaTransporte) ?? d.transportista ?? '—',
         tipoEnvio: d.tipoEnvio ?? '—',
         agenciaDestino: d.agenciaDestino ?? '—',
+        // Entrega a domicilio (el distrito va más abajo, con el reparto propio).
+        direccionDestino: d.direccionDestino ?? null,
+        provincia: d.provincia ?? null,
+        referenciaEnvio: d.referencia ?? null,
         celularDest: d.celularDest ?? '',
         nroPaquetes: d.nroPaquetes ?? 1,
         turnoEnvio: d.turnoEnvio ?? '—',
@@ -965,9 +1246,11 @@ export class EnvioDespachoService {
     repartidorNombre: string | null,
     /** Si viene, no se envía nada: se deja acá el mensaje que saldría (vista previa). */
     armado?: MensajeArmado[],
+    /** Vista previa para un usuario con "Datos de Shalom protegidos": sin la clave de retiro. */
+    sinClave = false,
   ): Promise<void> {
     const registro: RegistroAviso = { salio: false, intento: false, error: null, cliente: null, pedido: null };
-    await this.armarYEnviarAviso(comprobanteId, empresaId, estado, repartidorNombre, armado, registro);
+    await this.armarYEnviarAviso(comprobanteId, empresaId, estado, repartidorNombre, armado, registro, sinClave);
     if (!armado && registro.intento && !registro.salio) {
       await this.avisarAvisoNoSalio(empresaId, comprobanteId, estado, registro);
     }
@@ -1003,6 +1286,7 @@ export class EnvioDespachoService {
     repartidorNombre: string | null,
     armado: MensajeArmado[] | undefined,
     registro: RegistroAviso,
+    sinClave = false,
   ): Promise<void> {
     const [comprobante, empresa, config, envio] = await Promise.all([
       this.prisma.comprobante.findFirst({
@@ -1122,7 +1406,7 @@ export class EnvioDespachoService {
       // pagan. Apagada, {{clave}} queda vacío.
       .replace(
         /\{\{clave\}\}/g,
-        config?.claveEnAvisos === false ? '' : (envio?.claveEnvio ?? ''),
+        config?.claveEnAvisos === false || sinClave ? '' : (envio?.claveEnvio ?? ''),
       )
       .trim();
 
@@ -1138,6 +1422,7 @@ export class EnvioDespachoService {
     comprobanteId: number,
     empresaId: number,
     estado: string,
+    user?: any,
   ) {
     await this.validateComprobante(comprobanteId, empresaId);
     // En el panel "En destino" es el "ya llegó, puede recoger": mismo texto que
@@ -1158,6 +1443,7 @@ export class EnvioDespachoService {
         base,
         envio?.repartidor?.nombre ?? null,
         armado,
+        tieneDatosCourierProtegidos(user),
       );
       if (armado[0]) return armado[0];
     }
@@ -1211,25 +1497,63 @@ export class EnvioDespachoService {
     return { enviado: true };
   }
 
+  /**
+   * Deja el saldo de la venta en `saldo` registrando lo que se cobró.
+   *
+   * Antes solo escribía el saldo y el estado: la venta quedaba "pagada" o con
+   * menos deuda, pero el dinero no entraba a caja ni al historial de pagos. La
+   * diferencia entre el saldo anterior y el nuevo es un cobro, y se registra
+   * como tal, igual que `confirmarPago`.
+   *
+   * Subir el saldo no es un cobro: sería deshacer un pago, y eso se corrige en
+   * Gestión de pagos, donde queda el rastro.
+   */
   async actualizarSaldo(
     comprobanteId: number,
     empresaId: number,
     saldo: number,
+    usuarioId?: number,
   ): Promise<void> {
     const comprobante = await this.prisma.comprobante.findFirst({
       where: { id: comprobanteId, empresaId },
-      select: { id: true, mtoImpVenta: true },
+      select: {
+        id: true,
+        mtoImpVenta: true,
+        saldo: true,
+        estadoPago: true,
+        envioDespacho: { select: { formaPagoCobro: true } },
+      },
     });
     if (!comprobante) throw new NotFoundException('Comprobante no encontrado');
-    const nuevoSaldo = Math.max(
-      Math.min(saldo, Number(comprobante.mtoImpVenta)),
-      0,
+    if (!Number.isFinite(Number(saldo))) {
+      throw new BadRequestException('Indica el saldo que queda por cobrar.');
+    }
+    const total = this.round2(Number(comprobante.mtoImpVenta));
+    const nuevoSaldo = this.round2(Math.max(Math.min(Number(saldo) || 0, total), 0));
+    // Notas antiguas quedaron con saldo 0 sin estar cobradas: ahí lo que se
+    // debe es el total.
+    const saldoActual =
+      String(comprobante.estadoPago) === 'PENDIENTE_PAGO' && Number(comprobante.saldo ?? 0) <= 0
+        ? total
+        : this.round2(Number(comprobante.saldo ?? 0));
+    const cobrado = this.round2(saldoActual - nuevoSaldo);
+    if (cobrado < 0) {
+      throw new BadRequestException(
+        'El saldo no puede subir desde aquí. Para corregir un cobro usa Gestión de pagos.',
+      );
+    }
+    if (cobrado === 0) return;
+    const forma = comprobante.envioDespacho?.formaPagoCobro;
+    await this.pagos.registrarPago(
+      comprobanteId,
+      {
+        monto: cobrado,
+        medioPago: forma && forma !== 'NO_COBRAR' ? forma : 'EFECTIVO',
+        observacion: 'Cobro registrado desde despacho',
+      },
+      usuarioId,
+      empresaId,
     );
-    const estadoPago = nuevoSaldo <= 0 ? 'COMPLETADO' : 'PAGO_PARCIAL';
-    await this.prisma.comprobante.update({
-      where: { id: comprobanteId },
-      data: { saldo: nuevoSaldo, estadoPago },
-    });
   }
 
   async confirmarPago(comprobanteId: number, empresaId: number): Promise<void> {
@@ -1267,6 +1591,104 @@ export class EnvioDespachoService {
     }
   }
 
+  /**
+   * "Salí" / "entregué", lo marca el motorizado con su usuario, con las mismas
+   * transiciones que el panel (`errorDeTransicion`). Pasa por `update`, así
+   * que el historial, el aviso al cliente y la tienda salen igual.
+   */
+  async marcarComoRepartidor(
+    comprobanteId: number,
+    empresaId: number,
+    estado: string,
+    opciones: { usuarioId?: number; origen: string },
+  ): Promise<void> {
+    if (estado !== EstadoDespacho.EN_CAMINO && estado !== EstadoDespacho.ENTREGADO) {
+      throw new BadRequestException(
+        'Ese estado no lo marca el repartidor: solo "En camino" o "Entregado".',
+      );
+    }
+    const actual = await this.prisma.envioDespacho.findFirst({
+      where: { comprobanteId, comprobante: { empresaId } },
+      select: { estado: true },
+    });
+    if (!actual) {
+      throw new NotFoundException(
+        'No existe seguimiento de despacho para este comprobante.',
+      );
+    }
+    const error = errorDeTransicion(actual.estado, estado);
+    if (error) throw new BadRequestException(error);
+    // Solo el estado: `observaciones` es la referencia de la dirección, no una
+    // nota del historial, y mandarla la pisaría.
+    await this.update(
+      comprobanteId,
+      empresaId,
+      { estado: estado as never },
+      opciones.usuarioId,
+    );
+    this.logger.log(
+      `Despacho ${comprobanteId}: ${estado} marcado por el repartidor desde ${opciones.origen}.`,
+    );
+  }
+
+  /**
+   * El motorizado salió pero no pudo entregar.
+   *
+   * No hay un estado "no entregado" en el enum (lo leen la app y otros
+   * paneles): el despacho vuelve a CONFIRMADO con la marca `noEntregadoEn`, el
+   * motivo y un intento más. Al cliente NO se le avisa nada.
+   *
+   * El cambio va en una sola escritura condicionada a que siga EN_CAMINO: dos
+   * toques seguidos cuentan un intento, no dos.
+   */
+  async marcarNoEntregado(
+    comprobanteId: number,
+    empresaId: number,
+    d: { guardado: string; texto: string; usuarioId?: number; quien?: string | null },
+  ): Promise<void> {
+    const envio = await this.prisma.envioDespacho.findFirst({
+      where: { comprobanteId, comprobante: { empresaId } },
+      select: { id: true, estado: true, historial: true },
+    });
+    if (!envio) {
+      throw new NotFoundException(
+        'No existe seguimiento de despacho para este comprobante.',
+      );
+    }
+    const error = errorDeTransicion(envio.estado, 'NO_ENTREGADO');
+    if (error) throw new BadRequestException(error);
+
+    const quien = d.quien ?? (await this.resolveUsuarioNombre(d.usuarioId));
+    const { count } = await this.prisma.envioDespacho.updateMany({
+      where: { id: envio.id, estado: EstadoDespacho.EN_CAMINO as never },
+      data: {
+        estado: EstadoDespacho.CONFIRMADO as never,
+        noEntregadoEn: new Date(),
+        noEntregadoMotivo: d.guardado,
+        intentosEntrega: { increment: 1 },
+        historial: [
+          ...(Array.isArray(envio.historial) ? (envio.historial as any[]) : []),
+          {
+            estado: EstadoDespacho.CONFIRMADO,
+            fecha: new Date().toISOString(),
+            nota: `No entregado: ${d.texto}`,
+            ...(d.usuarioId && { usuarioId: d.usuarioId }),
+            ...(quien && { usuarioNombre: quien }),
+          },
+        ],
+      },
+    });
+    if (count === 0) {
+      throw new BadRequestException(
+        'El pedido ya no está en camino: alguien lo actualizó hace un momento. Vuelve a cargar tus entregas.',
+      );
+    }
+    await this.syncPedidoTiendaByComprobante(
+      comprobanteId,
+      EstadoDespacho.CONFIRMADO,
+    );
+  }
+
   private async resolveUsuarioNombre(
     usuarioId?: number,
   ): Promise<string | null> {
@@ -1287,6 +1709,106 @@ export class EnvioDespachoService {
       result.agenciaTransporte = normalizarAgenciaTransporte(result.agenciaTransporte);
     }
     return result;
+  }
+
+  /**
+   * Lo del destino que no sale tal cual del DTO (ver `direccion-domicilio.ts`):
+   *
+   *  - a domicilio, la dirección que el formulario dejó en `agenciaDestino`
+   *    también va a `direccionDestino`;
+   *  - provincia y departamento salen del ubigeo del distrito cuando el
+   *    formulario no los manda.
+   *
+   * `actual` es el despacho guardado, cuando es una edición.
+   */
+  private async camposDeDestino(
+    dto: CreateEnvioDespachoDto,
+    actual?: { tipoEnvio?: string | null } | null,
+  ) {
+    const campos: Record<string, string> = {};
+    const direccion = direccionDestinoDomicilio(dto, actual);
+    if (direccion !== undefined) campos.direccionDestino = direccion;
+
+    const codigo = String(dto.distritoUbigeo ?? '').trim();
+    // Vacío cuenta como "no lo mandaron": el formulario envía '' si no se tocó.
+    const faltaProvincia = !String(dto.provincia ?? '').trim();
+    const faltaDepartamento = !String(dto.departamento ?? '').trim();
+    if (/^\d{6}$/.test(codigo) && (faltaProvincia || faltaDepartamento)) {
+      const ubigeo = await this.prisma.ubigeo
+        .findUnique({ where: { codigo }, select: { provincia: true, departamento: true } })
+        .catch(() => null);
+      if (ubigeo) {
+        // El catálogo trae nombres con espacios sobrantes ("Lima ").
+        if (faltaProvincia) campos.provincia = String(ubigeo.provincia ?? '').trim();
+        if (faltaDepartamento) campos.departamento = String(ubigeo.departamento ?? '').trim();
+      }
+    }
+    return campos;
+  }
+
+  /**
+   * La dirección de una entrega a domicilio queda también en la ficha del
+   * cliente, para que el próximo envío no la vuelva a pedir. Solo completa lo
+   * que la ficha no tiene; con "actualizar ficha" la reemplaza. Las reglas
+   * (y por qué CLIENTES VARIOS queda fuera) están en `direccionParaFichaCliente`.
+   */
+  private async ligarDireccionAlCliente(
+    clienteId: number | null | undefined,
+    empresaId: number,
+    envio: Parameters<typeof direccionParaFichaCliente>[1],
+    sobrescribir: boolean,
+  ) {
+    if (!clienteId || envio.tipoEnvio !== 'DOMICILIO') return;
+    try {
+      const cliente = await this.prisma.cliente.findFirst({
+        where: { id: clienteId, empresaId },
+        select: {
+          id: true, nombre: true, nroDoc: true, direccion: true, distrito: true,
+          provincia: true, departamento: true, ubigeo: true, referencia: true,
+        },
+      });
+      const cambios = direccionParaFichaCliente(cliente, envio, { sobrescribir });
+      if (!cliente || !Object.keys(cambios).length) return;
+      await this.prisma.cliente.update({ where: { id: cliente.id }, data: cambios });
+    } catch (e: any) {
+      // La ficha es una comodidad: no debe tumbar el guardado del envío.
+      this.logger.warn(`No se pudo guardar la dirección en el cliente ${clienteId}: ${e?.message}`);
+    }
+  }
+
+  /**
+   * Dirección para precargar una entrega a domicilio de este cliente: la de
+   * su último envío a domicilio no anulado y, si nunca tuvo, la de su ficha.
+   */
+  async ultimaDireccionCliente(clienteId: number, empresaId: number) {
+    const cliente = await this.prisma.cliente.findFirst({
+      where: { id: clienteId, empresaId },
+      select: {
+        nombre: true, telefono: true, direccion: true, distrito: true,
+        provincia: true, departamento: true, ubigeo: true, referencia: true,
+      },
+    });
+    if (!cliente) throw new NotFoundException('Cliente no encontrado.');
+    const envios = await this.prisma.envioDespacho.findMany({
+      where: {
+        tipoEnvio: 'DOMICILIO',
+        comprobante: {
+          empresaId,
+          clienteId,
+          estadoEnvioSunat: { not: 'ANULADO' as any },
+          NOT: { estadoPago: 'ANULADO' as any },
+        },
+      },
+      orderBy: { id: 'desc' },
+      // Unos pocos: el más nuevo puede estar guardado a medias, sin dirección.
+      take: 5,
+      select: {
+        tipoEnvio: true, direccionDestino: true, agenciaDestino: true, distrito: true,
+        distritoUbigeo: true, provincia: true, departamento: true, referencia: true,
+        coordenadas: true, celularDest: true, nombreDestinatario: true,
+      },
+    });
+    return elegirUltimaDireccion(cliente, envios);
   }
 
   /**
@@ -2046,13 +2568,17 @@ export class EnvioDespachoService {
     return [...porFecha.values()].sort((a, b) => a.fecha.localeCompare(b.fecha));
   }
 
-  async exportarReparto(empresaId: number, q: ExportarRepartoQueryDto) {
+  async exportarReparto(empresaId: number, q: ExportarRepartoQueryDto, user?: any) {
     const modo = this.modoReporte(q.courier);
     const { items, fecha, fechaFin } = await this.despachosParaReporte(
       empresaId,
       q,
     );
     const filas = items.map((e) => this.filaReparto(e));
+    // "Datos de Shalom protegidos": la columna CLAVE sale vacía.
+    if (tieneDatosCourierProtegidos(user)) {
+      for (const f of filas) f.envio.CLAVE = '';
+    }
     const resumen = await this.resumenReparto(empresaId, q);
 
     const wb = XLSX.utils.book_new();

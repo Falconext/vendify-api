@@ -426,6 +426,10 @@ export class AuthService {
         soloNotasPedido: true,
         inventarioSoloLectura: true,
         bloquearEstadoDespacho: true,
+        datosCourierProtegidos: true,
+        jefeReparto: true,
+        repartidorId: true,
+        repartidor: { select: { id: true, nombre: true } },
         sedesAsignadas: {
           select: {
             puedeVender: true,
@@ -503,6 +507,7 @@ export class AuthService {
             usuarioPrincipalId: true,
             mostrarUsuarioPdf: true,
             preciosSinIgv: true,
+            nroOperacionUnico: true,
             formatoImpresionDefault: true,
             imprimirAutomatico: true,
             permitirFechaAnteriorEnSerie: true,
@@ -746,6 +751,7 @@ export class AuthService {
             usuarioPrincipalId: true,
             mostrarUsuarioPdf: true,
             preciosSinIgv: true,
+            nroOperacionUnico: true,
             formatoImpresionDefault: true,
             imprimirAutomatico: true,
             permitirFechaAnteriorEnSerie: true,

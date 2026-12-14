@@ -15,9 +15,10 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { User } from '../common/decorators/user.decorator';
 import { PrismaService } from '../prisma/prisma.service';
+import { ComprobantePropioGuard } from '../common/guards/comprobante-propio.guard';
 
 @Controller('whatsapp')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, ComprobantePropioGuard)
 export class WhatsAppController {
   constructor(
     private readonly whatsappService: WhatsAppService,

@@ -21,8 +21,9 @@ import { CrearPagoDto } from './dto/crear-pago.dto';
 import { exigirNroOperacionEnCobros } from '../common/utils/restricciones-asesor';
 import { User } from '../common/decorators/user.decorator';
 import { imageUploadOptions } from '../common/utils/multer.config';
+import { ComprobantePropioGuard } from '../common/guards/comprobante-propio.guard';
 
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, ComprobantePropioGuard)
 @Controller('pago')
 export class PagoController {
   constructor(private readonly service: PagoService) {}

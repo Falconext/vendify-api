@@ -10,19 +10,24 @@ import {
   Post,
   Query,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import { Response } from 'express';
 import { OlvaService } from './olva.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { User } from '../common/decorators/user.decorator';
+import { OcultarClaveRetiroInterceptor } from '../envio-despacho/ocultar-clave-retiro.interceptor';
 import {
   ConfigOlvaDto,
   CotizarOlvaDto,
   CrearGuiaOlvaDto,
   TrackOlvaDto,
 } from './dto/olva.dto';
+import { ComprobantePropioGuard } from '../common/guards/comprobante-propio.guard';
 
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ComprobantePropioGuard)
+// "Datos de Shalom protegidos": ese usuario tampoco recibe la clave (PIN) de Olva.
+@UseInterceptors(OcultarClaveRetiroInterceptor)
 @Controller('olva')
 export class OlvaController {
   constructor(private readonly service: OlvaService) {}
@@ -130,6 +135,7 @@ export class OlvaController {
       comprobanteId,
       user.empresaId,
       dto,
+      { user },
     );
   }
 

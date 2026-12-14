@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -16,7 +17,16 @@ import { EstadoDespacho } from './dto/envio-despacho.dto';
 import {
   RegistrarEvidenciaDto,
   EntregasSinEvidenciaQueryDto,
+  CompartirEvidenciasDto,
 } from './dto/evidencia-entrega.dto';
+import { WhatsAppService } from '../whatsapp/whatsapp.service';
+import {
+  ETAPA_DESPACHO,
+  ETAPA_ENTREGA,
+  EtapaEvidencia,
+  etapaDeEvidencia,
+  mensajeFotosDespacho,
+} from './mensaje-fotos-despacho';
 
 /**
  * D3 — la prueba de que el pedido llegó.
@@ -27,7 +37,10 @@ import {
  * mensaje, y la IA puede mandarla sin que nadie busque nada.
  */
 
-/** Hasta cuántas fotos por entrega. Más de esto es acumular, no probar. */
+/**
+ * Hasta cuántas fotos por entrega y POR ETAPA: las del paquete antes de salir
+ * no le quitan lugar a la prueba de entrega. Más de esto es acumular, no probar.
+ */
 const MAX_POR_ENTREGA = 6;
 /** Fotos de celular moderno: 5 MB se queda corto y la subida falla sin más. */
 export const MAX_BYTES_EVIDENCIA = 12 * 1024 * 1024;
@@ -41,6 +54,15 @@ export interface UsuarioQueRegistra {
   rol?: string;
 }
 
+/** Lo que recibe el panel al compartir: con `enviado: false` abre wa.me. */
+export interface ResultadoCompartirFotos {
+  enviado: boolean;
+  medio: 'IMAGEN' | 'TEXTO';
+  /** Fotos que le llegaron al cliente. */
+  fotos: number;
+  motivo?: string;
+}
+
 @Injectable()
 export class EvidenciaEntregaService {
   private readonly logger = new Logger(EvidenciaEntregaService.name);
@@ -49,6 +71,8 @@ export class EvidenciaEntregaService {
     private prisma: PrismaService,
     private s3: S3Service,
     private despachos: EnvioDespachoService,
+    // Solo para compartir las fotos con el cliente; subirlas no lo necesita.
+    @Optional() private whatsapp?: WhatsAppService,
   ) {}
 
   /**
@@ -74,12 +98,15 @@ export class EvidenciaEntregaService {
     }
 
     const despacho = await this.despachoDeEmpresa(comprobanteId, empresaId);
+    const etapa = etapaDeEvidencia(dto.etapa);
     const yaTiene = await this.prisma.evidenciaEntrega.count({
-      where: { despachoId: despacho.id, anuladaEn: null },
+      where: { despachoId: despacho.id, anuladaEn: null, etapa },
     });
     if (yaTiene + archivos.length > MAX_POR_ENTREGA) {
       throw new BadRequestException(
-        `Esta entrega ya tiene ${yaTiene} evidencia(s); el máximo es ${MAX_POR_ENTREGA}.`,
+        etapa === ETAPA_DESPACHO
+          ? `Este envío ya tiene ${yaTiene} foto(s) antes del despacho; el máximo es ${MAX_POR_ENTREGA}.`
+          : `Esta entrega ya tiene ${yaTiene} evidencia(s); el máximo es ${MAX_POR_ENTREGA}.`,
       );
     }
 
@@ -120,6 +147,7 @@ export class EvidenciaEntregaService {
           empresaId,
           url,
           tipo: (dto.tipo as never) ?? undefined,
+          etapa,
           nota: dto.nota?.trim() || null,
           usuarioId: usuario.id ?? null,
           usuarioNombre: quien,
@@ -134,8 +162,13 @@ export class EvidenciaEntregaService {
     // Marcar entregado es opcional y explícito: subir la foto y dar por
     // entregado el pedido no son lo mismo (se puede estar documentando un
     // intento fallido o una entrega parcial).
+    // La foto del paquete antes de salir NUNCA lo marca: todavía no salió.
     let despachoActualizado: unknown = null;
-    if (dto.marcarEntregado && despacho.estado !== EstadoDespacho.ENTREGADO) {
+    if (
+      etapa === ETAPA_ENTREGA &&
+      dto.marcarEntregado &&
+      despacho.estado !== EstadoDespacho.ENTREGADO
+    ) {
       // Se delega en update() para que el cambio de estado pase por el mismo
       // camino de siempre: historial, aviso por WhatsApp al cliente y
       // sincronización del pedido de la tienda.
@@ -158,22 +191,176 @@ export class EvidenciaEntregaService {
     };
   }
 
-  /** Las evidencias vigentes de una entrega, de la más antigua a la más nueva. */
-  async listar(comprobanteId: number, empresaId: number) {
+  /**
+   * Las evidencias vigentes de una entrega, de la más antigua a la más nueva.
+   * Sin `etapa` van todas (antes del despacho y de entrega), cada una con la suya.
+   */
+  async listar(
+    comprobanteId: number,
+    empresaId: number,
+    etapa?: EtapaEvidencia,
+  ) {
     const despacho = await this.despachoDeEmpresa(comprobanteId, empresaId);
     return this.prisma.evidenciaEntrega.findMany({
-      where: { despachoId: despacho.id, anuladaEn: null },
+      where: {
+        despachoId: despacho.id,
+        anuladaEn: null,
+        ...(etapa ? { etapa } : {}),
+      },
       orderBy: { tomadaEn: 'asc' },
       select: {
         id: true,
         url: true,
         tipo: true,
+        etapa: true,
         nota: true,
         tomadaEn: true,
         usuarioNombre: true,
         repartidorId: true,
       },
     });
+  }
+
+  /**
+   * "Así sale tu pedido": le manda al cliente las fotos del paquete antes de
+   * despacharlo, por el mismo WhatsApp de los avisos de despacho.
+   *
+   * Va un solo mensaje con los enlaces de las fotos. Nunca revienta por el
+   * envío: con `enviado: false` el panel abre wa.me con el mismo mensaje.
+   */
+  async compartirConCliente(
+    comprobanteId: number,
+    empresaId: number,
+    dto: CompartirEvidenciasDto,
+    usuario: UsuarioQueRegistra,
+  ): Promise<ResultadoCompartirFotos> {
+    const despacho = await this.prisma.envioDespacho.findFirst({
+      where: { comprobanteId, comprobante: { empresaId } },
+      select: {
+        id: true,
+        estado: true,
+        historial: true,
+        celularDest: true,
+        nombreDestinatario: true,
+        transportista: true,
+        agenciaTransporte: true,
+        comprobante: {
+          select: {
+            serie: true,
+            correlativo: true,
+            cliente: { select: { nombre: true, telefono: true } },
+          },
+        },
+      },
+    });
+    if (!despacho) {
+      throw new NotFoundException(
+        'No existe seguimiento de despacho para este comprobante.',
+      );
+    }
+    const noSalio = (motivo: string): ResultadoCompartirFotos => ({
+      enviado: false,
+      medio: 'TEXTO',
+      fotos: 0,
+      motivo,
+    });
+
+    const fotos = await this.prisma.evidenciaEntrega.findMany({
+      where: { despachoId: despacho.id, anuladaEn: null, etapa: ETAPA_DESPACHO },
+      orderBy: { tomadaEn: 'asc' },
+      take: MAX_POR_ENTREGA,
+      select: { url: true },
+    });
+    const urls = fotos.map((f) => f.url).filter(Boolean);
+    if (!urls.length) {
+      return noSalio('Este envío todavía no tiene fotos antes del despacho.');
+    }
+    const telefono =
+      String(dto.telefono ?? '').trim() ||
+      String(despacho.celularDest ?? '').trim() ||
+      String(despacho.comprobante?.cliente?.telefono ?? '').trim();
+    if (telefono.replace(/\D/g, '').length < 9) {
+      return noSalio('El envío no tiene el celular del cliente.');
+    }
+    if (!this.whatsapp) {
+      return noSalio('El WhatsApp no está disponible.');
+    }
+
+    const c = despacho.comprobante;
+    const datos = {
+      documento: `${c.serie}-${String(c.correlativo).padStart(8, '0')}`,
+      cliente: despacho.nombreDestinatario || c.cliente?.nombre,
+      transportista: despacho.transportista,
+      agenciaTransporte: despacho.agenciaTransporte,
+      urls,
+    };
+    const conEnlaces = mensajeFotosDespacho(datos, true);
+
+    // El WhatsApp del sistema solo manda texto: va un mensaje con los enlaces
+    // de las fotos.
+    const medio: 'IMAGEN' | 'TEXTO' = 'TEXTO';
+    const llegaron = urls.length;
+    try {
+      const r = await this.whatsapp.enviarTexto(telefono, conEnlaces);
+      if (!r.success) {
+        return noSalio(r.error || 'No se pudo enviar el WhatsApp.');
+      }
+    } catch (e) {
+      this.logger.warn(
+        `Fotos del despacho ${despacho.id} no enviadas: ${e instanceof Error ? e.message : String(e)}`,
+      );
+      return noSalio('No se pudo enviar el WhatsApp.');
+    }
+
+    await this.anotarCompartido(despacho, comprobanteId, empresaId, telefono, {
+      texto: conEnlaces,
+      fotos: llegaron,
+      usuario,
+    });
+    return { enviado: true, medio, fotos: llegaron };
+  }
+
+  /**
+   * Deja constancia de que se le mandaron las fotos: una línea en el
+   * historial del despacho (quién y cuándo) y el mensaje en el chat del bot.
+   * No falla: las fotos ya le llegaron al cliente.
+   */
+  private async anotarCompartido(
+    despacho: { id: number; estado: unknown; historial: unknown },
+    comprobanteId: number,
+    empresaId: number,
+    telefono: string,
+    d: { texto: string; fotos: number; usuario: UsuarioQueRegistra },
+  ): Promise<void> {
+    try {
+      const quien = etiquetaDeUsuario(
+        d.usuario.nombre ??
+          (await nombreDeUsuario(this.prisma, d.usuario.id)),
+        d.usuario.id,
+      );
+      await this.prisma.envioDespacho.update({
+        where: { id: despacho.id },
+        data: {
+          historial: [
+            ...(Array.isArray(despacho.historial)
+              ? (despacho.historial as any[])
+              : []),
+            {
+              // Mismo estado: es una nota, no un cambio de estado.
+              estado: despacho.estado,
+              fecha: new Date().toISOString(),
+              nota: `Se enviaron al cliente ${d.fotos} foto(s) del pedido antes del despacho (${telefono.replace(/\D/g, '').slice(-9)}).`,
+              ...(d.usuario.id && { usuarioId: d.usuario.id }),
+              usuarioNombre: quien,
+            },
+          ],
+        },
+      });
+    } catch (e) {
+      this.logger.warn(
+        `No se pudo anotar el envío de fotos del despacho ${despacho.id}: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
   }
 
   /**
@@ -230,7 +417,9 @@ export class EvidenciaEntregaService {
       where: {
         comprobante: { empresaId },
         estado: EstadoDespacho.ENTREGADO as never,
-        evidencias: { none: { anuladaEn: null } },
+        // Solo cuenta la prueba de entrega: la foto del paquete antes de salir
+        // no demuestra que llegó.
+        evidencias: { none: { anuladaEn: null, etapa: ETAPA_ENTREGA } },
         ...(rango ? { OR: [{ entregadoEn: rango }, { creadoEn: rango }] } : {}),
       },
       orderBy: [{ entregadoEn: 'desc' }, { creadoEn: 'desc' }],

@@ -18,6 +18,29 @@ export interface PagoAnterior {
   medioPago: string;
   fecha: Date;
   usuarioId?: number | null;
+  /** Lo que se registró con el cobro y la edición no vuelve a mandar. */
+  comprobanteUrl?: string | null;
+  referencia?: string | null;
+  cuentaBancariaId?: number | null;
+  observacion?: string | null;
+  dirigidoA?: string | null;
+  vendedorId?: number | null;
+  vendedorNombre?: string | null;
+}
+
+/**
+ * Datos del cobro original que acompañan a la línea recreada: el voucher que
+ * se subió, su N° de operación, la cuenta donde entró y a quién fue dirigido.
+ * La pantalla de edición no los conoce, así que antes se perdían al editar.
+ */
+export interface DatosDelCobroOriginal {
+  comprobanteUrl?: string | null;
+  referencia?: string | null;
+  cuentaBancariaId?: number | null;
+  observacion?: string | null;
+  dirigidoA?: string | null;
+  vendedorId?: number | null;
+  vendedorNombre?: string | null;
 }
 
 export interface LineaPagoEdicion {
@@ -32,7 +55,19 @@ export type LineaFechada<T extends LineaPagoEdicion> = T & {
   usuarioId: number | null;
   /** true si es plata que ya estaba registrada antes de la edición. */
   heredado: boolean;
+  /** Voucher y demás datos del cobro que esta línea conserva, si los había. */
+  original?: DatosDelCobroOriginal;
 };
+
+const datosDelCobro = (p: PagoAnterior): DatosDelCobroOriginal => ({
+  comprobanteUrl: p.comprobanteUrl ?? null,
+  referencia: p.referencia ?? null,
+  cuentaBancariaId: p.cuentaBancariaId ?? null,
+  observacion: p.observacion ?? null,
+  dirigidoA: p.dirigidoA ?? null,
+  vendedorId: p.vendedorId ?? null,
+  vendedorNombre: p.vendedorNombre ?? null,
+});
 
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100 + Number.EPSILON) / 100;
 const medio = (m?: string | null) =>
@@ -45,7 +80,15 @@ export function fecharPagosEdicion<T extends LineaPagoEdicion>(
   lineas: T[],
   fechaNueva: Date,
 ): LineaFechada<T>[] {
-  const bolsas = new Map<string, { monto: number; fecha: Date; usuarioId: number | null }[]>();
+  type Previo = {
+    monto: number;
+    fecha: Date;
+    usuarioId: number | null;
+    original: DatosDelCobroOriginal;
+    /** Algo de este cobro quedó en una línea nueva. */
+    usado: boolean;
+  };
+  const bolsas = new Map<string, Previo[]>();
   for (const p of [...anteriores].sort(
     (a, b) => new Date(a.fecha).getTime() - new Date(b.fecha).getTime(),
   )) {
@@ -53,7 +96,13 @@ export function fecharPagosEdicion<T extends LineaPagoEdicion>(
     if (monto <= 0) continue;
     const k = medio(p.medioPago);
     if (!bolsas.has(k)) bolsas.set(k, []);
-    bolsas.get(k)!.push({ monto, fecha: new Date(p.fecha), usuarioId: p.usuarioId ?? null });
+    bolsas.get(k)!.push({
+      monto,
+      fecha: new Date(p.fecha),
+      usuarioId: p.usuarioId ?? null,
+      original: datosDelCobro(p),
+      usado: false,
+    });
   }
 
   const out: LineaFechada<T>[] = [];
@@ -66,11 +115,35 @@ export function fecharPagosEdicion<T extends LineaPagoEdicion>(
       const toma = r2(Math.min(resta, previo.monto));
       previo.monto = r2(previo.monto - toma);
       resta = r2(resta - toma);
-      out.push({ ...linea, amount: toma, fecha: previo.fecha, usuarioId: previo.usuarioId, heredado: true });
+      previo.usado = true;
+      out.push({
+        ...linea,
+        amount: toma,
+        fecha: previo.fecha,
+        usuarioId: previo.usuarioId,
+        heredado: true,
+        original: previo.original,
+      });
     }
     if (resta > 0) {
       out.push({ ...linea, amount: resta, fecha: fechaNueva, usuarioId: null, heredado: false });
     }
+  }
+
+  // Cobro cuyo medio cambió en la edición (era Yape, ahora Plin): ninguna línea
+  // lo consumió, pero su voucher sigue siendo la prueba de ese dinero. Pasa a
+  // la primera línea nueva que no heredó ninguno, en vez de perderse.
+  const huerfanos = [...bolsas.values()]
+    .flat()
+    .filter((p) => !p.usado && p.original.comprobanteUrl)
+    .sort((a, b) => a.fecha.getTime() - b.fecha.getTime());
+  for (const previo of huerfanos) {
+    const libre = out.find((l) => !l.original?.comprobanteUrl);
+    if (!libre) break;
+    libre.original = {
+      ...(libre.original ?? {}),
+      comprobanteUrl: previo.original.comprobanteUrl,
+    };
   }
   return out;
 }

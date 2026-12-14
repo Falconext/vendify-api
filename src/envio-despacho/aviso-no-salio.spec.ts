@@ -41,7 +41,7 @@ function armar(opts: {
   };
   const notificarAdminsEmpresa = jest.fn().mockResolvedValue(undefined);
   const moduleRef = { get: jest.fn((t: unknown) => (t === NotificacionesService ? { notificarAdminsEmpresa } : {})) };
-  const svc: any = new EnvioDespachoService(prisma as never, {} as never, whatsapp as never, moduleRef as never);
+  const svc: any = new EnvioDespachoService(prisma as never, {} as never, whatsapp as never, {} as never, moduleRef as never);
   const avisar = (estado: EstadoDespacho) => svc.notificarCambioEstado(10, 7, estado, null);
   return { avisar, whatsapp, notificarAdminsEmpresa };
 }

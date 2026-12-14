@@ -84,8 +84,10 @@ describe('enlace de datos de envío del cliente', () => {
         direccionDestino: 'Av. Sol 123',
         agenciaDestino: 'Av. Sol 123 - Wanchaq',
         distrito: 'Wanchaq',
-        observaciones: 'portón azul',
+        referencia: 'portón azul',
       });
+      // La referencia ya no pisa las indicaciones del negocio.
+      expect(r.observaciones).toBeUndefined();
       expect(r.dniDestinatario).toBeUndefined();
       expect(r.transportista).toBeUndefined();
     });

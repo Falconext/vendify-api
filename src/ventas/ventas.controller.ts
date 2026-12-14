@@ -1,11 +1,14 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query, UseGuards, UseInterceptors } from '@nestjs/common';
 import { VentasService } from './ventas.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { User } from '../common/decorators/user.decorator';
+import { OcultarClaveRetiroInterceptor } from '../envio-despacho/ocultar-clave-retiro.interceptor';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
+// "Datos de Shalom protegidos": el panel le llega sin la clave de retiro.
+@UseInterceptors(OcultarClaveRetiroInterceptor)
 @Controller('ventas')
 export class VentasController {
   constructor(private readonly service: VentasService) {}

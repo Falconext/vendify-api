@@ -319,6 +319,12 @@ export class VentasService {
               tipoEnvio: true,
               agenciaDestino: true,
               claveEnvio: true,
+              // Entrega a domicilio: la celda de destino muestra dirección,
+              // distrito/provincia y referencia.
+              direccionDestino: true,
+              distrito: true,
+              provincia: true,
+              referencia: true,
               celularDest: true,
               nroPaquetes: true,
               turnoEnvio: true,
@@ -333,6 +339,13 @@ export class VentasService {
               claveOrden: true,
               repartidorId: true,
               repartidor: { select: { nombre: true, color: true } },
+              // Cuántas fotos antes del despacho tiene: la fila lo marca con
+              // una cámara. Es un conteo en la misma consulta, no una por fila.
+              _count: {
+                select: {
+                  evidencias: { where: { anuladaEn: null, etapa: 'DESPACHO' } },
+                },
+              },
             } as const;
     const { empresaId, fecha, sedeId, usuarioId, limite } = params;
 
@@ -583,6 +596,7 @@ export class VentasService {
           : 'NO_APLICA',
         // Va en el paquete de otra nota: su envío se edita desde esa nota.
         despachoEnComprobanteId: (c.envioDespacho as any)?.comprobanteId ?? null,
+        fotosDespacho: Number((c.envioDespacho as any)?._count?.evidencias ?? 0),
         envioAgrupadoEn: (c.envioDespacho as any)?.agrupadoEn ?? null,
         repartidorId: c.envioDespacho?.repartidorId ?? null,
         repartidor: c.envioDespacho?.repartidor?.nombre ?? 'No aplica',
@@ -591,6 +605,11 @@ export class VentasService {
         tipoEnvio: c.envioDespacho?.tipoEnvio ?? '—',
         agenciaDestino: c.envioDespacho?.agenciaDestino ?? '—',
         claveEnvio: c.envioDespacho?.claveEnvio ?? null,
+        // Entrega a domicilio: dirección, distrito/provincia y referencia.
+        direccionDestino: c.envioDespacho?.direccionDestino ?? null,
+        distrito: c.envioDespacho?.distrito ?? null,
+        provincia: c.envioDespacho?.provincia ?? null,
+        referenciaEnvio: c.envioDespacho?.referencia ?? null,
         celularDest: c.envioDespacho?.celularDest ?? '—',
         nroPaquetes: c.envioDespacho?.nroPaquetes ?? null,
         turnoEnvio: c.envioDespacho?.turnoEnvio ?? '—',

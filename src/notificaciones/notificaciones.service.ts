@@ -243,4 +243,39 @@ export class NotificacionesService {
       this.gateway.enviarNotificacionAUsuario(admin.id, notif);
     }
   }
+
+  /**
+   * Reparto propio: avisa a los jefes de reparto activos de la empresa; si no
+   * hay ninguno nombrado, a sus administradores (alguien tiene que enterarse).
+   */
+  async notificarJefesReparto(params: {
+    empresaId: number;
+    tipo: 'INFO' | 'WARNING' | 'CRITICAL';
+    titulo: string;
+    mensaje: string;
+    metaData?: Record<string, any>;
+  }) {
+    const { empresaId, tipo, titulo, mensaje, metaData } = params;
+    const jefes = await this.prisma.usuario.findMany({
+      where: { empresaId, jefeReparto: true, estado: 'ACTIVO' },
+      select: { id: true },
+    });
+    if (!jefes.length) {
+      return this.notificarAdminsEmpresa({ empresaId, tipo, titulo, mensaje, metaData });
+    }
+    for (const jefe of jefes) {
+      const notif = await this.prisma.notificacion.create({
+        data: {
+          usuarioId: jefe.id,
+          empresaId,
+          tipo,
+          titulo,
+          mensaje,
+          leida: false,
+          metaData: (metaData as Prisma.InputJsonValue) ?? undefined,
+        },
+      });
+      this.gateway.enviarNotificacionAUsuario(jefe.id, notif);
+    }
+  }
 }

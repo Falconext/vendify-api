@@ -322,7 +322,11 @@ describe('el hueco: entregas sin ninguna prueba', () => {
     const filtro = prisma.envioDespacho.findMany.mock.calls[0][0].where;
     expect(filtro.estado).toBe('ENTREGADO');
     // "none con anuladaEn null": una evidencia anulada no tapa el hueco.
-    expect(filtro.evidencias).toEqual({ none: { anuladaEn: null } });
+    // Y solo cuenta la prueba de ENTREGA: la foto del paquete antes de salir
+    // no demuestra que llegó.
+    expect(filtro.evidencias).toEqual({
+      none: { anuladaEn: null, etapa: 'ENTREGA' },
+    });
 
     expect(r.total).toBe(2);
     expect(r.montoEnRiesgo).toBe(200);

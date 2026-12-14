@@ -206,6 +206,10 @@ export class UpdateEmpresaDto {
   @IsOptional()
   @IsBoolean()
   creditoNotasSinVencimiento?: boolean;
+  /** Un N° de operación no se acepta en dos pagos de ventas distintas. */
+  @IsOptional()
+  @IsBoolean()
+  nroOperacionUnico?: boolean;
 
   /** Formato preseleccionado al imprimir: TICKET | A4 | A5. */
   @IsOptional()

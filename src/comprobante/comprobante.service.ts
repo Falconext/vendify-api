@@ -9,6 +9,9 @@ import {
   ESTADOS_RESERVA_ACTIVA,
 } from '../common/utils/stock-disponible-sede';
 import { mensajeSedeDistinta } from '../tienda/stock-tienda';
+import { ventasDelUsuario } from '../common/utils/alcance-lectura';
+import { conCandadoDeConversion, idsDeOrigen } from './candado-conversion';
+import { exigirOperacionLibre, operacionesDelDetalle } from '../pago/nro-operacion-unico';
 import { lineasPagoMixto } from '../common/utils/pago-mixto';
 import { stockEnEdicion } from './stock-edicion-informal';
 import {
@@ -16,7 +19,15 @@ import {
   fecharPagosEdicion,
   type PagoAnterior,
 } from './pagos-edicion';
-import { cobradoEnOrigenOT, descontarDeLineas } from './cobrado-en-origen';
+import {
+  cobradoEnOrigenOT,
+  descontarDeLineas,
+  ORIGENES_DE_NOTA_DE_VENTA,
+} from './cobrado-en-origen';
+import {
+  mudarDespachoDelPedido,
+  vendedorHeredadoDelPedido,
+} from './pedido-a-nota-venta';
 import {
   MEDIOS_CON_CUENTA,
   MEDIOS_CORREGIBLES,
@@ -68,6 +79,9 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { KardexService } from '../kardex/kardex.service';
 import { InventarioNotificacionesService } from '../notificaciones/inventario-notificaciones.service';
+import { NotificacionesService } from '../notificaciones/notificaciones.service';
+import { ModuleRef } from '@nestjs/core';
+import { avisoExcedenteDeAdelanto, excedenteDeAdelanto } from './excedente-adelanto';
 import { S3Service } from '../s3/s3.service';
 import {
   PdfGeneratorService,
@@ -122,6 +136,9 @@ const CAMPOS_DESPACHO_LISTA = {
   tipoEnvio: true,
   agenciaDestino: true,
   direccionDestino: true,
+  distrito: true,
+  provincia: true,
+  referencia: true,
   celularDest: true,
   nroPaquetes: true,
   turnoEnvio: true,
@@ -214,6 +231,8 @@ export class ComprobanteService {
     @Inject(forwardRef(() => EnviarSunatService))
     private readonly enviarSunatService: EnviarSunatService,
     @Optional() private readonly comisionesService: ComisionesService,
+    // Solo para avisos al administrador (sobrante de adelanto); las specs no lo pasan.
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
 
   private normalizarMedioPago(value?: string) {
@@ -365,18 +384,29 @@ export class ComprobanteService {
       ? fecharPagosEdicion(params.pagosAnteriores, nuevas, fechaNueva)
       : nuevas.map((line: any) => ({ ...line, fecha: fechaNueva, usuarioId: null }));
 
+    // Al editar, la línea que viene de un cobro anterior conserva lo que ese
+    // cobro tenía (ver pagos-edicion.ts). Lo que la pantalla sí manda —un N° de
+    // operación o una cuenta corregidos— manda sobre lo guardado.
     await this.prisma.pago.createMany({
-      data: filas.map((line: any) => ({
-        comprobanteId: params.comprobanteId,
-        empresaId: params.empresaId,
-        usuarioId: line.usuarioId ?? params.usuarioId ?? null,
-        fecha: line.fecha,
-        monto: line.amount,
-        medioPago: line.method,
-        observacion: `Pago registrado al emitir ${params.documento}`,
-        referencia: line.referencia || params.documento,
-        cuentaBancariaId: line.cuentaBancariaId,
-      })),
+      data: filas.map((line: any) => {
+        const original = line.original ?? {};
+        return {
+          comprobanteId: params.comprobanteId,
+          empresaId: params.empresaId,
+          usuarioId: line.usuarioId ?? params.usuarioId ?? null,
+          fecha: line.fecha,
+          monto: line.amount,
+          medioPago: line.method,
+          observacion:
+            original.observacion || `Pago registrado al emitir ${params.documento}`,
+          referencia: line.referencia || original.referencia || params.documento,
+          cuentaBancariaId: line.cuentaBancariaId ?? original.cuentaBancariaId ?? undefined,
+          comprobanteUrl: original.comprobanteUrl ?? undefined,
+          dirigidoA: original.dirigidoA ?? undefined,
+          vendedorId: original.vendedorId ?? undefined,
+          vendedorNombre: original.vendedorNombre ?? undefined,
+        };
+      }),
     });
   }
 
@@ -510,7 +540,7 @@ export class ComprobanteService {
       const where: any = {
         empresaId,
         ...sedeFilter,
-        ...(usuarioId ? { usuarioId } : {}),
+        ...ventasDelUsuario(usuarioId),
         tipoDoc: { in: tipoDoc ? [tipoDoc] : tiposPermitidos },
         ...(search
           ? {
@@ -953,7 +983,7 @@ export class ComprobanteService {
     const where: any = {
       empresaId,
       ...sedeFilter,
-      ...(usuarioId ? { usuarioId } : {}),
+      ...ventasDelUsuario(usuarioId),
       ...estadoPagoFilter,
       // Excluye pedidos preliminares (NP), cotizaciones (COT) y notas de
       // crédito (07); mismo criterio que el dashboard.
@@ -1215,6 +1245,22 @@ export class ComprobanteService {
     });
     if (!comp) throw new NotFoundException('Comprobante no encontrado');
     return comp;
+  }
+
+  /**
+   * De quién es un comprobante: lo justo para decidir si un vendedor puede
+   * abrirlo o editarlo (ver restricciones-vendedor.ts). Null si no existe.
+   */
+  async duenoDelComprobante(id: number, empresaId: number) {
+    return this.prisma.comprobante.findFirst({
+      where: { id, empresaId },
+      select: {
+        tipoDoc: true,
+        usuarioId: true,
+        vendedorCampoId: true,
+        comprobanteOrigen: { select: { usuarioId: true, vendedorCampoId: true } },
+      },
+    });
   }
 
   async obtenerPorId(empresaId: number, id: number, sedeId?: number) {
@@ -1486,7 +1532,8 @@ export class ComprobanteService {
       const salidas = await this.prisma.movimientoKardex.count({
         where: { comprobanteId: n.id, tipoMovimiento: 'SALIDA' },
       });
-      if (salidas > 0 !== principalYaDescontoStock) {
+      const arrastre = await this.arrastreDelOrigen(n.id, empresaId);
+      if ((salidas > 0 || arrastre.stockFuera > 0) !== principalYaDescontoStock) {
         throw new BadRequestException(
           'Hay notas que ya descontaron stock y notas de pedido que no: factúralas por separado.',
         );
@@ -1497,7 +1544,7 @@ export class ComprobanteService {
       });
       // Mismo criterio que la nota principal: las antiguas COMPLETADO sin filas de Pago.
       cobrado += Math.max(
-        this.round2(Number(pagos._sum.monto || 0)),
+        this.round2(Number(pagos._sum.monto || 0) + arrastre.cobrado),
         n.estadoPago === 'COMPLETADO' ? this.round2(Number(n.mtoImpVenta || 0)) : 0,
       );
       if (!generoComision) {
@@ -1756,6 +1803,8 @@ export class ComprobanteService {
     const doc = (n: { serie: string; correlativo: number }) => `${n.serie}-${n.correlativo}`;
     const invalida = notas.find((n) => !informales.includes(n.tipoDoc) || n.estadoEnvioSunat === 'ANULADO');
     if (invalida) throw new BadRequestException(`${doc(invalida)} no se puede cobrar (anulada o no es nota)`);
+    // Una sola transferencia puede pagar varias notas: se compara contra las demás ventas.
+    await exigirOperacionLibre(this.prisma, { empresaId, referencias: [input?.referencia], comprobanteIds: ids });
     if (new Set(notas.map((n) => n.clienteId)).size > 1) {
       throw new BadRequestException('Las notas son de clientes distintos: cobra las de un cliente a la vez');
     }
@@ -1784,6 +1833,7 @@ export class ComprobanteService {
             referencia: input?.referencia,
             observacion: input?.observacion,
             cuentaBancariaId: input?.cuentaBancariaId ?? undefined,
+            cobradasJuntas: ids,
           },
           usuarioId,
           empresaId,
@@ -1830,6 +1880,12 @@ export class ComprobanteService {
       throw new BadRequestException(
         'No se puede completar pago de un comprobante anulado',
       );
+    await exigirOperacionLibre(this.prisma, {
+      empresaId: comp.empresaId,
+      referencias: [input?.referencia],
+      // Si viene de cobrar varias notas juntas, las otras ya llevan este número.
+      comprobanteIds: [comprobanteId, ...(input?.cobradasJuntas ?? [])],
+    });
     // Una OT convertida tiene el saldo en su nota: cobrarlo también acá sería
     // cobrar dos veces la misma venta.
     if (comp.tipoDoc === 'OT') {
@@ -3678,6 +3734,38 @@ export class ComprobanteService {
     }
   }
 
+  /**
+   * Lo que una nota de venta arrastra del pedido o la orden de trabajo de la
+   * que nació: lo que se cobró ahí y el stock que salió ahí (con la casilla del
+   * administrador o con una guía de remisión).
+   *
+   * La nota no repite ni el cobro ni la salida, así que quien la convierte en
+   * boleta o factura y mira solo la nota los da por inexistentes: emitía el
+   * formal con el saldo completo y volvía a descontar el inventario.
+   */
+  private async arrastreDelOrigen(
+    notaId: number,
+    empresaId: number,
+  ): Promise<{ cobrado: number; stockFuera: number }> {
+    const nota = await this.prisma.comprobante.findFirst({
+      where: { id: notaId, empresaId },
+      select: { comprobanteOrigenId: true },
+    });
+    const origenId = nota?.comprobanteOrigenId;
+    if (!origenId) return { cobrado: 0, stockFuera: 0 };
+    const cobrado = await cobradoEnOrigenOT(this.prisma, origenId);
+    // cobradoEnOrigenOT devuelve 0 si el origen no es un pedido ni una OT; el
+    // stock se mide igual solo para esos dos.
+    const origen = await this.prisma.comprobante.findFirst({
+      where: { id: origenId, empresaId },
+      select: { tipoDoc: true },
+    });
+    if (!origen || !ORIGENES_DE_NOTA_DE_VENTA.includes(origen.tipoDoc)) {
+      return { cobrado: 0, stockFuera: 0 };
+    }
+    return { cobrado, stockFuera: await this.stockFueraDeNota(origenId, empresaId) };
+  }
+
   async stockFueraDeNota(notaId: number, empresaId: number): Promise<number> {
     const salidas = await this.prisma.movimientoKardex.findMany({
       where: { comprobanteId: notaId, empresaId, tipoMovimiento: 'SALIDA' },
@@ -4017,7 +4105,32 @@ export class ComprobanteService {
     }
   }
 
+  /**
+   * Emite un comprobante formal. Si convierte notas o cotizaciones toma antes
+   * el candado de conversión: ver `candado-conversion.ts`.
+   */
   async crearFormal(
+    ...args: Parameters<ComprobanteService['crearFormalConCandadoTomado']>
+  ): ReturnType<ComprobanteService['crearFormalConCandadoTomado']> {
+    const [input, , formalTipo, , , opts] = args;
+    const convierte = (formalTipo === '01' || formalTipo === '03') && !opts?.importado;
+    const origenes = convierte
+      ? idsDeOrigen(input?.comprobanteOrigenId, input?.comprobanteOrigenIds ?? [])
+      : [];
+    if ((formalTipo === '01' || formalTipo === '03') && !opts?.importado && !opts?.regularizacion) {
+      await exigirOperacionLibre(this.prisma, {
+        empresaId: args[1],
+        referencias: operacionesDelDetalle(input?.paymentDetails),
+        comprobanteIds: origenes,
+      });
+    }
+    return conCandadoDeConversion(this.prisma, origenes, () =>
+      this.crearFormalConCandadoTomado(...args),
+    );
+  }
+
+  /** No llamar directo: entra por `crearFormal`, que toma el candado. */
+  async crearFormalConCandadoTomado(
     input: any,
     empresaId: number,
     formalTipo: '01' | '03' | '07' | '08',
@@ -4121,6 +4234,9 @@ export class ComprobanteService {
     // La factura/boleta hecha desde una nota hereda su canal de venta si el
     // POS no manda otro.
     let canalVentaOrigen: string | null = null;
+    // Y su vendedor atribuido: la boleta de una nota que ya era de un asesor
+    // (p. ej. la que salió de su pedido) no pasa a nombre de quien la emite.
+    let vendedorOrigen: { id: number; nombre: string | null } | null = null;
     // Validar que el comprobante origen pertenezca a esta empresa (seguridad)
     if (esConversionDesdeInformal) {
       const origen = await this.prisma.comprobante.findFirst({
@@ -4128,6 +4244,8 @@ export class ComprobanteService {
         select: {
           id: true,
           canalVenta: true,
+          vendedorCampoId: true,
+          vendedorCampoNombre: true,
           tipoDoc: true,
           serie: true,
           correlativo: true,
@@ -4142,6 +4260,12 @@ export class ComprobanteService {
         );
       }
       canalVentaOrigen = origen.canalVenta ?? null;
+      if (origen.vendedorCampoId != null) {
+        vendedorOrigen = {
+          id: origen.vendedorCampoId,
+          nombre: origen.vendedorCampoNombre ?? null,
+        };
+      }
       const tiposInformales = ['NV', 'TICKET', 'NP', 'OT', 'RH', 'CP'];
       if (!tiposInformales.includes(origen.tipoDoc)) {
         throw new BadRequestException(
@@ -4184,8 +4308,15 @@ export class ComprobanteService {
       }
       // Lo que sigue fuera, no si alguna vez hubo salidas: una guía dada de
       // baja ya devolvió su stock y la boleta tiene que descontarlo.
+      // La nota que nació de un pedido o de una OT no repite su cobro ni su
+      // salida de stock: se suman los de ese origen.
+      const arrastre = await this.arrastreDelOrigen(
+        Number(comprobanteOrigenId),
+        empresaId,
+      );
       origenYaDescontoStock =
-        (await this.stockFueraDeNota(Number(comprobanteOrigenId), empresaId)) > 0;
+        (await this.stockFueraDeNota(Number(comprobanteOrigenId), empresaId)) > 0 ||
+        arrastre.stockFuera > 0;
 
       const pagosOrigen = await this.prisma.pago.aggregate({
         where: { comprobanteId: Number(comprobanteOrigenId) },
@@ -4194,7 +4325,7 @@ export class ComprobanteService {
       // Notas antiguas quedaron marcadas COMPLETADO sin filas de Pago: su cobro
       // igual figura en caja (se suma por mtoImpVenta), así que también bloquea.
       montoYaCobradoEnOrigen = Math.max(
-        this.round2(Number(pagosOrigen._sum.monto || 0)),
+        this.round2(Number(pagosOrigen._sum.monto || 0) + arrastre.cobrado),
         origen.estadoPago === 'COMPLETADO'
           ? this.round2(Number(origen.mtoImpVenta || 0))
           : 0,
@@ -4524,8 +4655,11 @@ export class ComprobanteService {
       sedeId,
       usuarioId: usuarioId ?? undefined,
       // Cobranza en campo: vendedor de campo atribuido (denormalizado como en Pago).
-      vendedorCampoId: input.vendedorCampoId ?? undefined,
-      vendedorCampoNombre: input.vendedorCampoNombre ?? undefined,
+      vendedorCampoId: input.vendedorCampoId ?? vendedorOrigen?.id ?? undefined,
+      vendedorCampoNombre:
+        input.vendedorCampoId != null
+          ? (input.vendedorCampoNombre ?? undefined)
+          : (vendedorOrigen?.nombre ?? input.vendedorCampoNombre ?? undefined),
       mtoOperGravadas,
       mtoOperInafectas: mtoOpInafectas,
       mtoOperExoneradas: mtoOpExoneradas,
@@ -6100,7 +6234,279 @@ export class ComprobanteService {
     return { id, canalVenta, actualizados: r.count };
   }
 
+  /**
+   * Valida la Orden de Trabajo de origen de una conversión y mide lo que ya
+   * dejó hecho: stock descontado, plata cobrada y comisión generada.
+   *
+   * Vive aparte de `crearInformal` para poder probarse de verdad. Las reglas
+   * que se quedaron embebidas en ese método solo se pudieron probar
+   * reimplementándolas en el test, que es como no probarlas.
+   *
+   * Lo que NO puede pasar al convertir: cobrar dos veces el adelanto que la OT
+   * ya metió a caja, y descontar dos veces el stock.
+   *
+   * Cuidado con el stock: una OT emitida desde el POS SÍ descuenta (pasa por
+   * `crearInformal`, donde `afectaStock` es true para OT). La que no descuenta
+   * es la del endpoint `crearOT`. Por eso el descuento se MIDE contra el kardex
+   * en vez de deducirse del tipo de documento — asumirlo habría descontado dos
+   * veces toda OT hecha desde el POS, que son todas las que existen hoy.
+   */
+  private async validarOrigenDeConversion(
+    comprobanteOrigenId: number,
+    empresaId: number,
+    tipoDocDestino: string,
+  ): Promise<{
+    ok: true;
+    origenYaDescontoStock: boolean;
+    montoYaCobradoEnOrigen: number;
+    origenYaGeneroComision: boolean;
+    origen: {
+      tipoDoc: string;
+      usuarioId: number | null;
+      vendedorCampoId: number | null;
+      vendedorCampoNombre: string | null;
+      canalVenta: string | null;
+      usuario: { nombre: string | null } | null;
+    };
+  }> {
+    const origen = await this.prisma.comprobante.findFirst({
+      where: { id: Number(comprobanteOrigenId), empresaId },
+      select: {
+        id: true,
+        tipoDoc: true,
+        serie: true,
+        correlativo: true,
+        estadoPago: true,
+        estadoEnvioSunat: true,
+        mtoImpVenta: true,
+        saldo: true,
+        usuarioId: true,
+        vendedorCampoId: true,
+        vendedorCampoNombre: true,
+        canalVenta: true,
+        usuario: { select: { nombre: true } },
+      },
+    });
+    if (!origen) {
+      throw new BadRequestException(
+        'El comprobante de origen no existe o no pertenece a esta empresa',
+      );
+    }
+    // La Nota de pedido entra aquí desde PUNTO FERRETERO (27-11): el asesor
+    // levanta el pedido sin tocar el inventario y administración lo convierte
+    // en Nota de venta, que es donde el stock baja. Las reglas son las mismas
+    // de la OT: no cobrar dos veces el adelanto ni descontar dos veces.
+    if (!ORIGENES_DE_NOTA_DE_VENTA.includes(origen.tipoDoc)) {
+      throw new BadRequestException(
+        'Solo una Orden de Trabajo o una Nota de pedido puede convertirse en Nota de venta.',
+      );
+    }
+    const nombreOrigen =
+      origen.tipoDoc === 'NP' ? 'Una Nota de pedido' : 'Una Orden de Trabajo';
+    if (tipoDocDestino !== 'NV') {
+      throw new BadRequestException(
+        `${nombreOrigen} solo puede convertirse así en Nota de venta.`,
+      );
+    }
+    if (origen.estadoEnvioSunat === 'ANULADO') {
+      throw new BadRequestException(
+        `${origen.serie}-${origen.correlativo} está anulada y no puede convertirse.`,
+      );
+    }
+    // Una orden con saldo SÍ se convierte: el saldo viaja a la nota.
+    //
+    // Esto estuvo al revés y bloqueaba un negocio entero. Se exigía cobrar
+    // antes de convertir, razonando que el taller cobra al entregar. Pero
+    // LINNA MODA cobra CONTRAENTREGA: la nota de venta tiene que existir
+    // ANTES de la entrega, porque es con ella que se programa el envío. Con
+    // la regla anterior ninguna de sus órdenes podía convertirse nunca, y en
+    // el panel la opción ni siquiera aparecía.
+    //
+    // No hace falta elegir entre los dos negocios. Una nota con saldo es una
+    // venta a crédito, que es lo que el sistema ya sabe manejar: el saldo
+    // nace en la nota, aparece en cuentas por cobrar y se cobra al entregar.
+    // Lo que se cobró en la orden viaja en `montoYaCobradoEnOrigen` y
+    // `estadoYSaldoInicial` lo descuenta, así que el adelanto no se cobra
+    // dos veces ni infla la caja. Es el mismo camino que ya usa la
+    // conversión de un informal a Factura/Boleta (caso OWENSOFT).
+    // Ya convertida: una segunda nota duplicaría la venta en los reportes, en
+    // el stock y en las comisiones.
+    // Un derivado anulado ya no es la venta: el pedido se puede volver a
+    // convertir (mismo criterio que `formalQueContieneNota`).
+    const yaConvertido = await this.prisma.comprobante.findFirst({
+      where: {
+        comprobanteOrigenId: Number(comprobanteOrigenId),
+        estadoEnvioSunat: { not: EstadoSunat.ANULADO },
+      },
+      select: { serie: true, correlativo: true },
+    });
+    if (yaConvertido) {
+      throw new BadRequestException(
+        `${origen.serie}-${origen.correlativo} ya fue convertida a ` +
+          `${yaConvertido.serie}-${yaConvertido.correlativo}. ` +
+          'Emitir otra nota duplicaría la venta.',
+      );
+    }
+    // Facturado junto con otras notas: también es una venta ya emitida.
+    if (origen.tipoDoc === 'NP') {
+      const formal = await this.formalQueContieneNota(Number(comprobanteOrigenId));
+      if (formal) {
+        throw new BadRequestException(
+          `${origen.serie}-${origen.correlativo} ya fue convertida a ` +
+            `${formal.serie}-${formal.correlativo}. ` +
+            'Emitir otra nota duplicaría la venta.',
+        );
+      }
+    }
+
+    // El pedido descuenta con la casilla del administrador o con una guía de
+    // remisión, y la guía dada de baja devuelve: cuenta lo que SIGUE fuera, no
+    // si alguna vez hubo una salida. La OT conserva su criterio de siempre.
+    const origenYaDescontoStock =
+      origen.tipoDoc === 'NP'
+        ? (await this.stockFueraDeNota(Number(comprobanteOrigenId), empresaId)) > 0
+        : (await this.prisma.movimientoKardex.count({
+            where: {
+              comprobanteId: Number(comprobanteOrigenId),
+              tipoMovimiento: 'SALIDA',
+            },
+          })) > 0;
+
+    const pagosOrigen = await this.prisma.pago.aggregate({
+      where: { comprobanteId: Number(comprobanteOrigenId) },
+      _sum: { monto: true },
+    });
+    // Una OT marcada COMPLETADO sin filas de Pago igual figura cobrada en caja
+    // (los reportes la suman por mtoImpVenta), así que también cuenta. Se toma
+    // el MAYOR de los dos, nunca la suma: serían el mismo cobro contado doble.
+    const montoYaCobradoEnOrigen = Math.max(
+      this.round2(Number(pagosOrigen._sum.monto || 0)),
+      origen.estadoPago === 'COMPLETADO'
+        ? this.round2(Number(origen.mtoImpVenta || 0))
+        : 0,
+    );
+
+    // Si la OT ya generó comisión, la nota no vuelve a generarla: se pagaría
+    // dos veces la misma venta. Hoy `crearOT` no genera, pero se consulta en
+    // vez de asumirse.
+    const origenYaGeneroComision =
+      (await this.prisma.comisionVendedor.count({
+        where: { comprobanteId: Number(comprobanteOrigenId) },
+      })) > 0;
+
+    return {
+      ok: true,
+      origenYaDescontoStock,
+      montoYaCobradoEnOrigen,
+      origenYaGeneroComision,
+      origen,
+    };
+  }
+
+  /**
+   * Emite un informal. Si convierte otro documento (pedido u orden → nota de
+   * venta) toma antes el candado de conversión: ver `candado-conversion.ts`.
+   */
   async crearInformal(
+    ...args: Parameters<ComprobanteService['crearInformalConCandadoTomado']>
+  ): ReturnType<ComprobanteService['crearInformalConCandadoTomado']> {
+    const [input, , , , opts] = args;
+    const origenes = opts?.importado ? [] : idsDeOrigen(input?.comprobanteOrigenId);
+    if (!opts?.importado) {
+      // Antes de emitir: después ya habría un documento creado sin su pago.
+      await exigirOperacionLibre(this.prisma, {
+        empresaId: args[1],
+        referencias: operacionesDelDetalle(input?.paymentDetails),
+        comprobanteIds: origenes,
+      });
+    }
+    const creado = await conCandadoDeConversion(this.prisma, origenes, () =>
+      this.crearInformalConCandadoTomado(...args),
+    );
+    if (origenes.length > 0) {
+      const sobra = await this.avisarExcedenteDeAdelanto(creado, origenes, args[1]);
+      if (sobra > 0 && creado && typeof creado === 'object') {
+        (creado as any).montoADevolver = sobra;
+      }
+    }
+    return creado;
+  }
+
+  /**
+   * Pedido con adelanto convertido en una venta de menor monto: avisa al
+   * administrador cuánto sobra. Devuelve el sobrante (0 si no hay). Nunca
+   * falla: la venta ya está emitida.
+   */
+  private async avisarExcedenteDeAdelanto(
+    creado: any,
+    origenes: number[],
+    empresaId: number,
+  ): Promise<number> {
+    try {
+      const id = Number(creado?.id ?? creado?.comprobante?.id);
+      if (!(id > 0)) return 0;
+      const [venta, pagos, origen] = await Promise.all([
+        this.prisma.comprobante.findFirst({
+          where: { id, empresaId },
+          select: {
+            serie: true,
+            correlativo: true,
+            mtoImpVenta: true,
+            tipoMoneda: true,
+            tipoDoc: true,
+            cliente: { select: { nombre: true } },
+          },
+        }),
+        this.prisma.pago.aggregate({
+          where: { comprobanteId: { in: [...origenes, id] }, comprobante: { empresaId } },
+          _sum: { monto: true },
+        }),
+        this.prisma.comprobante.findFirst({
+          where: { id: origenes[0], empresaId },
+          select: { serie: true, correlativo: true, tipoDoc: true },
+        }),
+      ]);
+      // Solo el pedido que se vuelve venta: una cotización no trae cobros.
+      if (!venta || !origen || venta.tipoDoc === 'COT') return 0;
+      const cobrado = this.round2(Number(pagos._sum.monto || 0));
+      const total = this.round2(Number(venta.mtoImpVenta || 0));
+      const sobra = excedenteDeAdelanto(cobrado, total);
+      if (!(sobra > 0)) return 0;
+      const doc = (c: { serie: string; correlativo: number }) =>
+        `${c.serie}-${String(c.correlativo).padStart(8, '0')}`;
+      const aviso = avisoExcedenteDeAdelanto({
+        venta: doc(venta),
+        origen: doc(origen),
+        cliente: venta.cliente?.nombre,
+        cobrado,
+        total,
+        moneda: venta.tipoMoneda,
+      });
+      const notificaciones = this.moduleRef?.get(NotificacionesService, {
+        strict: false,
+      });
+      await notificaciones?.notificarAdminsEmpresa({
+        empresaId,
+        tipo: 'WARNING',
+        ...aviso,
+        metaData: {
+          tipo: 'ADELANTO_POR_DEVOLVER',
+          comprobanteId: id,
+          comprobanteOrigenId: origenes[0],
+          monto: sobra,
+        },
+      });
+      return sobra;
+    } catch (e) {
+      this.logger.warn(
+        `No se pudo avisar el sobrante de adelanto: ${e instanceof Error ? e.message : String(e)}`,
+      );
+      return 0;
+    }
+  }
+
+  /** No llamar directo: entra por `crearInformal`, que toma el candado. */
+  async crearInformalConCandadoTomado(
     input: any,
     empresaId: number,
     usuarioId?: number,
@@ -6189,9 +6595,55 @@ export class ComprobanteService {
     // - Resto de informales (NV, TICKET, RH, CP, OT): siempre descuentan.
     // En modo importado el stock solo se toca si afectarStock === true. En
     // emisión normal se conserva la regla por tipo de documento.
+    //
+    // Conversión de una Orden de Trabajo o una Nota de pedido a Nota de venta:
+    // no se cobra dos veces el adelanto que el origen ya metió a caja ni se
+    // descuenta dos veces el stock. El descuento del origen se MIDE contra el
+    // kardex (ver validarOrigenDeConversion).
+    //
+    // Solo cuenta como conversión si el origen es una orden o un pedido y sale
+    // una Nota de venta: cualquier otro origen que mande el POS se emite como
+    // siempre, sin vínculo.
+    const comprobanteOrigenId = input.comprobanteOrigenId;
+    const tipoDocOrigen =
+      !importado && comprobanteOrigenId != null && tipoDoc === 'NV'
+        ? (
+            await this.prisma.comprobante.findFirst({
+              where: { id: Number(comprobanteOrigenId), empresaId },
+              select: { tipoDoc: true },
+            })
+          )?.tipoDoc
+        : undefined;
+    const esConversionDesdeOT =
+      tipoDocOrigen != null && ORIGENES_DE_NOTA_DE_VENTA.includes(tipoDocOrigen);
+    const conv = esConversionDesdeOT
+      ? await this.validarOrigenDeConversion(
+          Number(comprobanteOrigenId),
+          empresaId,
+          tipoDoc,
+        )
+      : null;
+    const origenYaDescontoStock = conv?.origenYaDescontoStock ?? false;
+    const montoYaCobradoEnOrigen = conv?.montoYaCobradoEnOrigen ?? 0;
+    // La nota que sale de un pedido sigue siendo venta del asesor que lo
+    // levantó, aunque la convierta administración: figura a su nombre, la ve
+    // en sus listados y la comisión es suya. Si el POS manda otro vendedor
+    // (cobranza en campo), manda ese.
+    const vendedorDelPedido = vendedorHeredadoDelPedido(conv?.origen, {
+      vendedorCampoId: input.vendedorCampoId,
+      usuarioId,
+    });
+    const vendedorCampoIdFinal: number | undefined =
+      input.vendedorCampoId ?? vendedorDelPedido?.id ?? undefined;
+    const vendedorCampoNombreFinal: string | undefined =
+      input.vendedorCampoId != null
+        ? (input.vendedorCampoNombre ?? undefined)
+        : (vendedorDelPedido?.nombre ?? input.vendedorCampoNombre ?? undefined);
+
     const afectaStock = importado
       ? afectarStockImport
-      : tipoDoc !== 'COT' &&
+      : !origenYaDescontoStock &&
+        tipoDoc !== 'COT' &&
         (tipoDoc !== 'NP' || input.descontarStock === true);
     // Resolver cliente
     let finalClienteId: number | null = clienteId ?? null;
@@ -6331,6 +6783,19 @@ export class ComprobanteService {
       saldoInicial = mtoImpVenta;
     }
 
+    // Lo que el origen ya cobró baja el saldo de la nota. Solo toca el caso en
+    // que la nota queda con saldo: si se emite al contado el cliente está
+    // pagando el resto en este momento y la nota sale COMPLETADO igual.
+    if (esConversionDesdeOT && montoYaCobradoEnOrigen > 0 && saldoInicial > 0) {
+      // Se toma el MAYOR, no la suma: la pantalla de conversión ya manda el
+      // adelanto del origen como `adelanto` de la nota, así que restar las dos
+      // cosas descontaría el mismo pago dos veces y la nota nacería saldada.
+      const yaCobrado = Math.max(adelantoNormalizado, montoYaCobradoEnOrigen);
+      saldoInicial = Math.max(0, this.round2(mtoImpVenta - yaCobrado));
+      estadoPagoInicial =
+        saldoInicial > 0 ? ('PAGO_PARCIAL' as any) : ('COMPLETADO' as any);
+    }
+
     const montoPagadoInicial =
       tipoDoc !== 'COT'
         ? adelantoNormalizado > 0
@@ -6339,12 +6804,18 @@ export class ComprobanteService {
             ? mtoImpVenta
             : 0
         : 0;
+    // A caja entra solo lo que se cobra AHORA. El adelanto del origen ya entró
+    // cuando se levantó: volver a registrarlo lo contaría dos veces en el
+    // cierre de turno, en el flujo de caja y en la conciliación.
+    const montoPagadoDeEmision = esConversionDesdeOT
+      ? Math.max(0, this.round2(montoPagadoInicial - montoYaCobradoEnOrigen))
+      : montoPagadoInicial;
     // En importado sin caja no se exige caja abierta (documento histórico).
-    if (montoPagadoInicial > 0 && registrarEnCaja) {
+    if (montoPagadoDeEmision > 0 && registrarEnCaja) {
       await this.validarDetallePago(
         paymentDetails,
         medioPagoValido,
-        montoPagadoInicial,
+        montoPagadoDeEmision,
         empresaId,
       );
     }
@@ -6395,14 +6866,19 @@ export class ComprobanteService {
       cuotas: cuotasCredito ?? Prisma.JsonNull,
       observaciones: observaciones ?? null,
       ordenCompraCliente: ordenCompraCliente ?? null,
-      canalVenta: normalizarCanalVenta(input.canalVenta),
+      // La nota que sale de un pedido hereda su canal si el POS no manda otro.
+      canalVenta:
+        normalizarCanalVenta(input.canalVenta) ??
+        (conv?.origen?.tipoDoc === 'NP'
+          ? normalizarCanalVenta(conv.origen.canalVenta)
+          : null),
       clienteId: finalClienteId,
       empresaId,
       sedeId: finalSedeId,
       usuarioId: usuarioId ?? undefined,
       // Cobranza en campo: vendedor de campo atribuido (denormalizado como en Pago).
-      vendedorCampoId: input.vendedorCampoId ?? undefined,
-      vendedorCampoNombre: input.vendedorCampoNombre ?? undefined,
+      vendedorCampoId: vendedorCampoIdFinal,
+      vendedorCampoNombre: vendedorCampoNombreFinal,
       mtoOperGravadas,
       mtoOperInafectas: mtoOpInafectas,
       mtoOperExoneradas: mtoOpExoneradas,
@@ -6418,10 +6894,17 @@ export class ComprobanteService {
       estadoEnvioSunat: 'NO_APLICA' as string,
       estadoPago: estadoPagoInicial,
       saldo: saldoInicial,
+      // Vínculo con el origen: es lo que hace que la orden o el pedido figure
+      // como "convertido" y que no se pueda convertir dos veces.
+      ...(esConversionDesdeOT
+        ? { comprobanteOrigenId: Number(comprobanteOrigenId) }
+        : {}),
       adelanto:
         tipoDoc !== 'COT' && adelantoNormalizado > 0
           ? adelantoNormalizado
-          : undefined,
+          : esConversionDesdeOT && montoYaCobradoEnOrigen > 0
+            ? montoYaCobradoEnOrigen
+            : undefined,
       fechaRecojo:
         (tipoDoc === 'NP' || tipoDoc === 'OT') && fechaRecojo
           ? new Date(fechaRecojo)
@@ -6494,7 +6977,7 @@ export class ComprobanteService {
           input?.claveIdempotencia,
         );
 
-    if (montoPagadoInicial > 0 && registrarEnCaja) {
+    if (montoPagadoDeEmision > 0 && registrarEnCaja) {
       await this.registrarPagosDeEmision({
         comprobanteId: comp.id,
         empresaId,
@@ -6502,7 +6985,7 @@ export class ComprobanteService {
         medioPago: medioPagoValido,
         paymentDetails,
         splitPayments,
-        montoPagado: montoPagadoInicial,
+        montoPagado: montoPagadoDeEmision,
         documento: `${tipoDoc}-${comp.serie}-${comp.correlativo}`,
         fecha: realizadoEn ?? fecha,
       });
@@ -6523,15 +7006,36 @@ export class ComprobanteService {
       await this.registrarSeriesVendidas(comp.id, empresaId, finalSedeId);
     }
 
+    // El envío que el asesor coordinó en el pedido sigue con la venta (ver
+    // pedido-a-nota-venta.ts). La nota ya existe: si esto falla no se deshace
+    // la venta, queda el aviso y el envío se puede volver a coordinar.
+    if (conv?.origen?.tipoDoc === 'NP') {
+      try {
+        await mudarDespachoDelPedido(
+          this.prisma as any,
+          Number(comprobanteOrigenId),
+          comp.id,
+        );
+      } catch (err: any) {
+        this.logger.warn(
+          `[crearInformal] No se pudo pasar el envío del pedido ${comprobanteOrigenId} a la nota ${comp.id}: ${err?.message}`,
+        );
+      }
+    }
+
     // Registrar comisiones del vendedor (no bloqueante). En importado histórico
     // no se generan comisiones. La comisión se atribuye al vendedor apuntado
     // (vendedorCampoId); si no hay, cae al emisor (usuarioId).
-    const vendedorComisionId = input.vendedorCampoId ?? usuarioId;
+    const vendedorComisionId = vendedorCampoIdFinal ?? usuarioId;
+    // Si el origen ya generó comisión, la nota no vuelve a generarla: se
+    // pagaría dos veces la misma venta.
+    const origenYaGeneroComision = conv?.origenYaGeneroComision ?? false;
     if (
       vendedorComisionId &&
       this.comisionesService &&
       tipoDoc !== 'COT' &&
-      !importado
+      !importado &&
+      !origenYaGeneroComision
     ) {
       try {
         await this.comisionesService.registrarComisionesDesdeComprobante({
@@ -7105,6 +7609,11 @@ export class ComprobanteService {
         'Solo se pueden editar comprobantes informales (Nota de Venta, Ticket, Nota de Pedido, Orden de Trabajo, Recibo por Honorario, Comprobante de Pago).',
       );
     await this.exigirSinGuiaConStock(comp.id, comp.tipoDoc, comp.empresaId);
+    await exigirOperacionLibre(this.prisma, {
+      empresaId,
+      referencias: operacionesDelDetalle(input?.paymentDetails),
+      comprobanteIds: [comp.id],
+    });
     if (comp.estadoEnvioSunat === 'ANULADO')
       throw new BadRequestException(
         'El comprobante está anulado y no puede editarse.',
@@ -7224,9 +7733,23 @@ export class ComprobanteService {
     // ajusta por diferencia más abajo.
     // Los pagos viejos se leen antes de borrarlos para que lo ya cobrado
     // conserve su fecha (ver fecharPagosEdicion).
+    // Con su voucher, N° de operación y cuenta: la pantalla de edición no los
+    // manda de vuelta, y recrear el pago sin ellos borraba la prueba del cobro.
     const pagosAnteriores = await this.prisma.pago.findMany({
       where: { comprobanteId: comp.id },
-      select: { monto: true, medioPago: true, fecha: true, usuarioId: true },
+      select: {
+        monto: true,
+        medioPago: true,
+        fecha: true,
+        usuarioId: true,
+        comprobanteUrl: true,
+        referencia: true,
+        cuentaBancariaId: true,
+        observacion: true,
+        dirigidoA: true,
+        vendedorId: true,
+        vendedorNombre: true,
+      },
     });
     // 2) Recomputar totales con los nuevos detalles
     const {
@@ -7643,6 +8166,11 @@ export class ComprobanteService {
       cuentaBancariaId: number | null;
       referencia: string;
     }[] = [];
+    await exigirOperacionLibre(this.prisma, {
+      empresaId,
+      referencias: lineas.map((l) => l.referencia),
+      comprobanteIds: [comprobanteId],
+    });
     for (const linea of lineas) {
       const pago = comp.pagos.find((p) => p.id === Number(linea.pagoId));
       if (!pago) {
@@ -9390,7 +9918,7 @@ export class ComprobanteService {
     return {
       empresaId,
       ...sedeFilter,
-      ...(usuarioId ? { usuarioId } : {}),
+      ...ventasDelUsuario(usuarioId),
       tipoDoc: { in: tipoDoc ? [tipoDoc] : tiposPermitidos },
       ...(ids.length ? { id: { in: ids } } : {}),
       ...(!ids.length && (fechaInicio || fechaFin)

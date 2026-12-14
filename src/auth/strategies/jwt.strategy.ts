@@ -50,6 +50,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         soloNotasPedido: true,
         inventarioSoloLectura: true,
         bloquearEstadoDespacho: true,
+        datosCourierProtegidos: true,
+        jefeReparto: true,
+        repartidorId: true,
         sedesAsignadas: { where: { puedeVender: false }, select: { sedeId: true } },
         empresa: {
           select: {
@@ -113,6 +116,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       soloNotasPedido: user.soloNotasPedido,
       inventarioSoloLectura: user.inventarioSoloLectura,
       bloquearEstadoDespacho: user.bloquearEstadoDespacho,
+      datosCourierProtegidos: user.datosCourierProtegidos,
+      // Reparto propio: jefe de reparto y motorizado con cuenta (cerco-motorizado.ts).
+      jefeReparto: user.jefeReparto,
+      repartidorId: user.repartidorId ?? null,
       // Sedes asignadas donde no emite ventas (ver puede-vender-en-sede.util).
       sedesSinVenta: user.sedesAsignadas.map((s) => s.sedeId),
     };

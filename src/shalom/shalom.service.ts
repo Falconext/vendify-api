@@ -24,6 +24,7 @@ import {
 import { ConectarInstanciaDto, CrearGuiaDto } from './dto/shalom.dto';
 import { destinatarioNoCuadra } from './destinatario-guia';
 import { destinoDelEnvio } from '../envio-despacho/destino-envio';
+import { direccionDeDomicilio } from '../envio-despacho/direccion-domicilio';
 import { lineasDelRotulo } from './rotulo-datos';
 import { esCaidaDelCourier, excepcionCaida } from '../common/couriers/disponibilidad-courier';
 import { cuentaMathyu, paqueteMathyu } from '../common/couriers/mathyu.client';
@@ -32,6 +33,7 @@ import { limpiarPendiente, marcarPendiente } from '../common/couriers/guia-pendi
 import { mensajeDocumentoNoDisponible, puedeSalirPorLat } from './respaldo-lat';
 import { esBloqueoDeIngresoShalom, esAvisoDeBloqueo, mensajeIngresoRechazado, mensajeRechazoMathyu, esLimiteDelIntermediario } from './ingreso-shalom';
 import { notaGuiaGenerada } from './nota-guia';
+import { exigirPuedeCambiarGuia, tieneDatosCourierProtegidos } from '../envio-despacho/datos-courier-protegidos';
 
 export type { ShalomAgencia, ShalomOrderInput } from './shalom-lat.service';
 
@@ -402,6 +404,8 @@ export class ShalomService {
         agenciaDestino: true,
         direccionDestino: true,
         distrito: true,
+        provincia: true,
+        referencia: true,
         shalomAgenciaDestinoId: true,
         repartidor: { select: { nombre: true, color: true } },
         comprobante: {
@@ -424,7 +428,9 @@ export class ShalomService {
 
     let ubicacion = '';
     let agenciaNombre = envio.agenciaDestino ?? '';
-    let direccion = envio.direccionDestino ?? '';
+    // A domicilio manda lo escrito en el formulario (ver direccion-domicilio.ts).
+    let direccion =
+      (envio.tipoEnvio === 'DOMICILIO' ? direccionDeDomicilio(envio) : '') || (envio.direccionDestino ?? '');
     if (envio.tipoEnvio !== 'DOMICILIO' && envio.shalomAgenciaDestinoId) {
       const agencias = (await this.lat.getAgencias()).data ?? [];
       const agencia = agencias.find(
@@ -469,6 +475,11 @@ export class ShalomService {
       repartidorColor: envio.repartidor?.color ?? null,
       destino: destinoDelEnvio(envio),
       distrito: envio.distrito ?? '',
+      // Entrega a domicilio: provincia y cómo llegar. `referencia` ya es el
+      // N° de pedido en este rótulo, por eso va con otro nombre.
+      tipoEnvio: envio.tipoEnvio ?? null,
+      provincia: envio.provincia ?? '',
+      referenciaDireccion: envio.tipoEnvio === 'DOMICILIO' ? (envio.referencia ?? '') : '',
       // En una agencia (Shalom) el monto no va: solo en el reparto en Lima.
       porCobrar:
         destinoDelEnvio(envio) === 'LOCAL'
@@ -1264,6 +1275,19 @@ export class ShalomService {
     // `user`: quién la generó, para anotarlo en el historial del despacho.
     opts: { desdeReintento?: boolean; user?: any } = {},
   ) {
+    // "Datos de Shalom protegidos": genera la primera guía del envío, pero no
+    // la regenera, no elige la clave de retiro (sale la sugerida) y no cambia
+    // el tipo de paquete que ya quedó guardado.
+    if (tieneDatosCourierProtegidos(opts.user)) {
+      const guardado = await this.prisma.envioDespacho.findFirst({
+        where: { comprobanteId, comprobante: { empresaId } },
+        select: { nroOrden: true, claveOrden: true, codigoGuia: true, shalomTipoProducto: true },
+      });
+      exigirPuedeCambiarGuia(opts.user, guardado);
+      delete dto.clave;
+      delete dto.forzar;
+      if (guardado?.shalomTipoProducto) delete dto.tipoProducto;
+    }
     // Lo que había antes de regenerar: la guía nueva pisa el N° de orden, el
     // código y la clave, y sin esto no queda rastro de la que sí lleva el
     // paquete (Hierba Sana, 01-12: regeneraron una guía ya despachada y el
@@ -1670,6 +1694,14 @@ export class ShalomService {
           ? { declaracion_jurada: declararContenido(envio.tipoMercaderia, envio.contenidoPaquete) }
           : {}),
         ...(Number(envio.pesoKg) > 0 ? { peso: String(Number(envio.pesoKg)) } : {}),
+        // Medidas del paquete (cm), si el despacho las tiene: van las tres o ninguna.
+        ...(Number(envio.altoCm) > 0 && Number(envio.anchoCm) > 0 && Number(envio.largoCm) > 0
+          ? {
+              alto: String(Number(envio.altoCm)),
+              ancho: String(Number(envio.anchoCm)),
+              largo: String(Number(envio.largoCm)),
+            }
+          : {}),
       }).catch((error: any) => {
         if (!(error instanceof BadRequestException)) throw error;
         return { success: false, message: error.message, error };

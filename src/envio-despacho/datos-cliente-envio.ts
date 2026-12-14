@@ -88,6 +88,8 @@ export interface DatosClienteEntrada {
   agenciaNombre?: unknown;
   direccion?: unknown;
   distrito?: unknown;
+  /** Opcional: la página de hoy no la pide. */
+  provincia?: unknown;
   referencia?: unknown;
 }
 
@@ -124,6 +126,7 @@ export function datosDelClienteParaDespacho(
       throw new BadRequestException('Revisa tu DNI: tiene que tener 8 dígitos.');
     }
     const distrito = texto(entrada.distrito, 100);
+    const provincia = texto(entrada.provincia, 100);
     const referencia = texto(entrada.referencia, 300);
     return {
       tipoEnvio: 'DOMICILIO',
@@ -135,7 +138,9 @@ export function datosDelClienteParaDespacho(
       // domicilio (así lo arma el panel).
       agenciaDestino: distrito ? `${direccion} - ${distrito}` : direccion,
       ...(distrito ? { distrito } : {}),
-      ...(referencia ? { observaciones: referencia } : {}),
+      ...(provincia ? { provincia } : {}),
+      // Antes iba a `observaciones`, que son las indicaciones del negocio.
+      ...(referencia ? { referencia } : {}),
     };
   }
 

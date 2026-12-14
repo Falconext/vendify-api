@@ -26,6 +26,7 @@ import {
 } from './dto/olva.dto';
 import { esCaidaDelCourier, excepcionCaida } from '../common/couriers/disponibilidad-courier';
 import { limpiarPendiente, marcarPendiente } from '../common/couriers/guia-pendiente';
+import { exigirPuedeCambiarGuia, tieneDatosCourierProtegidos } from '../envio-despacho/datos-courier-protegidos';
 
 export type { OlvaAgencia } from './olva-api.service';
 
@@ -390,8 +391,18 @@ export class OlvaService {
     comprobanteId: number,
     empresaId: number,
     dto: CrearGuiaOlvaDto = {},
-    opts: { desdeReintento?: boolean } = {},
+    opts: { desdeReintento?: boolean; user?: any } = {},
   ) {
+    // "Datos de Shalom protegidos" vale igual con Olva: genera la primera
+    // guía del envío, pero no la regenera.
+    if (tieneDatosCourierProtegidos(opts.user)) {
+      const guardado = await this.prisma.envioDespacho.findFirst({
+        where: { comprobanteId, comprobante: { empresaId } },
+        select: { nroOrden: true, claveOrden: true, codigoGuia: true },
+      });
+      exigirPuedeCambiarGuia(opts.user, guardado);
+      delete dto.forzar;
+    }
     try {
       const r = await this.crearGuiaAhora(comprobanteId, empresaId, dto);
       // La guía ya salió: limpiar el pendiente no puede tumbarla.

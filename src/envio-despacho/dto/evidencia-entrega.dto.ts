@@ -2,6 +2,7 @@ import {
   IsBoolean,
   IsEnum,
   IsISO8601,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -69,6 +70,34 @@ export class RegistrarEvidenciaDto {
   @siONo()
   @IsBoolean()
   marcarEntregado?: boolean;
+
+  /**
+   * DESPACHO = foto del paquete antes de salir; ENTREGA = prueba de entrega.
+   * Sin valor es ENTREGA: lo que siempre fue esta ruta.
+   */
+  @IsOptional()
+  @IsIn(['DESPACHO', 'ENTREGA'])
+  etapa?: 'DESPACHO' | 'ENTREGA';
+}
+
+/** Mandarle al cliente las fotos de cómo sale su pedido. */
+export class CompartirEvidenciasDto {
+  /** Solo las fotos antes del despacho: la de entrega va con el aviso de entregado. */
+  @IsOptional()
+  @IsIn(['DESPACHO'])
+  etapa?: 'DESPACHO';
+
+  /** Otro celular que el del envío; vacío = el del destinatario. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  telefono?: string;
+}
+
+export class ListarEvidenciasQueryDto {
+  @IsOptional()
+  @IsIn(['DESPACHO', 'ENTREGA'])
+  etapa?: 'DESPACHO' | 'ENTREGA';
 }
 
 export class EntregasSinEvidenciaQueryDto {

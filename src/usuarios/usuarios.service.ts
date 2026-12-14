@@ -111,6 +111,9 @@ export class UsersService {
       );
     }
 
+    const repartidorId =
+      (await this.repartidorParaUsuario(empresaIdFromToken, dto.repartidorId)) ?? null;
+
     const hash = await bcrypt.hash(password, 10);
 
     const nuevo = await this.prisma.usuario.create({
@@ -143,6 +146,9 @@ export class UsersService {
         soloNotasPedido: dto.soloNotasPedido ?? false,
         inventarioSoloLectura: dto.inventarioSoloLectura ?? false,
         bloquearEstadoDespacho: dto.bloquearEstadoDespacho ?? false,
+        datosCourierProtegidos: dto.datosCourierProtegidos ?? false,
+        jefeReparto: dto.jefeReparto ?? false,
+        repartidorId,
       },
       select: {
         id: true,
@@ -169,6 +175,9 @@ export class UsersService {
         soloNotasPedido: true,
         inventarioSoloLectura: true,
         bloquearEstadoDespacho: true,
+        datosCourierProtegidos: true,
+        jefeReparto: true,
+        repartidorId: true,
       },
     });
 
@@ -196,6 +205,41 @@ export class UsersService {
     }
 
     return nuevo;
+  }
+
+  /**
+   * Reparto propio: el repartidor al que se liga un usuario (lo vuelve
+   * motorizado). `undefined` = no se toca; `null` = se desvincula.
+   *
+   * Tiene que ser de la empresa y no estar ya ligado a otro usuario: un
+   * repartidor con dos cuentas mezclaría las entregas de dos personas.
+   */
+  private async repartidorParaUsuario(
+    empresaId: number,
+    repartidorId: number | null | undefined,
+    usuarioId?: number,
+  ): Promise<number | null | undefined> {
+    if (repartidorId === undefined) return undefined;
+    if (repartidorId === null) return null;
+    const repartidor = await this.prisma.repartidor.findFirst({
+      where: { id: Number(repartidorId), empresaId },
+      select: {
+        id: true,
+        nombre: true,
+        usuario: { select: { id: true, nombre: true } },
+      },
+    });
+    if (!repartidor) {
+      throw new BadRequestException(
+        'El repartidor elegido no existe en tu empresa.',
+      );
+    }
+    if (repartidor.usuario && repartidor.usuario.id !== usuarioId) {
+      throw new BadRequestException(
+        `El repartidor ${repartidor.nombre} ya está vinculado al usuario ${repartidor.usuario.nombre}. Desvincúlalo primero.`,
+      );
+    }
+    return repartidor.id;
   }
 
   async list(params: {
@@ -256,6 +300,9 @@ export class UsersService {
           soloNotasPedido: true,
           inventarioSoloLectura: true,
           bloquearEstadoDespacho: true,
+          datosCourierProtegidos: true,
+          jefeReparto: true,
+          repartidorId: true,
           sedesAsignadas: {
             select: {
               puedeVender: true,
@@ -440,6 +487,12 @@ export class UsersService {
         ? await bcrypt.hash(password, 10)
         : undefined;
 
+    const repartidorId = await this.repartidorParaUsuario(
+      empresaId,
+      dto.repartidorId,
+      id,
+    );
+
     const updated = await this.prisma.usuario.update({
       where: { id },
       data: {
@@ -467,6 +520,9 @@ export class UsersService {
         soloNotasPedido: dto.soloNotasPedido,
         inventarioSoloLectura: dto.inventarioSoloLectura,
         bloquearEstadoDespacho: dto.bloquearEstadoDespacho,
+        datosCourierProtegidos: dto.datosCourierProtegidos,
+        jefeReparto: dto.jefeReparto,
+        repartidorId,
       },
       select: {
         id: true,
@@ -493,6 +549,9 @@ export class UsersService {
         soloNotasPedido: true,
         inventarioSoloLectura: true,
         bloquearEstadoDespacho: true,
+        datosCourierProtegidos: true,
+        jefeReparto: true,
+        repartidorId: true,
       },
     });
 
@@ -586,6 +645,9 @@ export class UsersService {
         soloNotasPedido: true,
         inventarioSoloLectura: true,
         bloquearEstadoDespacho: true,
+        datosCourierProtegidos: true,
+        jefeReparto: true,
+        repartidorId: true,
         sedesAsignadas: {
           select: {
             puedeVender: true,

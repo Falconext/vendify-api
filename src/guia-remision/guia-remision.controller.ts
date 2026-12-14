@@ -18,9 +18,10 @@ import { CreateGuiaRemisionDto } from './dto/create-guia-remision.dto';
 import { UpdateGuiaRemisionDto } from './dto/update-guia-remision.dto';
 import { QueryGuiaRemisionDto } from './dto/query-guia-remision.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { ComprobantePropioGuard } from '../common/guards/comprobante-propio.guard';
 
 @Controller('guia-remision')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ComprobantePropioGuard)
 export class GuiaRemisionController {
   constructor(private readonly guiaRemisionService: GuiaRemisionService) {}
 

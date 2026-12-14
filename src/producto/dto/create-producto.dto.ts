@@ -235,10 +235,31 @@ export class CreateProductoDto {
   @IsString()
   codProdSunat?: string;
 
+  // Datos para envío (PUNTO FERRETERO 28-11): con ellos se arma solo el
+  // paquete al coordinar el envío. `null` borra el dato.
   @IsOptional()
   @IsNumber()
+  @Min(0)
   @Type(() => Number)
-  pesoGramos?: number;
+  pesoGramos?: number | null;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Type(() => Number)
+  altoCm?: number | null;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Type(() => Number)
+  anchoCm?: number | null;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Type(() => Number)
+  largoCm?: number | null;
 
   @IsOptional()
   @IsNumber()

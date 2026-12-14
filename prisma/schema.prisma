@@ -270,6 +270,8 @@ model Empresa {
   preciosSinIgv                 Boolean                       @default(false)
   /// Nota de pedido / nota de venta al crédito sin fecha de vencimiento (PUNTO FERRETERO 10-12).
   creditoNotasSinVencimiento    Boolean                       @default(false)
+  // Un N° de operación (Yape, transferencia…) no se acepta en dos pagos.
+  nroOperacionUnico             Boolean                       @default(false)
   // Formato preseleccionado al imprimir un comprobante: TICKET | A4 | A5.
   formatoImpresionDefault   String                        @default("TICKET")
   // Abrir el diálogo de impresión apenas se emite el comprobante, sin que el
@@ -573,6 +575,15 @@ model Usuario {
   restringirTransferenciasASuSede Boolean                 @default(false)
   /// PUNTO FERRETERO 04-12: la vendedora no cambia el estado del despacho.
   bloquearEstadoDespacho            Boolean                            @default(false)
+  // PUNTO FERRETERO 27-11: el asesor no ve la clave de retiro ni cambia el
+  // número de orden, el código de orden o el tipo de paquete de un envío.
+  datosCourierProtegidos            Boolean                            @default(false)
+  // PUNTO FERRETERO fase 3 (reparto propio): el jefe de reparto ve el panel y
+  // asigna; un usuario ligado a un repartidor ES un motorizado y solo ve sus
+  // entregas (cerco-motorizado.ts).
+  jefeReparto                       Boolean                            @default(false)
+  repartidorId                      Int?                               @unique
+  repartidor                        Repartidor?                        @relation(fields: [repartidorId], references: [id], onDelete: SetNull)
 }
 
 model Categoria {
@@ -677,6 +688,11 @@ model Producto {
   laboratorio         String?
   ofertaActiva        Boolean              @default(false)
   pesoGramos          Decimal?
+  // Medidas del producto empacado (cm). Con el peso, arman solas el paquete
+  // al coordinar el envío (PUNTO FERRETERO 27-11).
+  altoCm              Decimal?
+  anchoCm             Decimal?
+  largoCm             Decimal?
   precioOferta        Decimal?
   presentacion        String?
   principioActivo     String?
@@ -938,6 +954,8 @@ model Cliente {
   distrito              String?
   provincia             String?
   ubigeo                String?
+  // Referencia para llegar a la dirección (entrega a domicilio).
+  referencia            String?
   persona               PersonaType          @default(CLIENTE)
   /// Agente de Retención del IGV designado por SUNAT (R.S. 037-2002).
   /// Va en el CLIENTE porque el que retiene es el que compra: la misma empresa
@@ -2603,6 +2621,9 @@ model EnvioDespacho {
   olvaGuiaCreadaEn         DateTime?
   olvaRespuestaJson        Json?
   pesoKg                   Float?
+  altoCm                   Float?
+  anchoCm                  Float?
+  largoCm                  Float?
   repartidorId             Int?
   repartidor               Repartidor?        @relation(fields: [repartidorId], references: [id], onDelete: SetNull)
   empaquetador             String? // Nombre del empaquetador
@@ -2617,6 +2638,10 @@ model EnvioDespacho {
   distritoUbigeo           String? // código ubigeo del distrito de entrega
   distrito                 String? // nombre del distrito (como lo lista el courier)
   coordenadas              String? // "lat,lng" de la dirección de entrega (opcional)
+  // Entrega a domicilio: lo que el motorizado necesita además de la dirección.
+  provincia                String?
+  departamento             String?
+  referencia               String?
   formaPagoCobro           String? // EFECTIVO | YAPE | PLIN | TRANSFERENCIA | POS | NO_COBRAR
   revisarProducto          Boolean            @default(false) // el cliente puede abrir/revisar antes de pagar
   costoEnvio               Float?             @default(0) // Monto cobrado al cliente o absorbido por el negocio
@@ -2627,6 +2652,21 @@ model EnvioDespacho {
   costoCourier             Float?
   pagarFlete               String?            @default("NEGOCIO") // CLIENTE | NEGOCIO
   aplicacionMontoCliente   String?            @default("NEGOCIO") // ITEM_ENVIO | ADELANTO | NEGOCIO
+  // Reparto propio (fase 3). "No entregado" NO es un estado del enum: lo leen la
+  // app y otros paneles. El despacho vuelve a CONFIRMADO con esta marca, que se
+  // limpia al volver a salir o al reprogramar (el historial queda).
+  noEntregadoEn            DateTime?
+  noEntregadoMotivo        String?
+  intentosEntrega          Int                @default(0)
+  // Cobro contraentrega: el motorizado DECLARA lo que cobró y el jefe CONFIRMA
+  // que recibió el dinero; recién ahí se registra el Pago en la venta.
+  cobroDeclaradoMonto      Float?
+  cobroDeclaradoMedio      String? // EFECTIVO | YAPE | PLIN | TRANSFERENCIA | POS
+  cobroDeclaradoReferencia String?
+  cobroDeclaradoEn         DateTime?
+  cobroDeclaradoPor        String?
+  cobroConfirmadoEn        DateTime?
+  cobroConfirmadoPor       String?
   evidencias               EvidenciaEntrega[]
   /// Otras notas del mismo cliente que viajan en este mismo paquete.
   notasExtra               EnvioDespachoNota[]
@@ -2663,6 +2703,8 @@ model Repartidor {
   actualizadoEn  DateTime        @updatedAt
   enviosDespacho EnvioDespacho[]
   pedidosTienda  PedidoTienda[]
+  /// Su usuario del sistema, si entra con cuenta (fase 3: panel "Mis entregas").
+  usuario        Usuario?
 
   @@unique([empresaId, nombre])
   @@index([empresaId, activo])
@@ -3554,6 +3596,8 @@ model EvidenciaEntrega {
   empresaId     Int
   url           String
   tipo          TipoEvidenciaEntrega @default(FOTO_PAQUETE)
+  // DESPACHO = foto del paquete antes de salir; ENTREGA = prueba de entrega.
+  etapa         String               @default("ENTREGA")
   nota          String?
   /// Quién la registró: el usuario del panel o el repartidor en la calle.
   usuarioId     Int?

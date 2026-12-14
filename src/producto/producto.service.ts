@@ -65,6 +65,7 @@ import {
 import * as XLSX from 'xlsx';
 import axios from 'axios';
 import { estadosAListar } from './vendibilidad';
+import { COLUMNAS_ENVIO, medidaEnvio, medidasDeFila } from './medida-envio';
 import {
   SELECT_CATEGORIAS_EXTRA,
   agregarFiltroCategoria,
@@ -410,6 +411,11 @@ export class ProductoService {
       >;
       codigoDigemid?: string;
       codProdSunat?: string;
+      // Datos para envío: peso y medidas del producto (null = borrar).
+      pesoGramos?: number | null;
+      altoCm?: number | null;
+      anchoCm?: number | null;
+      largoCm?: number | null;
       costoUnitario?: number;
       costoPromedio?: number;
       costoFijo?: number;
@@ -477,6 +483,10 @@ export class ProductoService {
       codigoBarras,
       codigoDigemid,
       codProdSunat,
+      pesoGramos,
+      altoCm,
+      anchoCm,
+      largoCm,
       costoUnitario,
       costoPromedio,
       costoFijo,
@@ -666,6 +676,10 @@ export class ProductoService {
           codigoBarras,
           codigoDigemid,
           codProdSunat,
+          pesoGramos: medidaEnvio(pesoGramos),
+          altoCm: medidaEnvio(altoCm),
+          anchoCm: medidaEnvio(anchoCm),
+          largoCm: medidaEnvio(largoCm),
           costoPromedio: costoBase != null ? new Decimal(costoBase) : undefined,
           costoFijo: costoFijo != null ? new Decimal(costoFijo) : undefined,
           comisionPorVenta:
@@ -774,6 +788,10 @@ export class ProductoService {
           codigoBarras,
           codigoDigemid,
           codProdSunat,
+          pesoGramos: medidaEnvio(pesoGramos),
+          altoCm: medidaEnvio(altoCm),
+          anchoCm: medidaEnvio(anchoCm),
+          largoCm: medidaEnvio(largoCm),
           costoPromedio: costoBase != null ? new Decimal(costoBase) : undefined,
           costoFijo: costoFijo != null ? new Decimal(costoFijo) : undefined,
           comisionPorVenta:
@@ -1440,6 +1458,11 @@ export class ProductoService {
           },
           codigoDigemid: true,
           codProdSunat: true,
+          // Datos para envío: la ficha se llena con la fila del listado.
+          pesoGramos: true,
+          altoCm: true,
+          anchoCm: true,
+          largoCm: true,
           requiereReceta: true,
           controlado: true,
           refrigerado: true,
@@ -3165,6 +3188,11 @@ export class ProductoService {
       >;
       codigoDigemid?: string;
       codProdSunat?: string;
+      // Datos para envío: peso y medidas del producto (null = borrar).
+      pesoGramos?: number | null;
+      altoCm?: number | null;
+      anchoCm?: number | null;
+      largoCm?: number | null;
       // Campos Ofertas
       precioOferta?: number;
       fechaInicioOferta?: string | Date;
@@ -3689,6 +3717,11 @@ export class ProductoService {
         codigoBarras: data.codigoBarras,
         codigoDigemid: data.codigoDigemid,
         codProdSunat: data.codProdSunat,
+        // Datos para envío: undefined no toca, null o vacío borra.
+        pesoGramos: medidaEnvio(data.pesoGramos),
+        altoCm: medidaEnvio(data.altoCm),
+        anchoCm: medidaEnvio(data.anchoCm),
+        largoCm: medidaEnvio(data.largoCm),
         // Campos farmacia booleanos
         requiereReceta:
           (data as any).requiereReceta !== undefined
@@ -5057,6 +5090,10 @@ export class ProductoService {
         ),
         MARCA: p?.marca?.nombre || '',
         LOCALIZACION: localizacion || '',
+        [COLUMNAS_ENVIO.pesoGramos]: p.pesoGramos != null ? Number(p.pesoGramos) : '',
+        [COLUMNAS_ENVIO.altoCm]: p.altoCm != null ? Number(p.altoCm) : '',
+        [COLUMNAS_ENVIO.anchoCm]: p.anchoCm != null ? Number(p.anchoCm) : '',
+        [COLUMNAS_ENVIO.largoCm]: p.largoCm != null ? Number(p.largoCm) : '',
       };
     });
 
@@ -5078,6 +5115,10 @@ export class ProductoService {
       CATEGORIAS_EXTRA: '',
       MARCA: '',
       LOCALIZACION: '',
+      [COLUMNAS_ENVIO.pesoGramos]: '',
+      [COLUMNAS_ENVIO.altoCm]: '',
+      [COLUMNAS_ENVIO.anchoCm]: '',
+      [COLUMNAS_ENVIO.largoCm]: '',
     });
 
     const worksheet = XLSX.utils.json_to_sheet(datosExcel);
@@ -5098,6 +5139,11 @@ export class ProductoService {
       { wch: 30 }, // CATEGORIAS_EXTRA
       { wch: 20 }, // MARCA
       { wch: 30 }, // LOCALIZACION
+      { wch: 12 }, // ESTADO
+      { wch: 10 }, // PESO (G)
+      { wch: 10 }, // ALTO (CM)
+      { wch: 11 }, // ANCHO (CM)
+      { wch: 11 }, // LARGO (CM)
     ];
 
     const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' });
@@ -5121,6 +5167,11 @@ export class ProductoService {
         CATEGORIA: 'General',
         CATEGORIAS_EXTRA: '',
         MARCA: '',
+        // Opcionales: con ellos el paquete se arma solo al coordinar el envío.
+        [COLUMNAS_ENVIO.pesoGramos]: 500,
+        [COLUMNAS_ENVIO.altoCm]: 10,
+        [COLUMNAS_ENVIO.anchoCm]: 15,
+        [COLUMNAS_ENVIO.largoCm]: 20,
       },
       {
         CÓDIGO: '7750243072366',
@@ -5214,6 +5265,10 @@ export class ProductoService {
       { wch: 20 }, // CATEGORIA
       { wch: 30 }, // CATEGORIAS_EXTRA
       { wch: 20 }, // MARCA
+      { wch: 10 }, // PESO (G)
+      { wch: 10 }, // ALTO (CM)
+      { wch: 11 }, // ANCHO (CM)
+      { wch: 11 }, // LARGO (CM)
     ];
 
     const instrucciones = [
@@ -5673,6 +5728,10 @@ export class ProductoService {
             row['Prioridad'] ??
             row['prioridad'],
         );
+        // Datos para envío: columnas opcionales; vacías no tocan la ficha.
+        const medidasImport = medidasDeFila((nombres) =>
+          valorDeColumna(row, nombres),
+        );
         // Fila sin CÓDIGO: es un producto nuevo que el empresario agregó al final
         // del Excel exportado (caso DEMENVER). Se le genera el siguiente PRxxx en
         // vez de rechazar la fila; si trae código de barras (columna opcional) o
@@ -5978,6 +6037,7 @@ export class ProductoService {
               ...(prioridadImport != null
                 ? { prioridadVenta: prioridadImport }
                 : {}),
+              ...medidasImport,
             },
           });
 
@@ -6037,6 +6097,8 @@ export class ProductoService {
               categoriasExtraIds,
               marcaId,
               codigoBarras,
+              disponibilidad: disponibilidadImport ?? undefined,
+              ...medidasImport,
             },
             empresaId,
             sedeDestinoId,

@@ -51,7 +51,12 @@ import { IdempotenciaPanelInterceptor } from '../integraciones/idempotencia/idem
 import { Auditar } from '../auditoria/auditar.decorator';
 import { AUD } from '../auditoria/reglas';
 import { aplicarPermisoDescontarStock } from './descontar-stock-np';
-import { exigirTipoDocPermitido } from '../common/utils/restricciones-vendedor';
+import {
+  exigirPedidoPropio,
+  exigirPuedeEditarNota,
+  exigirPuedeVerComprobante,
+  exigirTipoDocPermitido,
+} from '../common/utils/restricciones-vendedor';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('comprobante')
@@ -452,6 +457,9 @@ export class ComprobanteController {
     const isAdmin =
       user.rol === 'ADMIN_EMPRESA' || user.rol === 'ADMIN_SISTEMA';
     const sedeId = isAdmin ? undefined : user.sedeId;
+    // El asesor de "Solo notas de pedido" abre lo suyo, no lo de otro asesor.
+    const dueno = await this.service.duenoDelComprobante(id, user.empresaId);
+    if (dueno) exigirPuedeVerComprobante(user, dueno);
     return this.service.obtenerPorId(user.empresaId, id, sedeId);
   }
 
@@ -776,6 +784,9 @@ export class ComprobanteController {
     @Body() dto: CrearComprobanteDto,
     @User() user: any,
   ) {
+    // Un vendedor edita lo suyo; con "Solo notas de pedido", solo sus pedidos.
+    const dueno = await this.service.duenoDelComprobante(id, user.empresaId);
+    if (dueno) exigirPuedeEditarNota(user, dueno);
     verificarSinDescuentos(user, dto);
     aplicarPermisoDescontarStock(user, dto as any);
     const effectiveSedeId = user.sedeId ?? (dto as any)?.sedeId ?? undefined;
@@ -1035,6 +1046,14 @@ export class ComprobanteController {
     exigirRestriccionesDeEmision(user, dto);
     exigirTipoDocPermitido(user, dto?.tipoDoc);
     aplicarPermisoDescontarStock(user, dto);
+    // Pedido → Nota de venta: un vendedor convierte solo sus propios pedidos.
+    if (dto?.comprobanteOrigenId != null) {
+      const origen = await this.service.duenoDelComprobante(
+        Number(dto.comprobanteOrigenId),
+        user.empresaId,
+      );
+      if (origen?.tipoDoc === 'NP') exigirPedidoPropio(user, origen);
+    }
     const effectiveSedeId = user.sedeId ?? dto?.sedeId ?? undefined;
     const comp = await this.service.crearInformal(
       dto,

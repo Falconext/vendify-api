@@ -11,6 +11,7 @@ import { ShalomService } from '../shalom/shalom.service';
 import { OlvaService } from '../olva/olva.service';
 import { agenciasOlva, agenciasShalom } from '../tienda/envio-agencia';
 import { EnvioDespachoService } from './envio-despacho.service';
+import { direccionParaFichaCliente } from './direccion-domicilio';
 import {
   couriersParaCliente,
   datosDelClienteParaDespacho,
@@ -36,6 +37,8 @@ const DESPACHO_PUBLICO = {
   agenciaDestino: true,
   direccionDestino: true,
   distrito: true,
+  provincia: true,
+  referencia: true,
   observaciones: true,
   shalomAgenciaDestinoId: true,
   olvaAgenciaDestinoCodigo: true,
@@ -47,7 +50,12 @@ const DESPACHO_PUBLICO = {
       serie: true,
       correlativo: true,
       clienteId: true,
-      cliente: { select: { nombre: true, nroDoc: true, telefono: true } },
+      cliente: {
+        select: {
+          nombre: true, nroDoc: true, telefono: true, direccion: true, distrito: true,
+          provincia: true, departamento: true, ubigeo: true, referencia: true,
+        },
+      },
       detalles: { select: { cantidad: true, descripcion: true } },
       empresa: {
         select: { razonSocial: true, nombreComercial: true, couriersTienda: true },
@@ -183,7 +191,9 @@ export class DatosEnvioClienteService {
             : '',
         direccion: d.tipoEnvio === 'DOMICILIO' ? d.direccionDestino || '' : '',
         distrito: d.tipoEnvio === 'DOMICILIO' ? d.distrito || '' : '',
-        referencia: d.tipoEnvio === 'DOMICILIO' ? d.observaciones || '' : '',
+        provincia: d.tipoEnvio === 'DOMICILIO' ? d.provincia || '' : '',
+        // Los enlaces llenados antes de la columna la dejaron en `observaciones`.
+        referencia: d.tipoEnvio === 'DOMICILIO' ? d.referencia || d.observaciones || '' : '',
       },
     };
   }
@@ -248,6 +258,13 @@ export class DatosEnvioClienteService {
     if (c.clienteId && !String(c.cliente?.telefono ?? '').trim()) {
       await this.prisma.cliente
         .update({ where: { id: c.clienteId }, data: { telefono: datos.celularDest } })
+        .catch(() => undefined);
+    }
+    // Y con su dirección, si la ficha no tenía (solo campos vacíos).
+    const direccionFicha = direccionParaFichaCliente(c.cliente, datos);
+    if (c.clienteId && Object.keys(direccionFicha).length) {
+      await this.prisma.cliente
+        .update({ where: { id: c.clienteId }, data: direccionFicha })
         .catch(() => undefined);
     }
 

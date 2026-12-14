@@ -17,6 +17,8 @@ import {
   Res,
 } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
+import { Type } from 'class-transformer';
+import { IsNumber, Min } from 'class-validator';
 import type { Response } from 'express';
 import { EnvioDespachoService } from './envio-despacho.service';
 import { EvidenciaEntregaService } from './evidencia-entrega.service';
@@ -25,9 +27,16 @@ import { evidenciaUploadOptions } from '../common/utils/multer.config';
 import {
   RegistrarEvidenciaDto,
   EntregasSinEvidenciaQueryDto,
+  CompartirEvidenciasDto,
+  ListarEvidenciasQueryDto,
 } from './dto/evidencia-entrega.dto';
 
+// Con sus validadores: el ValidationPipe global (whitelist) descarta los campos
+// que no los tienen, y `saldo` llegaba vacío al servicio.
 class ActualizarSaldoDto {
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
   saldo: number;
 }
 import {
@@ -35,13 +44,19 @@ import {
   UpdateEnvioDespachoDto,
   ExportarRepartoQueryDto,
   OperacionesLogisticasDto,
+  PaqueteSugeridoDto,
 } from './dto/envio-despacho.dto';
 import { DespachoConfigDto } from './dto/despacho-config.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { User } from '../common/decorators/user.decorator';
 import { asegurarPuedeCambiarEstadoSiempre } from './estado-despacho-bloqueado';
+import { OcultarClaveRetiroInterceptor } from './ocultar-clave-retiro.interceptor';
+import { ComprobantePropioGuard } from '../common/guards/comprobante-propio.guard';
+import { tieneVentasAcotadas } from '../common/utils/restricciones-vendedor';
 
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ComprobantePropioGuard)
+// "Datos de Shalom protegidos": ese usuario nunca recibe la clave de retiro.
+@UseInterceptors(OcultarClaveRetiroInterceptor)
 @Controller('envio-despacho')
 export class EnvioDespachoController {
   constructor(
@@ -69,8 +84,26 @@ export class EnvioDespachoController {
   listarEvidencias(
     @User() user: any,
     @Param('comprobanteId', ParseIntPipe) comprobanteId: number,
+    @Query() q: ListarEvidenciasQueryDto,
   ) {
-    return this.evidencias.listar(comprobanteId, user.empresaId);
+    return this.evidencias.listar(comprobanteId, user.empresaId, q?.etapa);
+  }
+
+  /**
+   * "Así sale tu pedido": manda al cliente las fotos antes del despacho por el
+   * número del negocio. Con `enviado: false` el panel abre wa.me.
+   */
+  @Post('comprobante/:comprobanteId/evidencias/compartir')
+  compartirEvidencias(
+    @User() user: any,
+    @Param('comprobanteId', ParseIntPipe) comprobanteId: number,
+    @Body() dto: CompartirEvidenciasDto,
+  ) {
+    return this.evidencias.compartirConCliente(comprobanteId, user.empresaId, dto ?? {}, {
+      id: user.sub ?? user.id,
+      nombre: user.nombre,
+      rol: user.rol,
+    });
   }
 
   /**
@@ -122,6 +155,7 @@ export class EnvioDespachoController {
       estado,
       page: page ? Number(page) : 1,
       limit: limit ? Number(limit) : 50,
+      soloDeUsuarioId: tieneVentasAcotadas(user) ? Number(user.id) : undefined,
     });
   }
 
@@ -129,6 +163,18 @@ export class EnvioDespachoController {
   @Get('agencias-transporte')
   agenciasTransporte(@User() user: any) {
     return this.service.agenciasTransporteUsadas(user.empresaId);
+  }
+
+  /**
+   * Dirección para precargar una entrega a domicilio: la del último envío a
+   * domicilio del cliente o, si no tuvo, la de su ficha (`origen` dice cuál).
+   */
+  @Get('cliente/:clienteId/ultima-direccion')
+  ultimaDireccion(
+    @Param('clienteId', ParseIntPipe) clienteId: number,
+    @User() user: any,
+  ) {
+    return this.service.ultimaDireccionCliente(clienteId, user.empresaId);
   }
 
   @Get('config')
@@ -177,6 +223,7 @@ export class EnvioDespachoController {
       fechaEnvio,
       page: page ? Number(page) : 1,
       limit: limit ? Number(limit) : 100,
+      soloDeUsuarioId: tieneVentasAcotadas(user) ? Number(user.id) : undefined,
     });
   }
 
@@ -195,6 +242,7 @@ export class EnvioDespachoController {
     const { buffer, nombreArchivo } = await this.service.exportarReparto(
       user.empresaId,
       query,
+      user,
     );
     res.setHeader(
       'Content-Type',
@@ -247,6 +295,24 @@ export class EnvioDespachoController {
     res.status(200).send(buffer);
   }
 
+  /**
+   * Paquete calculado del carrito del POS (peso, medidas y tamaño de Shalom),
+   * antes de que exista la venta. Va antes de las rutas con :comprobanteId.
+   */
+  @Post('paquete-sugerido')
+  paqueteSugeridoDeItems(@User() user: any, @Body() dto: PaqueteSugeridoDto) {
+    return this.service.paqueteSugeridoDeItems(user.empresaId, dto.items);
+  }
+
+  /** Paquete calculado de los productos de una venta ya guardada. */
+  @Get('comprobante/:comprobanteId/paquete-sugerido')
+  paqueteSugeridoDeComprobante(
+    @Param('comprobanteId', ParseIntPipe) comprobanteId: number,
+    @User() user: any,
+  ) {
+    return this.service.paqueteSugeridoDeComprobante(comprobanteId, user.empresaId);
+  }
+
   /** Resumen del reparto propio (mismos filtros que el export) para el panel. */
   @Get('reparto/resumen')
   resumenReparto(@User() user: any, @Query() query: ExportarRepartoQueryDto) {
@@ -271,7 +337,7 @@ export class EnvioDespachoController {
     return this.service.create(
       comprobanteId,
       user.empresaId,
-      dto,
+      await this.service.sinDatosCourierProtegidos(user, comprobanteId, dto),
       user.id ?? undefined,
     );
   }
@@ -296,7 +362,7 @@ export class EnvioDespachoController {
     return this.service.upsert(
       comprobanteId,
       user.empresaId,
-      dto,
+      await this.service.sinDatosCourierProtegidos(user, comprobanteId, dto),
       user.id ?? undefined,
     );
   }
@@ -308,7 +374,7 @@ export class EnvioDespachoController {
     @Query('estado') estado: string,
     @User() user: any,
   ) {
-    return this.service.mensajeParaEstado(comprobanteId, user.empresaId, estado);
+    return this.service.mensajeParaEstado(comprobanteId, user.empresaId, estado, user);
   }
 
   /** Manda al cliente el aviso que el negocio revisó o editó. */
@@ -353,7 +419,7 @@ export class EnvioDespachoController {
     return this.service.update(
       comprobanteId,
       user.empresaId,
-      dto,
+      await this.service.sinDatosCourierProtegidos(user, comprobanteId, dto),
       user.id ?? undefined,
     );
   }
@@ -376,6 +442,7 @@ export class EnvioDespachoController {
       comprobanteId,
       user.empresaId,
       body.saldo,
+      user.id ?? undefined,
     );
   }
 
@@ -384,6 +451,6 @@ export class EnvioDespachoController {
     @Param('comprobanteId', ParseIntPipe) comprobanteId: number,
     @User() user: any,
   ) {
-    return this.service.remove(comprobanteId, user.empresaId);
+    return this.service.remove(comprobanteId, user.empresaId, user);
   }
 }

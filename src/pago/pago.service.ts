@@ -9,6 +9,7 @@ import { CrearPagoDto } from './dto/crear-pago.dto';
 import { resolverCuentaVinculada } from '../common/utils/cuenta-vinculada.util';
 import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
 import { resolverFechaPago } from '../compras/fecha-pago';
+import { exigirOperacionLibre } from './nro-operacion-unico';
 
 
 // Saldo en céntimos exactos. Restar 300 + 300 + 12.30 de 612.30 en coma
@@ -141,6 +142,11 @@ export class PagoService {
       comprobante.empresaId,
       'La cuenta bancaria no pertenece a la empresa',
     );
+    await exigirOperacionLibre(this.prisma, {
+      empresaId: comprobante.empresaId,
+      referencias: [dto.referencia],
+      comprobanteIds: [comprobanteId],
+    });
     const medioPagoNormalizado = (dto.medioPago ?? 'EFECTIVO').toUpperCase();
     const pago = await this.prisma.pago.create({
       data: {
@@ -422,6 +428,13 @@ export class PagoService {
     if (!pago) throw new NotFoundException('Pago no encontrado');
     if (pago.empresaId !== empresaId) {
       throw new BadRequestException('El pago no pertenece a tu empresa');
+    }
+    if (body.referencia && body.referencia !== pago.referencia) {
+      await exigirOperacionLibre(this.prisma, {
+        empresaId,
+        referencias: [body.referencia],
+        comprobanteIds: [pago.comprobanteId],
+      });
     }
 
     return this.prisma.pago.update({

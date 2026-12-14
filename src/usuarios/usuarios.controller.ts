@@ -61,6 +61,10 @@ export class UsersController {
       delete body.soloNotasPedido;
       delete body.inventarioSoloLectura;
       delete body.bloquearEstadoDespacho;
+      delete body.datosCourierProtegidos;
+      // Reparto propio: quién es jefe y quién es motorizado lo decide el admin.
+      delete body.jefeReparto;
+      delete body.repartidorId;
     }
   }
 

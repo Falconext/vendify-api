@@ -81,6 +81,9 @@ export const CAMPOS_QUE_DECIDE_EL_ADMIN = [
   'soloNotasPedido',
   'inventarioSoloLectura',
   'bloquearEstadoDespacho',
+  'datosCourierProtegidos',
+  'jefeReparto',
+  'repartidorId',
 ] as const;
 
 export function sinCamposDelAdmin<T extends Record<string, any>>(

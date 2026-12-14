@@ -11,8 +11,13 @@ import {
   IsArray,
   ArrayMaxSize,
   MaxLength,
+  ValidateNested,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
+
+/** Texto sin espacios de más; lo que no es texto pasa igual y lo rechaza el validador. */
+const recortar = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : value;
 
 export enum EstadoDespacho {
   PREPARANDO = 'PREPARANDO',
@@ -98,6 +103,10 @@ export class CreateEnvioDespachoDto {
   @IsOptional() @IsString() shalomAgenciaDestinoId?: string;
   // Peso del paquete en kg: Olva lo exige para registrar la guía y cotizar.
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0.1) pesoKg?: number;
+  /** Medidas del paquete en cm; si no llegan se calculan de la ficha de los productos. */
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) altoCm?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) anchoCm?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) largoCm?: number;
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0) montoCOD?: number;
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0) costoEnvio?: number;
   /** Lo que se le paga al courier por este despacho (no lo que se cobra al cliente). */
@@ -116,6 +125,12 @@ export class CreateEnvioDespachoDto {
   @IsOptional() @IsString() distritoUbigeo?: string;
   @IsOptional() @IsString() distrito?: string;
   @IsOptional() @IsString() coordenadas?: string;
+  // Entrega a domicilio. Provincia y departamento salen solos del ubigeo del
+  // distrito si no llegan (ver `direccion-domicilio.ts`).
+  @IsOptional() @IsString() @MaxLength(100) @Transform(recortar) provincia?: string;
+  @IsOptional() @IsString() @MaxLength(100) @Transform(recortar) departamento?: string;
+  /** Cómo llegar: "Frente al parque, portón verde". */
+  @IsOptional() @IsString() @MaxLength(300) @Transform(recortar) referencia?: string;
   @IsOptional()
   @IsIn([...FORMAS_PAGO_COBRO])
   formaPagoCobro?: FormaPagoCobro;
@@ -123,6 +138,25 @@ export class CreateEnvioDespachoDto {
 }
 
 export class UpdateEnvioDespachoDto extends CreateEnvioDespachoDto {}
+
+/** Un producto (o kit) del carrito con su cantidad, para calcular el paquete. */
+export class ItemPaqueteSugeridoDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) productoId?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) comboId?: number;
+  @Type(() => Number) @IsNumber() @Min(0) cantidad!: number;
+  /** Kit al que se le quitó o cambió algo en esta venta (kit-quitados.ts). */
+  @IsOptional() @IsArray() @ArrayMaxSize(100) kitQuitados?: number[];
+  @IsOptional() @IsArray() @ArrayMaxSize(100) kitAgregados?: { productoId: number; cantidad: number }[];
+}
+
+/** Carrito del POS, antes de que exista la venta. */
+export class PaqueteSugeridoDto {
+  @IsArray()
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => ItemPaqueteSugeridoDto)
+  items!: ItemPaqueteSugeridoDto[];
+}
 
 export class ExportarRepartoQueryDto {
   /** Día (YYYY-MM-DD) de entrega programada; con `fechaFin` es un rango. */
