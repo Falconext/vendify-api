@@ -18,6 +18,7 @@ import { COMPRA_OCUPA_NUMERO } from './numero-ocupado';
 import { resolverSoloCreditoIgv } from './solo-credito-igv';
 import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
 import { resolverFechaPago } from './fecha-pago';
+import { codigosEnDescripcion, MIN_DESCRIPCION_CONTENIDA } from './vincular-producto-compra';
 import { resolverCuentaVinculada } from '../common/utils/cuenta-vinculada.util';
 
 @Injectable()
@@ -2046,7 +2047,8 @@ export class ComprasService {
             : parseFloat((precioUnitario * cantidad).toFixed(2));
 
         // Matcheo del producto: 1) por código exacto, 2) por descripción
-        // exacta (case-insensitive), 3) por descripción que contiene.
+        // exacta (case-insensitive), 3) por descripción que contiene, 4) por
+        // un código escrito en la descripción, 5) producto contenido en ella.
         let productoId: number | null = null;
         let productoDescripcion: string | null = null;
         if (codigo && empresaId) {
@@ -2081,6 +2083,43 @@ export class ComprasService {
           if (aprox) {
             productoId = aprox.id;
             productoDescripcion = aprox.descripcion;
+          }
+        }
+        // 4) Código del producto escrito dentro de la descripción de la factura
+        //    ("CORTADORA DE PLASMA CUT-60P REDBO" → producto CUT-60P).
+        if (!productoId && descripcion && empresaId) {
+          const codigos = codigosEnDescripcion(descripcion);
+          if (codigos.length) {
+            const porCodigo = await this.prisma.producto.findFirst({
+              where: {
+                empresaId,
+                estado: 'ACTIVO',
+                OR: codigos.flatMap((c) => [
+                  { codigo: { equals: c, mode: 'insensitive' as const } },
+                  { codigoBarras: c },
+                ]),
+              },
+              select: { id: true, descripcion: true },
+            });
+            if (porCodigo) {
+              productoId = porCodigo.id;
+              productoDescripcion = porCodigo.descripcion;
+            }
+          }
+        }
+        // 5) La descripción del producto contenida en la de la factura (la
+        //    factura suele agregar marca o modelo); se toma la más larga.
+        if (!productoId && descripcion && empresaId) {
+          const contenida = await this.prisma.$queryRaw<{ id: number; descripcion: string }[]>`
+            SELECT id, descripcion FROM "Producto"
+            WHERE "empresaId" = ${empresaId} AND estado = 'ACTIVO'
+              AND length(trim(descripcion)) >= ${MIN_DESCRIPCION_CONTENIDA}
+              AND position(lower(trim(descripcion)) in lower(${descripcion})) > 0
+            ORDER BY length(trim(descripcion)) DESC
+            LIMIT 1`;
+          if (contenida[0]) {
+            productoId = contenida[0].id;
+            productoDescripcion = contenida[0].descripcion;
           }
         }
 
