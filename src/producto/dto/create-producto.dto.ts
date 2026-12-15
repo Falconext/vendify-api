@@ -307,6 +307,11 @@ export class CreateProductoDto {
   @Type(() => Number)
   comisionPorcentaje?: number;
 
+  /** No paga comisión al vendedor (delivery, servicios). */
+  @IsOptional()
+  @IsBoolean()
+  sinComision?: boolean;
+
   // 🆕 FRACCIONAMIENTO
   @IsOptional()
   @IsString()

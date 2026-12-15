@@ -423,6 +423,7 @@ export class ProductoService {
       costoFijo?: number;
       comisionPorVenta?: number;
       comisionPorcentaje?: number;
+      sinComision?: boolean;
       // Campos Ofertas
       precioOferta?: number;
       fechaInicioOferta?: string | Date;
@@ -495,6 +496,7 @@ export class ProductoService {
       costoFijo,
       comisionPorVenta,
       comisionPorcentaje,
+      sinComision,
       precioOferta,
       fechaInicioOferta,
       fechaFinOferta,
@@ -694,6 +696,7 @@ export class ProductoService {
             comisionPorcentaje != null
               ? new Decimal(comisionPorcentaje)
               : undefined,
+          sinComision: typeof sinComision === 'boolean' ? sinComision : undefined,
           // Campos Ofertas — `null` explícito limpia la oferta; `undefined`/ausente la deja igual
           precioOferta:
             precioOferta === null
@@ -807,6 +810,7 @@ export class ProductoService {
             comisionPorcentaje != null
               ? new Decimal(comisionPorcentaje)
               : undefined,
+          sinComision: typeof sinComision === 'boolean' ? sinComision : undefined,
           // Campos Ofertas — `null` explícito limpia la oferta; `undefined`/ausente la deja igual
           precioOferta:
             precioOferta === null
@@ -1460,6 +1464,7 @@ export class ProductoService {
           costoFijo: true,
           comisionPorVenta: true,
           comisionPorcentaje: true,
+          sinComision: true,
           precioUnitario: true,
           moneda: true,
           precioOferta: true,
@@ -3210,6 +3215,7 @@ export class ProductoService {
       costoFijo?: number;
       comisionPorVenta?: number;
       comisionPorcentaje?: number;
+      sinComision?: boolean;
       imagenUrl?: string | null;
       removerImagen?: boolean;
       /** Enlace del video de la ficha. Cadena vacía = el empresario lo quitó. */
@@ -3753,6 +3759,8 @@ export class ProductoService {
           data.comisionPorcentaje !== undefined
             ? new Decimal(data.comisionPorcentaje)
             : undefined,
+        sinComision:
+          typeof data.sinComision === 'boolean' ? data.sinComision : undefined,
         // stock: data.stock, // DEPRECATED: No actualizar stock global directamente aquí, se hace vía triggers o agregación
         stockMinimo:
           data.stockMinimo !== undefined ? data.stockMinimo : undefined,

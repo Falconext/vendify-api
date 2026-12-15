@@ -710,6 +710,8 @@ model Producto {
   costoFijo           Decimal?             @default(0)
   comisionPorVenta    Decimal?
   comisionPorcentaje  Decimal?
+  /// No paga comisión al vendedor (delivery, servicios). Apagado por defecto (ELEINN 10-12).
+  sinComision         Boolean   @default(false)
   stockMaximo         Int?
   stockMinimo         Int?                 @default(0)
   descripcionLarga    String?

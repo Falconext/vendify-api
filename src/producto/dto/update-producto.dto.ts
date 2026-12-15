@@ -113,6 +113,11 @@ export class UpdateProductoDto {
   @Type(() => Number)
   comisionPorcentaje?: number;
 
+  /** No paga comisión al vendedor (delivery, servicios). */
+  @IsOptional()
+  @IsBoolean()
+  sinComision?: boolean;
+
   @IsOptional()
   @IsString()
   imagenUrl?: string | null;

@@ -383,3 +383,34 @@ describeSiHayBase('9. El período de liquidación también es hora de Perú', ()
     expect({ mes: c.mes, anio: c.anio }).toEqual({ mes: 10, anio: 2026 });
   });
 });
+
+describeSiHayBase('9. Producto que no paga comisión (delivery de ELEINN, 10-12)', () => {
+  let vendedoraGlobal: number;
+  let delivery: number;
+  let zapato: number;
+  beforeAll(async () => {
+    // Daira: 5% global; el delivery es un producto más (unidad NIU).
+    vendedoraGlobal = await nuevoVendedor(`daira${Date.now()}@qa.pe`, empresaId, { comisionGlobal: 5 });
+    delivery = await nuevoProducto(`D${Date.now()}`, empresaId, unidadId, { sinComision: true });
+    zapato = await nuevoProducto(`Z${Date.now()}`, empresaId, unidadId);
+  });
+
+  it('el delivery marcado no genera comisión', async () => {
+    expect(await vender({ fecha: LUNES, productoId: delivery, cantidad: 1, precio: 10, vendedor: vendedoraGlobal })).toEqual([]);
+  });
+
+  it('el producto común sigue pagando el 5% global', async () => {
+    expect(total(await vender({ fecha: LUNES, productoId: zapato, cantidad: 1, precio: 142, vendedor: vendedoraGlobal }))).toBe(7.1);
+  });
+
+  it('ni una regla ni la comisión del producto lo hacen pagar', async () => {
+    await prisma.producto.update({ where: { id: delivery }, data: { comisionPorVenta: 3 } });
+    await prisma.reglaComision.create({ data: { empresaId, montoFijo: 9 } });
+    expect(await vender({ fecha: LUNES, productoId: delivery, cantidad: 1, precio: 10, vendedor: vendedoraGlobal })).toEqual([]);
+  });
+
+  it('apagado (lo de siempre), el mismo producto vuelve a pagar', async () => {
+    await prisma.producto.update({ where: { id: delivery }, data: { sinComision: false, comisionPorVenta: 0 } });
+    expect(total(await vender({ fecha: LUNES, productoId: delivery, cantidad: 1, precio: 10, vendedor: vendedoraGlobal }))).toBe(0.5);
+  });
+});

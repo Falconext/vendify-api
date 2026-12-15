@@ -205,6 +205,7 @@ export class ComisionesService {
         descripcion: true,
         comisionPorVenta: true,
         comisionPorcentaje: true,
+        sinComision: true,
       },
     });
 
@@ -253,6 +254,9 @@ export class ComisionesService {
 
       const producto = productoMap.get(detalle.productoId);
       if (!producto) continue;
+      // "No paga comisión" (delivery, servicios): sin esto el % global del
+      // vendedor también se cobraba sobre el delivery (ELEINN, 10-12).
+      if (producto.sinComision) continue;
 
       const comisionFija = Number(producto.comisionPorVenta ?? 0);
       const comisionPct = Number(producto.comisionPorcentaje ?? 0);
