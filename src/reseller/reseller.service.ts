@@ -5,6 +5,12 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { guardarSecreto } from '../common/utils/secreto.util';
+import {
+  exigirImagenDeLaEmpresa,
+  keyDeUrlS3,
+} from '../common/utils/imagen-de-la-empresa';
+import { contrasenaInicial } from '../common/utils/contrasena-inicial';
 import {
   Reseller,
   ResellerRecarga,
@@ -153,6 +159,29 @@ export class ResellerService {
     const ext = ct.split('/')[1]?.replace('jpeg', 'jpg') || 'jpg';
     const key = `logos/reseller-${resellerId}/logo-${Date.now()}.${ext}`;
     return this.s3.uploadImage(file.buffer, key, ct);
+  }
+
+  /**
+   * El logo del cliente se firma después sacando la key de la URL. Una de S3
+   * tiene que ser la que subió ESTE distribuidor (`uploadLogo`), de la empresa
+   * cliente, o la que ya estaba guardada. Al crear (`empresaId` 0) todavía no
+   * hay empresa: solo vale la carpeta del distribuidor.
+   */
+  private async exigirLogoDelCliente(
+    resellerId: number,
+    logo: unknown,
+    empresaId: number,
+    guardado?: string | null,
+  ): Promise<void> {
+    if (keyDeUrlS3(logo)?.startsWith(`logos/reseller-${Number(resellerId)}/`))
+      return;
+    await exigirImagenDeLaEmpresa(
+      this.prisma,
+      [logo as string],
+      empresaId,
+      [guardado],
+      'El logo no pertenece a este cliente. Súbelo de nuevo desde tu equipo.',
+    );
   }
 
   private calculatePlanCostWithDiscount(planCost: number, discount: number) {
@@ -1051,8 +1080,10 @@ export class ResellerService {
         );
       }
 
-      // Generate temp password (or default) - In production use email service
-      const hashedPassword = await bcrypt.hash('123456', 10);
+      // Sin clave fija: se genera al azar y se devuelve UNA vez en la
+      // respuesta (`claveInicial`) para entregársela al reseller.
+      const claveInicial = contrasenaInicial();
+      const hashedPassword = await bcrypt.hash(claveInicial, 10);
 
       await tx.usuario.create({
         data: {
@@ -1072,7 +1103,7 @@ export class ResellerService {
         },
       });
 
-      return reseller;
+      return { ...reseller, claveInicial };
     });
   }
 
@@ -1438,6 +1469,10 @@ export class ResellerService {
     const inputUbigeo = this.normalizeUbigeo(data.ubigeo);
     if (!inputRuc) throw new BadRequestException('El RUC es obligatorio.');
     if (!inputEmail) throw new BadRequestException('El email es obligatorio.');
+    await this.exigirLogoDelCliente(resellerId, data.logo, 0);
+
+    // Clave del administrador cuando el reseller no escribe una (ver más abajo).
+    let claveGenerada: string | null = null;
 
     // Sistema/producto que correrá la empresa. Si es restaurante/hotel, tras
     // crear la empresa (fuente de verdad aquí) se aprovisiona su tenant en el
@@ -1623,11 +1658,11 @@ export class ResellerService {
             billingApiDemoBaseUrl: data.billingApiDemoBaseUrl || null,
             billingApiToken: data.billingApiToken || null,
             billingApiUser: data.billingApiUser || null,
-            billingApiPassword: data.billingApiPassword || null,
+            billingApiPassword: guardarSecreto(data.billingApiPassword) || null,
             providerId: data.providerId || null,
-            providerToken: data.providerToken || null,
+            providerToken: guardarSecreto(data.providerToken) || null,
             usuarioPse: data.usuarioPse || null,
-            contrasenaPse: data.contrasenaPse || null,
+            contrasenaPse: guardarSecreto(data.contrasenaPse) || null,
             usaDemo:
               data.usaDemo !== undefined
                 ? Boolean(data.usaDemo)
@@ -1687,7 +1722,10 @@ export class ResellerService {
         });
 
         // 6. Create User (Admin Empresa)
-        const hashedPassword = await bcrypt.hash(data.password || '123456', 10);
+        const hashedPassword = await bcrypt.hash(
+          data.password || (claveGenerada = contrasenaInicial()),
+          10,
+        );
         await tx.usuario.create({
           data: {
             nombre: data.representa || 'Administrador',
@@ -1840,7 +1878,8 @@ export class ResellerService {
       }
     }
 
-    return empresa;
+    // La clave generada solo sale acá, una vez; la que escribió el reseller no se repite.
+    return claveGenerada ? { ...empresa, claveInicial: claveGenerada } : empresa;
   }
 
   async consultarDocumento(numero: string, tipo: string) {
@@ -3138,15 +3177,15 @@ export class ResellerService {
       if (data.billingApiUser !== undefined)
         updateEmpresa.billingApiUser = data.billingApiUser || null;
       if (data.billingApiPassword !== undefined)
-        updateEmpresa.billingApiPassword = data.billingApiPassword || null;
+        updateEmpresa.billingApiPassword = guardarSecreto(data.billingApiPassword) || null;
       if (data.providerId !== undefined)
         updateEmpresa.providerId = data.providerId || null;
       if (data.providerToken !== undefined)
-        updateEmpresa.providerToken = data.providerToken || null;
+        updateEmpresa.providerToken = guardarSecreto(data.providerToken) || null;
       if (data.usuarioPse !== undefined)
         updateEmpresa.usuarioPse = data.usuarioPse || null;
       if (data.contrasenaPse !== undefined)
-        updateEmpresa.contrasenaPse = data.contrasenaPse || null;
+        updateEmpresa.contrasenaPse = guardarSecreto(data.contrasenaPse) || null;
       if (data.usaDemo !== undefined)
         updateEmpresa.usaDemo = Boolean(data.usaDemo);
 
@@ -3171,8 +3210,11 @@ export class ResellerService {
         if (data.adminEmail !== undefined) updateAdmin.email = data.adminEmail;
         if (data.adminCelular !== undefined)
           updateAdmin.celular = data.adminCelular;
-        if (data.adminPassword)
+        if (data.adminPassword) {
           updateAdmin.password = await bcrypt.hash(data.adminPassword, 10);
+          // Clave nueva puesta por otro: las sesiones abiertas dejan de valer.
+          updateAdmin.sesionVersion = { increment: 1 };
+        }
 
         await tx.usuario.update({
           where: { id: admin.id },
@@ -3262,6 +3304,12 @@ export class ResellerService {
       throw new NotFoundException(
         'Cliente no encontrado o no pertenece a este distribuidor',
       );
+    await this.exigirLogoDelCliente(
+      resellerId,
+      data.logo,
+      empresa.id,
+      empresa.logo,
+    );
 
     return this.prisma.$transaction(async (tx) => {
       const updateEmpresa: Prisma.EmpresaUpdateInput = {};
@@ -3488,8 +3536,11 @@ export class ResellerService {
         const updateAdmin: Prisma.UsuarioUpdateInput = {};
         if (data.adminEmail !== undefined) updateAdmin.email = data.adminEmail;
         if (data.telefono !== undefined) updateAdmin.celular = data.telefono;
-        if (data.adminPassword)
+        if (data.adminPassword) {
           updateAdmin.password = await bcrypt.hash(data.adminPassword, 10);
+          // Clave nueva puesta por otro: las sesiones abiertas dejan de valer.
+          updateAdmin.sesionVersion = { increment: 1 };
+        }
         if (Object.keys(updateAdmin).length) {
           await tx.usuario.update({
             where: { id: admin.id },

@@ -8,6 +8,9 @@
 import { PrismaClient } from '@prisma/client';
 import { KardexService } from '../src/kardex/kardex.service';
 import { ProductoService } from '../src/producto/producto.service';
+import { frenoProduccion } from '../src/scripts/freno-produccion';
+
+frenoProduccion();
 
 const prisma = new PrismaClient();
 const kardex = new KardexService(prisma as any, null as any, null as any);

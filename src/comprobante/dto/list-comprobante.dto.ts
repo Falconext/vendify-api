@@ -119,4 +119,11 @@ export class ListComprobanteDto {
   @IsOptional()
   @IsString()
   estadoOT?: string;
+
+  // Listado sin XML/CDR en cada fila: devuelve tieneXml/tieneCdr y el código
+  // de SUNAT en su lugar (ver adjuntos-sunat-listado.ts).
+  @IsOptional()
+  @Type(() => String)
+  @IsString()
+  sinAdjuntos?: string;
 }

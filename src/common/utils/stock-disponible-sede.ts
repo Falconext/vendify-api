@@ -1,4 +1,4 @@
-import { EstadoReserva, type PrismaClient } from '@prisma/client';
+import { EstadoReserva, type Prisma, type PrismaClient } from '@prisma/client';
 import { num } from './stock';
 import {
   cargarAsignadoPreventa,
@@ -19,8 +19,8 @@ import { disponibleTrasPreventa } from '../../preventas/preventa-asignacion';
  *   disponible = min(stock − reservas activas, stock − provisión), nunca < 0
  *
  * La provisión (`Producto.porcentajeProvision`) es la parte del stock que el
- * negocio guarda y no ofrece; las reservas activas son las PENDIENTE y
- * CONFIRMADA de esa sede.
+ * negocio guarda y no ofrece; las reservas activas son las CONFIRMADA y las
+ * PENDIENTE que no vencieron (`filtroReservaActiva`) de esa sede.
  *
  * Preventas (Empresa.preventaEnPedidos): lo ya apartado para pedidos en
  * preventa (`asignadoPreventa`) tampoco se le vende a otro. `asignadoPropio`
@@ -28,10 +28,30 @@ import { disponibleTrasPreventa } from '../../preventas/preventa-asignacion';
  * Sin esos datos (todas las empresas que no usan preventas) la cuenta es la
  * de siempre.
  */
-export const ESTADOS_RESERVA_ACTIVA: EstadoReserva[] = [
-  EstadoReserva.PENDIENTE,
-  EstadoReserva.CONFIRMADA,
-];
+/**
+ * Qué reservas apartan stock. Es el ÚNICO filtro: lo usan la venta, la tienda,
+ * el listado de productos, las preventas, la API y el alta de reservas.
+ *
+ *  - CONFIRMADA: siempre.
+ *  - PENDIENTE: mientras no pase su `fechaVencimiento` (sin fecha no vence).
+ *
+ * Antes la fecha se guardaba y nada la leía: una reserva PENDIENTE vencida
+ * apartaba unidades para siempre. No hay tarea que las cancele: la reserva
+ * queda PENDIENTE en el listado, solo deja de contar.
+ */
+export function filtroReservaActiva(
+  ahora: Date = new Date(),
+): Pick<Prisma.ReservaWhereInput, 'OR'> {
+  return {
+    OR: [
+      { estado: EstadoReserva.CONFIRMADA },
+      {
+        estado: EstadoReserva.PENDIENTE,
+        OR: [{ fechaVencimiento: null }, { fechaVencimiento: { gt: ahora } }],
+      },
+    ],
+  };
+}
 
 export function disponibleParaVenta(p: {
   stockBase: number;
@@ -152,7 +172,7 @@ export async function cargarStockPorSede(
             empresaId: params.empresaId,
             productoId: { in: ids },
             sedeId: { in: sedeIds },
-            estado: { in: ESTADOS_RESERVA_ACTIVA },
+            ...filtroReservaActiva(),
           },
           _sum: { cantidad: true },
         }) as unknown as Promise<ReservaSuma[]>),

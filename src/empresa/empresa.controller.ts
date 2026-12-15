@@ -14,6 +14,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { empresaSinSecretos } from './empresa-mia';
+import { enmascararSecretosEmpresa } from '../common/security/secretos-empresa';
 import { EmpresaService } from './empresa.service';
 import { CreateEmpresaDto } from './dto/create-empresa.dto';
 import { ListEmpresaDto } from './dto/list-empresa.dto';
@@ -148,7 +149,7 @@ export class EmpresaController {
       user.sistemaProducto,
     );
     res.locals.message = 'Empresa actualizada correctamente';
-    return result;
+    return enmascararSecretosEmpresa(result as any);
   }
 
   @Patch(':id/estado')
@@ -529,6 +530,7 @@ export class EmpresaController {
   ) {
     const empresa = await this.empresaService.obtenerPorId(id);
     res.locals.message = 'Empresa obtenida correctamente';
-    return empresa;
+    // Las credenciales no viajan: salen enmascaradas (ver secretos-empresa.ts).
+    return enmascararSecretosEmpresa(empresa as any);
   }
 }

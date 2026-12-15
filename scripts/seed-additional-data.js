@@ -1,4 +1,7 @@
 const { PrismaClient } = require('@prisma/client');
+// Freno de producción: el helper está en TypeScript, por eso el registro de ts-node.
+require('ts-node/register/transpile-only');
+require('../src/scripts/freno-produccion').frenoProduccion();
 
 const prisma = new PrismaClient();
 

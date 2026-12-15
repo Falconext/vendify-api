@@ -16,6 +16,9 @@
  * comisiones nuevas guardan el precio exacto usado al emitir.
  */
 import { PrismaClient } from '@prisma/client';
+import { frenoProduccion } from './freno-produccion';
+
+frenoProduccion();
 
 const prisma = new PrismaClient();
 const n = (v: unknown): number => Number((v as any) ?? 0);

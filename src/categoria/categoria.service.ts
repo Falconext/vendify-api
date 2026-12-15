@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { EstadoType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { exigirImagenDeLaEmpresa } from '../common/utils/imagen-de-la-empresa';
 import { CreateCategoriaDto } from './dto/create-categoria.dto';
 import { S3Service } from '../s3/s3.service';
 
@@ -65,6 +66,7 @@ export class CategoriaService {
         'Ya existe una categoría con ese nombre en tu empresa',
       );
     const padreId = await this.validarPadre(empresaId, dto.padreId);
+    await exigirImagenDeLaEmpresa(this.prisma, [dto.imagenUrl], empresaId);
     return this.prisma.categoria.create({
       data: {
         nombre: dto.nombre,
@@ -112,6 +114,9 @@ export class CategoriaService {
     });
     if (!categoria) throw new NotFoundException('Categoría no encontrada');
     const padreId = await this.validarPadre(empresaId, dto.padreId, id);
+    await exigirImagenDeLaEmpresa(this.prisma, [dto.imagenUrl], empresaId, [
+      categoria.imagenUrl,
+    ]);
     return this.prisma.categoria.update({
       where: { id },
       data: {

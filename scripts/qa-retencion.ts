@@ -17,6 +17,9 @@
 import { PrismaClient } from '@prisma/client';
 import { ClienteService } from '../src/cliente/cliente.service';
 import { aplicaRetencion, calcularRetencion } from '../src/comprobante/retencion';
+import { frenoProduccion } from '../src/scripts/freno-produccion';
+
+frenoProduccion();
 
 const prisma = new PrismaClient();
 const service = new ClienteService(prisma as any);

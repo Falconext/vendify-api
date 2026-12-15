@@ -19,6 +19,9 @@ import type { Response } from 'express';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { ModuleAccessGuard } from '../common/guards/module-access.guard';
 import { RequiresModule } from '../common/decorators/module.decorator';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { RequiresPermission } from '../common/decorators/permission.decorator';
 import { KardexService } from './kardex.service';
 import { FiltrosKardexDto, FiltrosReporteDto } from './dto/filtros-kardex.dto';
 import {
@@ -30,8 +33,13 @@ import { TrasladoKardexDto } from './dto/traslado-kardex.dto';
 import { Auditar } from '../auditoria/auditar.decorator';
 import { AUD } from '../auditoria/reglas';
 
+// El plan debe traer Kardex (toda la clase). El permiso fino del usuario
+// (`kardex`, el mismo código que usa el menú) se exige solo en las ESCRITURAS:
+// antes cualquier usuario de la empresa podía ajustar o trasladar stock por
+// URL. Las lecturas quedan como estaban porque otras pantallas las consultan
+// (Finanzas lee inventario-valorizado y dashboard).
 @Controller('kardex')
-@UseGuards(JwtAuthGuard, ModuleAccessGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, ModuleAccessGuard, PermissionsGuard)
 @RequiresModule('kardex')
 export class KardexController {
   constructor(private readonly kardexService: KardexService) {}
@@ -83,6 +91,7 @@ export class KardexController {
    * Realiza un ajuste de inventario individual
    */
   @Post('ajuste')
+  @RequiresPermission('kardex')
   @Auditar(AUD.stockAjustar)
   async realizarAjusteInventario(
     @Body(ValidationPipe) ajusteDto: AjusteInventarioDto,
@@ -108,6 +117,7 @@ export class KardexController {
    * Realiza ajuste masivo de inventario
    */
   @Post('ajuste-masivo')
+  @RequiresPermission('kardex')
   @Auditar(AUD.stockAjustarMasivo)
   async realizarAjusteMasivo(
     @Body(ValidationPipe) ajusteMasivoDto: AjusteMasivoDto,
@@ -133,6 +143,7 @@ export class KardexController {
    * Realiza el traslado de productos entre sedes
    */
   @Post('traslado')
+  @RequiresPermission('kardex')
   async realizarTraslado(
     @Body(ValidationPipe) trasladoDto: TrasladoKardexDto,
     @Request() req,
@@ -425,6 +436,7 @@ export class KardexController {
   }
 
   @Post('series-garantias')
+  @RequiresPermission('kardex')
   async crearSerie(@Request() req, @Body() body: any) {
     const empresaId = req.user.empresaId;
     if (!empresaId)
@@ -433,6 +445,7 @@ export class KardexController {
   }
 
   @Patch('series-garantias/:id')
+  @RequiresPermission('kardex')
   async actualizarSerie(
     @Request() req,
     @Param('id', ParseIntPipe) id: number,
@@ -445,6 +458,7 @@ export class KardexController {
   }
 
   @Delete('series-garantias/:id')
+  @RequiresPermission('kardex')
   async eliminarSerie(@Request() req, @Param('id', ParseIntPipe) id: number) {
     const empresaId = req.user.empresaId;
     if (!empresaId)
@@ -487,6 +501,7 @@ export class KardexController {
   }
 
   @Post('series-garantias/:id/reclamos')
+  @RequiresPermission('kardex')
   async crearReclamo(
     @Request() req,
     @Param('id', ParseIntPipe) serieId: number,
@@ -510,6 +525,7 @@ export class KardexController {
   }
 
   @Patch('reclamos-garantia/:reclamoId')
+  @RequiresPermission('kardex')
   async actualizarReclamo(
     @Request() req,
     @Param('reclamoId', ParseIntPipe) reclamoId: number,
@@ -522,6 +538,7 @@ export class KardexController {
   }
 
   @Delete('reclamos-garantia/:reclamoId')
+  @RequiresPermission('kardex')
   async eliminarReclamo(
     @Request() req,
     @Param('reclamoId', ParseIntPipe) reclamoId: number,

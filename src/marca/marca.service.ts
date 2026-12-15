@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { exigirImagenDeLaEmpresa } from '../common/utils/imagen-de-la-empresa';
 import { CreateMarcaDto } from './dto/create-marca.dto';
 import { S3Service } from '../s3/s3.service';
 
@@ -22,6 +23,7 @@ export class MarcaService {
       throw new ForbiddenException(
         'Ya existe una marca con ese nombre en tu empresa',
       );
+    await exigirImagenDeLaEmpresa(this.prisma, [dto.imagenUrl], empresaId);
     return this.prisma.marca.create({
       data: { nombre: dto.nombre, imagenUrl: dto.imagenUrl, empresaId },
     });
@@ -53,6 +55,9 @@ export class MarcaService {
     });
     if (existe)
       throw new ForbiddenException('Ya existe otra marca con ese nombre');
+    await exigirImagenDeLaEmpresa(this.prisma, [dto.imagenUrl], empresaId, [
+      marca.imagenUrl,
+    ]);
     return this.prisma.marca.update({
       where: { id },
       data: { nombre: dto.nombre, imagenUrl: dto.imagenUrl },

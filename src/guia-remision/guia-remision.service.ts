@@ -39,6 +39,7 @@ import {
   itemsDelTraslado,
   type DetalleTrasladable,
 } from './traslado-entre-sedes';
+import { leerSecreto } from '../common/utils/secreto.util';
 
 @Injectable()
 export class GuiaRemisionService {
@@ -985,7 +986,7 @@ export class GuiaRemisionService {
       let resultado = await this.sunatGuiaService.enviarGuia(
         guiaParaEnviar,
         empresa.usuarioPse || '',
-        empresa.contrasenaPse || '',
+        leerSecreto(empresa.contrasenaPse) || '',
         usaDemo,
       );
 
@@ -1025,7 +1026,7 @@ export class GuiaRemisionService {
         resultado = await this.sunatGuiaService.enviarGuia(
           guiaParaEnviar,
           empresa.usuarioPse || '',
-          empresa.contrasenaPse || '',
+          leerSecreto(empresa.contrasenaPse) || '',
           usaDemo,
         );
       }

@@ -1,16 +1,35 @@
+/**
+ * Pone en 50 el stock de los productos activos de UNA empresa (datos de demo).
+ *
+ * Antes corría sobre TODAS las empresas, sin filtro ni confirmación: contra la
+ * base de producción habría pisado el inventario de todos los clientes.
+ *
+ * Uso:  npx ts-node src/scripts/reset-stock-50.ts --empresa=<id>
+ *       (contra una base que no sea local, además: --si-es-produccion)
+ */
 import { PrismaClient } from '@prisma/client';
+import { exigirEmpresa, frenoProduccion } from './freno-produccion';
+
+frenoProduccion();
+const EMPRESA_ID = exigirEmpresa();
 
 const prisma = new PrismaClient();
 const STOCK_OBJETIVO = 50;
 
 async function main() {
+  const empresaElegida = await prisma.empresa.findUnique({
+    where: { id: EMPRESA_ID },
+    select: { id: true, razonSocial: true },
+  });
+  if (!empresaElegida) throw new Error(`No existe la empresa ${EMPRESA_ID}.`);
   console.log(
-    `🚀 Iniciando actualización de stock a ${STOCK_OBJETIVO} unidades...`,
+    `🚀 Iniciando actualización de stock a ${STOCK_OBJETIVO} unidades en "${empresaElegida.razonSocial}" (${empresaElegida.id})...`,
   );
 
   // 1. Actualizar campo legacy Producto.stock
   const resultProducto = await prisma.producto.updateMany({
     where: {
+      empresaId: EMPRESA_ID,
       estado: { not: 'INACTIVO' as any },
     },
     data: {
@@ -23,6 +42,7 @@ async function main() {
 
   // 2. Actualizar registros existentes en ProductoStock
   const resultProductoStock = await prisma.productoStock.updateMany({
+    where: { producto: { empresaId: EMPRESA_ID } },
     data: {
       stock: STOCK_OBJETIVO,
     },
@@ -35,6 +55,7 @@ async function main() {
   console.log('🔍 Verificando productos sin registro en ProductoStock...');
 
   const empresas = await prisma.empresa.findMany({
+    where: { id: EMPRESA_ID },
     include: { sedes: { where: { esPrincipal: true } } },
   });
 
@@ -87,7 +108,7 @@ async function main() {
   );
   console.log(`   - ProductoStock creados:      ${creados} registros nuevos`);
   console.log(
-    `\n🎉 Todos los productos ahora tienen ${STOCK_OBJETIVO} unidades de stock.`,
+    `\n🎉 Los productos de la empresa ${EMPRESA_ID} ahora tienen ${STOCK_OBJETIVO} unidades de stock.`,
   );
 }
 

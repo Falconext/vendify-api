@@ -101,6 +101,30 @@ export class OrdenCompraService {
     };
   }
 
+  /**
+   * El proveedor y la sede llegan en el cuerpo: se exige que sean de la
+   * empresa tanto al crear como al editar (antes solo al crear, y la sede
+   * nunca).
+   */
+  private async exigirProveedorYSede(
+    empresaId: number,
+    proveedorId: number,
+    sedeId?: number | null,
+  ) {
+    const proveedor = await this.prisma.cliente.findFirst({
+      where: { id: proveedorId, empresaId },
+      select: { id: true },
+    });
+    if (!proveedor) throw new NotFoundException('Proveedor no encontrado');
+    await exigirDeLaEmpresa(
+      this.prisma,
+      'sede',
+      [sedeId],
+      empresaId,
+      'La sede no pertenece a la empresa',
+    );
+  }
+
   async crear(
     empresaId: number,
     usuarioId: number,
@@ -117,11 +141,7 @@ export class OrdenCompraService {
       empresaId,
       'Uno de los productos no existe o no pertenece a la empresa',
     );
-    const proveedor = await this.prisma.cliente.findFirst({
-      where: { id: dto.proveedorId, empresaId },
-      select: { id: true },
-    });
-    if (!proveedor) throw new NotFoundException('Proveedor no encontrado');
+    await this.exigirProveedorYSede(empresaId, dto.proveedorId, dto.sedeId);
 
     const aplicaIgv = dto.aplicaIgv !== false;
     const igvIncluido = aplicaIgv && dto.igvIncluido === true;
@@ -524,6 +544,7 @@ export class OrdenCompraService {
     if (!dto.detalles?.length) {
       throw new BadRequestException('La orden debe tener al menos un ítem');
     }
+    await this.exigirProveedorYSede(empresaId, dto.proveedorId, dto.sedeId);
     const aplicaIgv = dto.aplicaIgv !== false;
     const igvIncluido = aplicaIgv && dto.igvIncluido === true;
     const totales = await this.calcularTotales(
@@ -614,6 +635,13 @@ export class OrdenCompraService {
     if (orden.estado === 'ANULADA') {
       throw new BadRequestException('La orden está anulada');
     }
+    await exigirDeLaEmpresa(
+      this.prisma,
+      'sede',
+      [dto.sedeId],
+      empresaId,
+      'La sede no pertenece a la empresa',
+    );
 
     // ¿La orden se emitió sin IGV? No hay columna `aplicaIgv`: se deduce del
     // monto guardado, el mismo criterio que ya usa el PDF de la orden. Si el

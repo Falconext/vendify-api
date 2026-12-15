@@ -4,6 +4,7 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import { resolveJwtSecret } from '../jwt-secret';
+import { esTokenDeAcceso, versionDeToken } from '../token-sesion';
 import { planBloqueado } from '../../common/utils/fecha-lima';
 
 export type JwtPayload = {
@@ -12,7 +13,10 @@ export type JwtPayload = {
   empresaId: number | null;
   sedeId?: number | null;
   sistemaNegocio?: string | null;
-  sistemaProducto?: string | null;
+  sistemaProducto?: string | null;  // Ver token-sesion.ts. Opcionales: los tokens anteriores no los traen.
+  typ?: 'access' | 'refresh';
+  sv?: number;
+  sid?: string;
 };
 
 @Injectable()
@@ -29,12 +33,17 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: JwtPayload) {
+    // El refresh token se firma con el mismo secreto: no sirve como Bearer.
+    if (!esTokenDeAcceso(payload)) {
+      throw new UnauthorizedException('Sesion invalida');
+    }
     const user = await this.prisma.usuario.findUnique({
       where: { id: payload.sub },
       select: {
         id: true,
         rol: true,
         estado: true,
+        sesionVersion: true,
         empresaId: true,
         sistemaNegocio: true,
         sistemaProducto: true,
@@ -66,6 +75,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     if (!user || user.estado !== 'ACTIVO') {
       throw new UnauthorizedException('Sesion invalida');
+    }
+    // Cambio de clave o "cerrar todas las sesiones" suben la versión: el token
+    // emitido antes ya no vale. Un token sin `sv` (anterior al campo) es versión 0.
+    if (versionDeToken(payload) !== (user.sesionVersion ?? 0)) {
+      throw new UnauthorizedException('Sesion expirada');
     }
 
     const isSystemUser =
@@ -122,6 +136,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       repartidorId: user.repartidorId ?? null,
       // Sedes asignadas donde no emite ventas (ver puede-vender-en-sede.util).
       sedesSinVenta: user.sedesAsignadas.map((s) => s.sedeId),
+      // Sesión del token: para conservarla cuando el usuario cambia su clave.
+      sid: payload.sid ?? null,
     };
   }
 }

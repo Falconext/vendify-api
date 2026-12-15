@@ -98,6 +98,22 @@ export class AuthController {
     return tokens;
   }
 
+  /**
+   * Cierra todas las sesiones del usuario (web y app), incluida esta: los
+   * access tokens emitidos dejan de valer y se borran los refresh.
+   */
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(200)
+  @Post('logout-all')
+  async logoutAll(
+    @User() user: any,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    await this.authService.cerrarTodasLasSesiones(user.id ?? user.sub);
+    res.locals.message = 'Se cerraron todas las sesiones';
+    return { ok: true };
+  }
+
   @HttpCode(200)
   @Post('forgot-password')
   async forgotPassword(

@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { BajaSunat } from '@prisma/client';
 import { Cron } from '@nestjs/schedule';
+import { ConCandado } from '../common/utils/candado-job';
 import { PrismaService } from '../prisma/prisma.service';
 import { EnviarSunatService } from './enviar-sunat.service';
 import { ComprobanteService } from './comprobante.service';
@@ -254,6 +255,7 @@ export class BajaSunatService {
 
   /** Las bajas que quedaron esperando a SUNAT se terminan solas. */
   @Cron('*/10 * * * *')
+  @ConCandado('baja-sunat-pendientes')
   async revisarPendientes() {
     if (process.env.SUNAT_JOBS_ENABLED === 'false') return;
     const pendientes = await this.prisma.bajaSunat.findMany({

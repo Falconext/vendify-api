@@ -9,6 +9,8 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { Logger } from '@nestjs/common';
 import { resolveJwtSecret } from '../auth/jwt-secret';
+import { esTokenDeAcceso, versionDeToken } from '../auth/token-sesion';
+import { PrismaService } from '../prisma/prisma.service';
 
 const allowedSocketOrigins = [
   'http://localhost:5173',
@@ -63,6 +65,7 @@ export class NotificacionesGateway
   constructor(
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly prisma: PrismaService,
   ) {}
 
   async handleConnection(client: Socket) {
@@ -76,8 +79,23 @@ export class NotificacionesGateway
 
       const secret = resolveJwtSecret(this.configService);
       const payload = await this.jwtService.verifyAsync(token, { secret });
+      // Solo tokens de acceso: el refresh se firma con el mismo secreto.
+      if (!esTokenDeAcceso(payload)) {
+        client.disconnect();
+        return;
+      }
 
       const usuarioId = payload.sub;
+      // Misma regla que el Bearer: un token de una sesión ya cerrada
+      // (cambio de clave, "cerrar todas") no abre socket.
+      const usuario = await this.prisma.usuario.findUnique({
+        where: { id: Number(usuarioId) },
+        select: { sesionVersion: true },
+      });
+      if (!usuario || versionDeToken(payload) !== (usuario.sesionVersion ?? 0)) {
+        client.disconnect();
+        return;
+      }
       client.data.usuarioId = usuarioId;
 
       // Agregar socket a la lista de conexiones del usuario

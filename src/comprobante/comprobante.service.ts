@@ -6,7 +6,7 @@ import { resolverDespachoAgrupado, selectDespachoAgrupado } from '../envio-despa
 import { num, round3 } from '../common/utils/stock';
 import {
   disponibleParaVenta,
-  ESTADOS_RESERVA_ACTIVA,
+  filtroReservaActiva,
 } from '../common/utils/stock-disponible-sede';
 import { mensajeSedeDistinta } from '../tienda/stock-tienda';
 import { ventasDelUsuario } from '../common/utils/alcance-lectura';
@@ -118,6 +118,7 @@ import {
 } from './pdf-generator.service';
 import { generarQrSunatDataUrl } from './qr-sunat.util';
 import { diaDeEnvio } from './dia-de-envio';
+import { leerSecreto } from '../common/utils/secreto.util';
 import {
   baseRetencion,
   esRetencion,
@@ -152,6 +153,12 @@ import {
 import { debeRevisarDobleSubmit } from '../integraciones/idempotencia/anti-doble-submit';
 import { afectacionDeLinea } from '../producto/afectacion-igv';
 import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
+import { generarTokenPdf, validarTokenPdf } from './token-pdf-publico';
+import {
+  leerAdjuntosSunat,
+  pideSinAdjuntos,
+  SIN_ADJUNTOS_SUNAT,
+} from './adjuntos-sunat-listado';
 
 const CAMPOS_DESPACHO_LISTA = {
   id: true,
@@ -263,6 +270,41 @@ export class ComprobanteService {
     // Solo para avisos al administrador (sobrante de adelanto); las specs no lo pasan.
     @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
+
+  /**
+   * `vendedorCampoId` y `listaPrecioId` llegan en el cuerpo y se guardan sin FK:
+   * sin esto la venta (y su comisión) se podía atribuir a un usuario de otra
+   * empresa, o quedar apuntando a la lista de precios de otra.
+   */
+  private async exigirVendedorYListaDeLaEmpresa(
+    empresaId: number,
+    input: { vendedorCampoId?: unknown; listaPrecioId?: unknown },
+  ): Promise<void> {
+    await exigirDeLaEmpresa(
+      this.prisma,
+      'usuario',
+      [input?.vendedorCampoId as any],
+      empresaId,
+      'El vendedor seleccionado no pertenece a esta empresa',
+    );
+    try {
+      await exigirDeLaEmpresa(
+        this.prisma,
+        'listaPrecio',
+        [input?.listaPrecioId as any],
+        empresaId,
+        'La lista de precios no pertenece a esta empresa',
+      );
+    } catch (e) {
+      // Una lista ya eliminada no es de nadie: la nota o el pedido que se está
+      // convirtiendo la sigue nombrando (el comprobante guarda id y nombre sin
+      // FK justamente para sobrevivir al borrado) y no debe bloquear la venta.
+      const existe = await this.prisma.listaPrecio.count({
+        where: { id: Number(input?.listaPrecioId) },
+      });
+      if (existe > 0) throw e;
+    }
+  }
 
   private normalizarMedioPago(value?: string) {
     return String(value || 'EFECTIVO')
@@ -476,6 +518,12 @@ export class ComprobanteService {
     soloPendientesSunat?: string | boolean;
     /** Filtro rápido "Pedidos sin convertir" (ver filtros-listado.ts). */
     sinConvertir?: string | boolean;
+    /**
+     * Sin XML/CDR en cada fila (ver adjuntos-sunat-listado.ts). Lo pide la web;
+     * la app móvil todavía baja el XML y el CDR desde el listado, por eso no es
+     * el comportamiento por defecto.
+     */
+    sinAdjuntos?: string | boolean;
   }) {
     const {
       empresaId,
@@ -616,12 +664,14 @@ export class ComprobanteService {
         where.AND = [...(where.AND ?? []), PEDIDOS_SIN_CONVERTIR];
       }
 
+      const sinAdjuntos = pideSinAdjuntos(params.sinAdjuntos);
       const [rawItems, totalDb] = await Promise.all([
         this.prisma.comprobante.findMany({
           where,
           skip,
           take: limit,
           orderBy: [{ [sort]: order }, { id: 'desc' }] as any,
+          ...(sinAdjuntos ? { omit: SIN_ADJUNTOS_SUNAT } : {}),
           include: {
             cliente: {
               select: {
@@ -871,6 +921,14 @@ export class ComprobanteService {
         );
       }
 
+      // En vez del XML y el CDR: si existen y qué respondió SUNAT.
+      const adjuntos = sinAdjuntos
+        ? await leerAdjuntosSunat(
+            this.prisma as any,
+            rawItems.filter((it) => tiposFormales.includes(it.tipoDoc)).map((it) => it.id),
+          )
+        : null;
+
       // Mapear etiqueta de comprobante (estadoPago/saldo ya vienen de DB si existen)
       const mapped = await Promise.all(
         rawItems.map(async (it) => {
@@ -922,6 +980,14 @@ export class ComprobanteService {
           }
           return {
             ...it,
+            ...(adjuntos
+              ? (adjuntos.get(it.id) ?? {
+                  tieneXml: false,
+                  tieneCdr: false,
+                  sunatCode: null,
+                  sunatCdrEstado: null,
+                })
+              : {}),
             detalles,
             comprobante,
             convertidoA: convertidoMap.get(it.id) ?? null,
@@ -1890,6 +1956,15 @@ export class ComprobanteService {
       throw new BadRequestException(e?.message || 'Monto inválido');
     }
 
+    // Antes del primer pago: una cuenta de otra empresa cortaría el cobro a medias.
+    await exigirDeLaEmpresa(
+      this.prisma,
+      'cuentaBancaria',
+      [input?.cuentaBancariaId],
+      empresaId,
+      'La cuenta bancaria destino no pertenece a la empresa',
+    );
+
     const aplicados: { id: number; documento: string; monto: number }[] = [];
     for (const parte of reparto) {
       const nota = notas.find((n) => n.id === parte.id)!;
@@ -1979,6 +2054,15 @@ export class ComprobanteService {
         `El monto no puede exceder el saldo pendiente (${saldoActual.toFixed(2)})`,
       );
     }
+
+    // La cuenta destino la elige quien cobra: no puede ser la de otra empresa.
+    await exigirDeLaEmpresa(
+      this.prisma,
+      'cuentaBancaria',
+      [input?.cuentaBancariaId],
+      comp.empresaId,
+      'La cuenta bancaria destino no pertenece a la empresa',
+    );
 
     // Create payment record
     const medioPagoNormalizado = (input?.medioPago ?? 'EFECTIVO').toUpperCase();
@@ -3738,7 +3822,7 @@ export class ComprobanteService {
           empresaId: data.empresaId,
           sedeId,
           productoId,
-          estado: { in: ESTADOS_RESERVA_ACTIVA },
+          ...filtroReservaActiva(),
         },
       });
       const reservado = num(reservasActivas._sum.cantidad);
@@ -4618,6 +4702,7 @@ export class ComprobanteService {
       empresaId,
       'Uno de los productos no existe o no pertenece a la empresa',
     );
+    await this.exigirVendedorYListaDeLaEmpresa(empresaId, input);
     // El tipo del afectado sale de la serie (F/B): la serie de la ND depende de él.
     const tipoAfectadoND =
       formalTipo === '08'
@@ -6911,6 +6996,7 @@ export class ComprobanteService {
       empresaId,
       'Uno de los productos no existe o no pertenece a la empresa',
     );
+    await this.exigirVendedorYListaDeLaEmpresa(empresaId, input);
     const {
       detalleFinal,
       mtoOperGravadas,
@@ -7952,6 +8038,10 @@ export class ComprobanteService {
       empresaId,
       'Uno de los productos no existe o no pertenece a la empresa',
     );
+    // Solo si la edición cambia el vendedor: el que ya tenía no se vuelve a revisar.
+    if (vendedorCampoId != null && vendedorCampoId !== comp.vendedorCampoId) {
+      await this.exigirVendedorYListaDeLaEmpresa(empresaId, { vendedorCampoId });
+    }
 
     // Una NP (o una OT de `crearOT`) puede no haber descontado nunca: entonces
     // lo anterior no cuenta, y lo nuevo solo si se marcó "Descontar del stock
@@ -9576,8 +9666,7 @@ export class ComprobanteService {
 
   // ─── URL pública con token HMAC (sin S3) ─────────────────────────────────
 
-  private tokenPdf(id: number): string {
-    const crypto = require('crypto');
+  private secretoPdf(): string {
     const secret = process.env.PDF_TOKEN_SECRET || process.env.JWT_SECRET;
     if (
       !secret ||
@@ -9587,21 +9676,19 @@ export class ComprobanteService {
         'PDF_TOKEN_SECRET o JWT_SECRET debe tener al menos 32 caracteres.',
       );
     }
-    return crypto
-      .createHmac('sha256', secret)
-      .update(`pdf:${id}`)
-      .digest('hex');
+    return secret;
   }
 
   generarUrlPdfPublico(id: number, formato: FormatoPdf = 'a4'): string {
     const base = process.env.BACKEND_URL || 'http://localhost:4001';
-    const token = this.tokenPdf(id);
+    // Con vencimiento (ver token-pdf-publico.ts); los enlaces viejos siguen valiendo.
+    const token = generarTokenPdf(this.secretoPdf(), id);
     const sufijo = formato === 'a4' ? '' : `&formato=${formato}`;
     return `${base}/api/comprobante/${id}/pdf-publico?token=${token}${sufijo}`;
   }
 
   validarTokenPdf(id: number, token: string): boolean {
-    return token === this.tokenPdf(id);
+    return validarTokenPdf(this.secretoPdf(), id, token);
   }
 
   private getPlatformWhatsAppCredentials(): {
@@ -9649,7 +9736,7 @@ export class ComprobanteService {
       }
 
       return {
-        token: empresa.whatsappApiToken,
+        token: leerSecreto(empresa.whatsappApiToken) as string,
         phoneNumberId: empresa.whatsappPhoneNumberId,
         source: 'EMPRESA',
       };

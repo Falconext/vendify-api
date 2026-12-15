@@ -7,6 +7,7 @@ import {
 import { Observable } from 'rxjs';
 import { map } from 'rxjs/operators';
 import {
+  descifrarSecretosRespuesta,
   limpiarSecretosRespuesta,
   rolVeSecretos,
 } from '../security/secretos-empresa';
@@ -22,7 +23,10 @@ export class ResponseInterceptor implements NestInterceptor {
     // `include: { empresa: true }`. Solo sistema y reseller las administran.
     const request = ctx.getRequest();
     const limpiar = (data: unknown) =>
-      rolVeSecretos(request?.user?.rol) ? data : limpiarSecretosRespuesta(data);
+      rolVeSecretos(request?.user?.rol)
+        ? // Quien las administra las recibe legibles aunque estén cifradas.
+          descifrarSecretosRespuesta(data)
+        : limpiarSecretosRespuesta(data);
 
     const message = response.locals?.message ?? 'OK';
 

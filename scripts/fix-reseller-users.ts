@@ -1,5 +1,8 @@
 
 import { PrismaClient } from '@prisma/client';
+import { frenoProduccion } from '../src/scripts/freno-produccion';
+
+frenoProduccion();
 
 const prisma = new PrismaClient();
 

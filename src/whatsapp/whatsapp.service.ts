@@ -1,6 +1,7 @@
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
+import { guardarSecreto, leerSecreto } from '../common/utils/secreto.util';
 import axios from 'axios';
 
 interface EnviarComprobanteParams {
@@ -97,7 +98,8 @@ export class WhatsAppService {
       }
 
       return {
-        token: empresa.whatsappApiToken,
+        // Cifrado o en texto plano (secreto.util): se lee igual.
+        token: leerSecreto(empresa.whatsappApiToken) as string,
         phoneId: empresa.whatsappPhoneNumberId,
         source: 'EMPRESA',
       };

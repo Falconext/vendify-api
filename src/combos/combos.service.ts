@@ -5,6 +5,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { exigirImagenDeLaEmpresa } from '../common/utils/imagen-de-la-empresa';
 import { CreateComboDto, UpdateComboDto } from './dto';
 import { S3Service } from '../s3/s3.service';
 import {
@@ -84,6 +85,8 @@ export class CombosService {
 
     // 4. Descuento: 0 si el kit no es más barato que por separado (nunca negativo).
     const descuentoPorcentaje = descuentoDelKit(precioRegular, dto.precioCombo);
+
+    await exigirImagenDeLaEmpresa(this.prisma, [dto.imagenUrl], empresaId);
 
     // 5. Crear combo con items
     const creado = await this.prisma.combo.create({
@@ -210,6 +213,9 @@ export class CombosService {
   async update(id: number, empresaId: number, dto: UpdateComboDto) {
     // Verificar que el combo existe
     const actual = await this.findOne(id, empresaId);
+    await exigirImagenDeLaEmpresa(this.prisma, [dto.imagenUrl], empresaId, [
+      (actual as any).imagenUrl,
+    ]);
     const yaEnElKit = new Set((actual.items ?? []).map((i) => i.productoId));
 
     // Si se actualizan los items, recalcular precios
@@ -468,6 +474,9 @@ export class CombosService {
     if (!imagenUrl || typeof imagenUrl !== 'string') {
       throw new BadRequestException('imagenUrl es requerido');
     }
+    await exigirImagenDeLaEmpresa(this.prisma, [imagenUrl], empresaId, [
+      combo.imagenUrl,
+    ]);
 
     await this.prisma.combo.update({
       where: { id: comboId },

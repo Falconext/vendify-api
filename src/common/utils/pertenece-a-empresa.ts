@@ -10,9 +10,12 @@ type Modelo =
   | 'marca'
   | 'sede'
   | 'cuentaBancaria'
+  | 'usuario'
+  | 'listaPrecio'
   | 'pedidoLogistica'
   | 'conductorLogistica'
   | 'vehiculoLogistica'
+  | 'tipoVehiculoLogistica'
   | 'almacenLogistica';
 
 /**

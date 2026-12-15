@@ -22,7 +22,11 @@ import {
   empresaSinSecretos,
   validarComprobanteDefault,
 } from './empresa-mia';
-import { MARCADOR_SECRETO } from '../common/security/secretos-empresa';
+import {
+  MARCADOR_SECRETO,
+  SECRETOS_EMPRESA,
+  esMarcadorSecreto,
+} from '../common/security/secretos-empresa';
 import {
   CreateCuentaBancariaDto,
   UpdateCuentaBancariaDto,
@@ -32,7 +36,13 @@ import { WhatsAppService } from '../whatsapp/whatsapp.service';
 import axios from 'axios';
 import * as XLSX from 'xlsx';
 import { PdfGeneratorService } from '../comprobante/pdf-generator.service';
-import { cifrarSecreto } from '../common/utils/secreto.util';
+import {
+  cifrarSecreto,
+  guardarSecreto,
+  leerSecreto,
+} from '../common/utils/secreto.util';
+import { exigirImagenDeLaEmpresa } from '../common/utils/imagen-de-la-empresa';
+import { contrasenaInicial } from '../common/utils/contrasena-inicial';
 import {
   formatFechaLima,
   getDiasRestantesLima,
@@ -569,7 +579,7 @@ export class EmpresaService {
       // Facturación QPSE (creds aprovisionadas por empresa desde resellers)
       billingProvider: empresa.billingProvider || undefined,
       usuarioPse: empresa.usuarioPse || undefined,
-      contrasenaPse: empresa.contrasenaPse || undefined,
+      contrasenaPse: leerSecreto(empresa.contrasenaPse) || undefined,
       qpseExternalId: empresa.qpseExternalId || undefined,
       usaDemo: empresa.usaDemo ?? undefined,
     };
@@ -603,6 +613,10 @@ export class EmpresaService {
     adminUserId?: number,
     adminSistemaProducto?: string | null,
   ) {
+    // La empresa todavía no existe: ningún archivo del bucket es suyo. El
+    // formulario manda el logo en base64; una URL de S3 sería de otra empresa.
+    await exigirImagenDeLaEmpresa(this.prisma, [data.logo], 0);
+
     const fechaActivacion = parseDDMMYYYY(data.fechaActivacion);
     const tipoEmpresa = data.tipoEmpresa || 'FORMAL';
     const esPrueba = data.esPrueba || false;
@@ -715,14 +729,14 @@ export class EmpresaService {
         ubigeo: data.ubigeo,
         fechaExpiracion: expiracion,
         estado: 'ACTIVO',
-        providerToken: data.providerToken || null,
+        providerToken: guardarSecreto(data.providerToken) || null,
         providerId: data.providerId || null,
         billingProvider: data.billingProvider === 'JAMBLE' ? 'JAMBLE' : 'QPSE',
         billingApiBaseUrl: data.billingApiBaseUrl || null,
         billingApiDemoBaseUrl: data.billingApiDemoBaseUrl || null,
         billingApiToken: data.billingApiToken || null,
         billingApiUser: data.billingApiUser || null,
-        billingApiPassword: data.billingApiPassword || null,
+        billingApiPassword: guardarSecreto(data.billingApiPassword) || null,
         esAgenteRetencion: data.esAgenteRetencion || false,
         usaCodigoBarrasManual: data.usaCodigoBarrasManual,
         usarPrecioLoteFefo:
@@ -733,9 +747,9 @@ export class EmpresaService {
           : normalizeBrand(data.brand || 'default'),
         producto: productoEmpresa,
         usuarioPse: data.usuarioPse || null,
-        contrasenaPse: data.contrasenaPse || null,
+        contrasenaPse: guardarSecreto(data.contrasenaPse) || null,
         whatsappProvider: data.whatsappProvider || 'PLATFORM',
-        whatsappApiToken: data.whatsappApiToken || null,
+        whatsappApiToken: guardarSecreto(data.whatsappApiToken) || null,
         whatsappPhoneNumberId: data.whatsappPhoneNumberId || null,
         whatsappBusinessId: data.whatsappBusinessId || null,
         whatsappActivo: data.whatsappActivo ?? true,
@@ -1256,6 +1270,25 @@ export class EmpresaService {
       throw new ForbiddenException('No tienes acceso a esta empresa');
     }
 
+    // El logo y los QR se firman después (panel, tienda, encuestas, PDF)
+    // sacando la key de la URL: una de S3 tiene que ser de la empresa EDITADA
+    // —no la del token: por acá también entra el administrador del sistema— o
+    // la que ya estaba guardada. Los logos en base64 pasan sin revisar.
+    await exigirImagenDeLaEmpresa(
+      this.prisma,
+      [dto.logo, dto.yapeQrUrl, dto.plinQrUrl],
+      empresa.id,
+      [empresa.logo, empresa.yapeQrUrl, empresa.plinQrUrl],
+    );
+
+    // La pantalla de sistema recibe las credenciales enmascaradas ("••••") y
+    // reenvía lo que recibió: el marcador es "sin cambio" y nunca se guarda.
+    for (const campo of SECRETOS_EMPRESA) {
+      if (esMarcadorSecreto((dto as any)[campo])) (dto as any)[campo] = undefined;
+    }
+
+    // Clave del administrador si hay que crearlo y no se mandó una.
+    let claveGenerada: string | null = null;
     try {
       // Preparar datos para actualizar, excluyendo campos undefined
       const updateData: any = {};
@@ -1367,7 +1400,7 @@ export class EmpresaService {
       if (dto.fechaExpiracion !== undefined)
         updateData.fechaExpiracion = parseDDMMYYYY(dto.fechaExpiracion);
       if (dto.providerToken !== undefined)
-        updateData.providerToken = dto.providerToken;
+        updateData.providerToken = guardarSecreto(dto.providerToken);
       if (dto.providerId !== undefined) updateData.providerId = dto.providerId;
       if (dto.billingProvider !== undefined) {
         updateData.billingProvider =
@@ -1382,7 +1415,7 @@ export class EmpresaService {
       if (dto.billingApiUser !== undefined)
         updateData.billingApiUser = dto.billingApiUser;
       if (dto.billingApiPassword !== undefined)
-        updateData.billingApiPassword = dto.billingApiPassword;
+        updateData.billingApiPassword = guardarSecreto(dto.billingApiPassword);
       if (dto.esAgenteRetencion !== undefined)
         updateData.esAgenteRetencion = dto.esAgenteRetencion;
       if (dto.usaCodigoBarrasManual !== undefined)
@@ -1473,7 +1506,7 @@ export class EmpresaService {
       }
       if (dto.usuarioPse !== undefined) updateData.usuarioPse = dto.usuarioPse;
       if (dto.contrasenaPse !== undefined)
-        updateData.contrasenaPse = dto.contrasenaPse;
+        updateData.contrasenaPse = guardarSecreto(dto.contrasenaPse);
       if (dto.sunatClientId !== undefined)
         updateData.sunatClientId = dto.sunatClientId || null;
       // El marcador "••••" que ve la empresa en lugar del secret nunca se guarda.
@@ -1497,12 +1530,12 @@ export class EmpresaService {
       if (dto.whatsappProvider !== undefined)
         updateData.whatsappProvider = dto.whatsappProvider;
       if (dto.whatsappApiToken !== undefined)
-        updateData.whatsappApiToken = dto.whatsappApiToken;
+        updateData.whatsappApiToken = guardarSecreto(dto.whatsappApiToken);
       if (dto.shalomEmail !== undefined)
         updateData.shalomEmail = dto.shalomEmail || null;
       // La contraseña solo se actualiza si llega no vacía (vacío = conservar la actual).
       if (dto.shalomPassword !== undefined && dto.shalomPassword.trim() !== '')
-        updateData.shalomPassword = dto.shalomPassword;
+        updateData.shalomPassword = guardarSecreto(dto.shalomPassword);
       if (dto.whatsappPhoneNumberId !== undefined)
         updateData.whatsappPhoneNumberId = dto.whatsappPhoneNumberId;
       if (dto.whatsappBusinessId !== undefined)
@@ -1568,6 +1601,8 @@ export class EmpresaService {
           userData.celular = dto.usuario.celular;
         if (dto.usuario.password && dto.usuario.password.length > 0) {
           userData.password = await bcrypt.hash(dto.usuario.password, 10);
+          // Clave nueva puesta por otro: las sesiones abiertas dejan de valer.
+          userData.sesionVersion = { increment: 1 };
         }
 
         if (adminUser) {
@@ -1584,8 +1619,10 @@ export class EmpresaService {
               email: dto.usuario.email,
               dni: dto.usuario.dni || '00000000',
               celular: dto.usuario.celular || '999999999',
+              // Sin clave fija: si no llega una, se genera y se devuelve una vez.
               password:
-                userData.password || (await bcrypt.hash('admin123', 10)),
+                userData.password ||
+                (await bcrypt.hash((claveGenerada = contrasenaInicial()), 10)),
               rol: 'ADMIN_EMPRESA',
               estado: 'ACTIVO',
               empresaId: dto.id,
@@ -1615,7 +1652,10 @@ export class EmpresaService {
         await this.sincronizarEmpresaRestaurante(dto.id, dto.usuario?.password);
       }
 
-      return this.obtenerPorId(dto.id);
+      const actualizada = await this.obtenerPorId(dto.id);
+      return claveGenerada
+        ? { ...actualizada, claveInicial: claveGenerada }
+        : actualizada;
     } catch (error: any) {
       if (
         error instanceof PrismaClientKnownRequestError &&

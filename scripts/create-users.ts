@@ -1,5 +1,8 @@
 import { PrismaClient, Rol, EstadoType, TipoEmpresa } from '@prisma/client';
 import bcrypt from 'bcrypt';
+import { frenoProduccion } from '../src/scripts/freno-produccion';
+
+frenoProduccion();
 
 const prisma = new PrismaClient();
 

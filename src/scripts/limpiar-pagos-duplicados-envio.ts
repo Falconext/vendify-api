@@ -26,6 +26,10 @@
  */
 import { PrismaClient } from '@prisma/client';
 import * as fs from 'fs';
+import { frenoProduccion } from './freno-produccion';
+
+// Sin --aplicar solo reporta.
+frenoProduccion({ escribe: process.argv.includes('--aplicar') });
 
 const prisma = new PrismaClient();
 const APLICAR = process.argv.includes('--aplicar');

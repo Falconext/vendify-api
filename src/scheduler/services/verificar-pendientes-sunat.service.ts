@@ -14,6 +14,7 @@ import {
   resolveBillingProvider,
 } from '../../common/utils/billing-provider';
 import { NotificacionesService } from '../../notificaciones/notificaciones.service';
+import { leerSecreto } from '../../common/utils/secreto.util';
 
 const MAX_RETRIES_ANTES_NOTIFICAR = 5;
 
@@ -175,7 +176,7 @@ export class VerificarPendientesSunatService {
           }
 
           const qpseUsername = comprobante.empresa?.usuarioPse;
-          const qpsePassword = comprobante.empresa?.contrasenaPse;
+          const qpsePassword = leerSecreto(comprobante.empresa?.contrasenaPse);
           if (!qpseUsername || !qpsePassword) {
             this.logger.warn(
               `Comprobante ${comprobante.id} sin credenciales QPSE configuradas`,

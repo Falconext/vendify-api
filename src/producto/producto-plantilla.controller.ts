@@ -45,8 +45,10 @@ export class ProductoPlantillaController {
     return this.plantillaService.findAllByRubro(Number(rubroId));
   }
 
+  // Con sesión: lo llaman solo pantallas del panel (catálogo al crear
+  // productos y Catálogo Global), y cada fila firma un enlace de S3.
   @Get()
-  // @UseGuards(JwtAuthGuard) // Permitir acceso autenticado para listar
+  @UseGuards(JwtAuthGuard)
   async findAll(@Request() req) {
     const { search, rubroId, limit, page } = req.query;
     return this.plantillaService.findAll({
@@ -75,8 +77,11 @@ export class ProductoPlantillaController {
     );
   }
 
+  // Vuelca productos de una empresa al catálogo GLOBAL: solo el administrador
+  // del sistema (antes bastaba cualquier sesión).
   @Post('importar-de-empresa')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN_SISTEMA')
   async importarDeEmpresa(
     @Request() req,
     @Body() body: { productoEmpresaId: number },

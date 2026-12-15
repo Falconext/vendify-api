@@ -555,6 +555,9 @@ model Usuario {
   celular                         String
   email                           String                  @unique
   password                        String
+  /// Versión de sesión: viaja en los JWT (`sv`). Al subirla (cambio o reseteo de
+  /// clave, "cerrar todas las sesiones") los tokens emitidos antes dejan de valer.
+  sesionVersion                   Int                     @default(0)
   rol                             Rol
   empresaId                       Int?
   estado                          EstadoType              @default(ACTIVO)
@@ -1219,6 +1222,13 @@ model Comprobante {
   @@index([empresaId, usuarioId, fechaEmision])
   // resumenPorCobrarGlobal: comprobantes con saldo pendiente por empresa (sin filtro de fecha)
   @@index([empresaId, estadoPago])
+  // Listado: busca los formales de cada nota (convertidoA). Sin índice recorría la tabla entera.
+  @@index([comprobanteOrigenId])
+  // Historial y validaciones por cliente.
+  @@index([clienteId])
+  // Jobs de SUNAT (verificar pendientes, reintentar fallidos): no filtran por
+  // empresa y corren cada minuto. El reintento además ordena por sunatNextRetryAt.
+  @@index([estadoEnvioSunat, sunatNextRetryAt])
 }
 
 model DetalleComprobante {
@@ -1349,6 +1359,9 @@ model Leyenda {
   code          String
   value         String
   comprobante   Comprobante @relation(fields: [comprobanteId], references: [id])
+
+  // El listado y el PDF traen las leyendas de cada comprobante.
+  @@index([comprobanteId])
 }
 
 model Pago {
@@ -1453,6 +1466,8 @@ model MovimientoKardex {
   @@index([productoId, fecha])
   @@index([empresaId, fecha])
   @@index([tipoMovimiento])
+  // Anular/editar una venta busca sus movimientos por comprobante.
+  @@index([comprobanteId])
 }
 
 model RefreshToken {

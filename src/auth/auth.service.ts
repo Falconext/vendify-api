@@ -11,6 +11,12 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { S3Service } from '../s3/s3.service';
 import * as bcrypt from 'bcrypt';
+import {
+  LARGO_MINIMO_CLAVE,
+  MENSAJE_CLAVE_CORTA,
+  claimsSesion,
+  leerPayloadSinVerificar,
+} from './token-sesion';
 import * as crypto from 'crypto';
 import { planBloqueado } from '../common/utils/fecha-lima';
 import { ocultarSecretosEmpresa } from '../common/security/secretos-empresa';
@@ -210,6 +216,8 @@ export class AuthService {
         rol: user.rol as string,
         empresaId: user.empresaId ?? null,
         pendingSedeSelection: true,
+        typ: 'access',
+        sv: user.sesionVersion ?? 0,
       };
       const tempToken = await this.jwt.signAsync(tempPayload, {
         expiresIn: 300, // 5 minutos para elegir sede
@@ -233,11 +241,13 @@ export class AuthService {
     };
     if (sedeIdFinal) payload.sedeId = sedeIdFinal;
 
-    const accessToken = await this.jwt.signAsync(payload, {
-      expiresIn: this.accessExpiresInSec,
-    });
+    const sesion = claimsSesion(user);
+    const accessToken = await this.jwt.signAsync(
+      { ...payload, typ: 'access', ...sesion },
+      { expiresIn: this.accessExpiresInSec },
+    );
     const refreshToken = await this.jwt.signAsync(
-      { sub: user.id, sedeId: sedeIdFinal ?? null },
+      { sub: user.id, sedeId: sedeIdFinal ?? null, typ: 'refresh', ...sesion },
       { expiresIn: this.refreshExpiresInSec },
     );
 
@@ -311,11 +321,13 @@ export class AuthService {
       sistemaProducto: user.sistemaProducto ?? null,
     };
 
-    const accessToken = await this.jwt.signAsync(payload, {
-      expiresIn: this.accessExpiresInSec,
-    });
+    const sesion = claimsSesion(user);
+    const accessToken = await this.jwt.signAsync(
+      { ...payload, typ: 'access', ...sesion },
+      { expiresIn: this.accessExpiresInSec },
+    );
     const refreshToken = await this.jwt.signAsync(
-      { sub: user.id, sedeId },
+      { sub: user.id, sedeId, typ: 'refresh', ...sesion },
       { expiresIn: this.refreshExpiresInSec },
     );
 
@@ -366,6 +378,11 @@ export class AuthService {
 
     // Recuperar sedeId del refresh token anterior (incluido en el payload al hacer login)
     const decoded = this.jwt.decode(refreshToken);
+    // Un refresh emitido antes del campo `typ` no lo trae y se sigue aceptando;
+    // lo que no se acepta es un token marcado como otra cosa.
+    if (decoded?.typ !== undefined && decoded.typ !== 'refresh') {
+      throw new UnauthorizedException('Refresh token inválido');
+    }
     const sedeId: number | null = decoded?.sedeId ?? null;
 
     const payload: any = {
@@ -377,11 +394,16 @@ export class AuthService {
     };
     if (sedeId) payload.sedeId = sedeId;
 
-    const accessToken = await this.jwt.signAsync(payload, {
-      expiresIn: this.accessExpiresInSec,
-    });
+    // La versión sale del usuario (no del refresh): un refresh que sigue en la
+    // tabla es una sesión viva, y al cambiar la clave se borran los demás. El
+    // `sid` se conserva para que la sesión siga siendo la misma al renovar.
+    const sesion = claimsSesion(user as any, decoded?.sid);
+    const accessToken = await this.jwt.signAsync(
+      { ...payload, typ: 'access', ...sesion },
+      { expiresIn: this.accessExpiresInSec },
+    );
     const newRefreshToken = await this.jwt.signAsync(
-      { sub: user.id, sedeId },
+      { sub: user.id, sedeId, typ: 'refresh', ...sesion },
       { expiresIn: this.refreshExpiresInSec },
     );
 
@@ -1076,6 +1098,9 @@ export class AuthService {
   }
 
   async resetPassword(token: string, newPassword: string): Promise<void> {
+    if (String(newPassword ?? '').length < LARGO_MINIMO_CLAVE) {
+      throw new BadRequestException(MENSAJE_CLAVE_CORTA);
+    }
     const user = await (this.prisma.usuario as any).findFirst({
       where: {
         passwordResetToken: token,
@@ -1097,6 +1122,8 @@ export class AuthService {
         password: hashed,
         passwordResetToken: null,
         passwordResetExpires: null,
+        // Los access tokens ya emitidos dejan de valer (jwt.strategy compara `sv`).
+        sesionVersion: { increment: 1 },
       },
     });
 
@@ -1104,5 +1131,78 @@ export class AuthService {
     await this.prisma.refreshToken.deleteMany({
       where: { usuarioId: user.id },
     });
+  }
+
+  /**
+   * "Cerrar todas las sesiones": sube la versión (mueren los access tokens) y
+   * borra los refresh. También cae la sesión desde la que se pide.
+   */
+  async cerrarTodasLasSesiones(userId: number): Promise<void> {
+    await this.prisma.usuario.update({
+      where: { id: userId },
+      data: { sesionVersion: { increment: 1 } },
+    });
+    await this.prisma.refreshToken.deleteMany({ where: { usuarioId: userId } });
+  }
+
+  /**
+   * Después de que el usuario cambia SU contraseña (la versión ya subió): cierra
+   * las demás sesiones y deja viva la que hizo el cambio.
+   *
+   * La web y la app publicadas no leen tokens de esta respuesta: siguen con su
+   * access viejo, reciben 401 y renuevan con su refresh. Por eso el refresh de
+   * la sesión actual (mismo `sid`) NO se borra. Una sesión anterior a `sid` no
+   * se puede identificar: se le emite un par nuevo en la respuesta y, si el
+   * cliente no lo guarda, tendrá que volver a entrar.
+   */
+  async renovarSesionTrasCambioDeClave(
+    userId: number,
+    actual: { sid?: string | null; sedeId?: number | null },
+  ): Promise<{ accessToken: string; refreshToken: string }> {
+    const user: any = await this.prisma.usuario.findUnique({
+      where: { id: userId },
+    });
+    if (!user) throw new NotFoundException('Usuario no encontrado');
+
+    const guardados = await this.prisma.refreshToken.findMany({
+      where: { usuarioId: userId },
+    });
+    const propio = actual.sid
+      ? guardados.find(
+          (r) =>
+            leerPayloadSinVerificar(r.token)?.sid === actual.sid &&
+            r.expiresAt > new Date(),
+        )
+      : undefined;
+    await this.prisma.refreshToken.deleteMany({
+      where: { usuarioId: userId, ...(propio ? { id: { not: propio.id } } : {}) },
+    });
+
+    const sedeId = actual.sedeId ?? null;
+    const sesion = claimsSesion(user, propio ? actual.sid : null);
+    const payload: any = {
+      sub: user.id,
+      rol: user.rol as string,
+      empresaId: user.empresaId ?? null,
+      sistemaNegocio: user.sistemaNegocio ?? null,
+      sistemaProducto: user.sistemaProducto ?? null,
+    };
+    if (sedeId) payload.sedeId = sedeId;
+    const accessToken = await this.jwt.signAsync(
+      { ...payload, typ: 'access', ...sesion },
+      { expiresIn: this.accessExpiresInSec },
+    );
+    if (propio) return { accessToken, refreshToken: propio.token };
+
+    const refreshToken = await this.jwt.signAsync(
+      { sub: user.id, sedeId, typ: 'refresh', ...sesion },
+      { expiresIn: this.refreshExpiresInSec },
+    );
+    const expiresAt = new Date();
+    expiresAt.setDate(expiresAt.getDate() + 7);
+    await this.prisma.refreshToken.create({
+      data: { token: refreshToken, usuarioId: user.id, expiresAt },
+    });
+    return { accessToken, refreshToken };
   }
 }

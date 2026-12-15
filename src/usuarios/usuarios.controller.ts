@@ -4,6 +4,8 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
+  Optional,
   Param,
   ParseIntPipe,
   Patch,
@@ -14,6 +16,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { UsersService } from './usuarios.service';
+import { AuthService } from '../auth/auth.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -37,6 +40,8 @@ export class UsersController {
   constructor(
     private readonly usersService: UsersService,
     private readonly exportes: ExportarTablaService,
+    // Opcional: los specs arman el controlador sin AuthService.
+    @Optional() private readonly authService?: AuthService,
   ) {}
 
   /**
@@ -187,14 +192,21 @@ export class UsersController {
     @User() user: any,
     @Body() body: { actual: string; nueva: string },
     @Res({ passthrough: true }) res: Response,
+    @Headers('x-client') xClient?: string,
   ) {
     const result = await this.usersService.changePassword(
       user.id ?? user.sub,
       body.actual,
       body.nueva,
     );
+    // La clave nueva cierra las demás sesiones; la que hizo el cambio sigue y
+    // recibe tokens nuevos (el cliente que no los lea renueva con su refresh).
+    const tokens = await this.authService?.renovarSesionTrasCambioDeClave(
+      user.id ?? user.sub,
+      { sid: user.sid, sedeId: user.sedeId },
+    );
     res.locals.message = result.message;
-    return { result };
+    return { result, ...(tokens ?? {}) };
   }
 
   // ─── ADMIN_SISTEMA: Gestión de usuarios del sistema ──────────────────────────

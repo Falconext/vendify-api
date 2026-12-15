@@ -14,6 +14,9 @@
  */
 import { PrismaClient } from '@prisma/client';
 import { ProductoService } from '../src/producto/producto.service';
+import { frenoProduccion } from '../src/scripts/freno-produccion';
+
+frenoProduccion();
 
 const prisma = new PrismaClient();
 // `listar` solo toca prisma; el resto de dependencias no se usan en este camino.

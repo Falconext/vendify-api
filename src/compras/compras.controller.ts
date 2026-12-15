@@ -24,6 +24,10 @@ import { CrearCompraDto } from './dto/crear-compra.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
+import { ModuleAccessGuard } from '../common/guards/module-access.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { RequiresModule } from '../common/decorators/module.decorator';
+import { RequiresPermission } from '../common/decorators/permission.decorator';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   xmlUploadOptions,
@@ -31,8 +35,16 @@ import {
   spreadsheetUploadOptions,
 } from '../common/utils/multer.config';
 
+// Antes bastaba estar logueado: cualquier usuario de la empresa (un vendedor)
+// podía crear, editar o anular compras y sus pagos por URL, con o sin el
+// módulo en el plan. Ahora las ESCRITURAS piden el módulo `compras` en el plan
+// y el permiso fino del usuario. Las lecturas quedan como estaban: el punto de
+// venta consulta `historial-producto` sin tener Compras.
+//  - Registrar una compra (y leer el XML/foto para armarla): `compras` o
+//    `kardex`, porque Kardex → Entradas y salidas manda al almacenero aquí.
+//  - Editar, anular, pagar e importar en bloque: solo `compras`.
 @Controller('compras')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, ModuleAccessGuard, PermissionsGuard)
 export class ComprasController {
   constructor(
     private readonly comprasService: ComprasService,
@@ -60,6 +72,8 @@ export class ComprasController {
 
   /** Vista previa: parsea y valida el Excel sin grabar nada. */
   @Post('importar/previsualizar')
+  @RequiresModule('compras')
+  @RequiresPermission('compras')
   @UseInterceptors(FileInterceptor('file', spreadsheetUploadOptions))
   async previsualizarImportar(
     @Request() req,
@@ -79,6 +93,8 @@ export class ComprasController {
 
   /** Importa las compras válidas del Excel (una compra por proveedor+documento+sede). */
   @Post('importar')
+  @RequiresModule('compras')
+  @RequiresPermission('compras')
   @UseInterceptors(FileInterceptor('file', spreadsheetUploadOptions))
   async importar(
     @Request() req,
@@ -111,6 +127,8 @@ export class ComprasController {
   }
 
   @Post('parse-xml')
+  @RequiresModule('compras')
+  @RequiresPermission('compras', 'kardex')
   @UseInterceptors(FileInterceptor('file', xmlUploadOptions))
   async parseXml(@Request() req, @UploadedFile() file: Express.Multer.File) {
     if (!file)
@@ -121,6 +139,8 @@ export class ComprasController {
   // Lee una FOTO de factura/boleta con IA y devuelve la compra pre-llenada
   // (mismo formato que parse-xml).
   @Post('parse-imagen')
+  @RequiresModule('compras')
+  @RequiresPermission('compras', 'kardex')
   @UseInterceptors(FileInterceptor('file', imageUploadOptions))
   async parseImagen(@Request() req, @UploadedFile() file: Express.Multer.File) {
     if (!file)
@@ -136,6 +156,8 @@ export class ComprasController {
   // SIN leerla con IA ni tocar los datos. Se usa para adjuntar/cambiar la foto
   // de una compra ya registrada (o de una que se está creando a mano).
   @Post('subir-foto')
+  @RequiresModule('compras')
+  @RequiresPermission('compras', 'kardex')
   @UseInterceptors(FileInterceptor('file', imageUploadOptions))
   async subirFoto(@Request() req, @UploadedFile() file: Express.Multer.File) {
     if (!file)
@@ -148,6 +170,8 @@ export class ComprasController {
   }
 
   @Post()
+  @RequiresModule('compras')
+  @RequiresPermission('compras', 'kardex')
   async crear(@Request() req, @Body() body: CrearCompraDto) {
     return this.comprasService.crear(
       req.user.empresaId,
@@ -161,6 +185,8 @@ export class ComprasController {
   // ── Aprobación de compras (maker-checker) ── solo ADMIN_EMPRESA ────────
 
   @Patch(':id/aprobar')
+  @RequiresModule('compras')
+  @RequiresPermission('compras')
   @UseGuards(RolesGuard)
   @Roles('ADMIN_EMPRESA')
   async aprobarCompra(@Request() req, @Param('id', ParseIntPipe) id: number) {
@@ -172,6 +198,8 @@ export class ComprasController {
   }
 
   @Patch(':id/rechazar')
+  @RequiresModule('compras')
+  @RequiresPermission('compras')
   @UseGuards(RolesGuard)
   @Roles('ADMIN_EMPRESA')
   async rechazarCompra(@Request() req, @Param('id', ParseIntPipe) id: number) {
@@ -216,6 +244,8 @@ export class ComprasController {
   // Editar compra: revierte los efectos de inventario anteriores y re-aplica los
   // nuevos (stock/kardex, lotes, series). No modifica los pagos ya registrados.
   @Put(':id')
+  @RequiresModule('compras')
+  @RequiresPermission('compras')
   async actualizar(
     @Request() req,
     @Param('id', ParseIntPipe) id: number,
@@ -231,6 +261,7 @@ export class ComprasController {
   }
 
   /** Solo para crédito de IGV: no resta de la ganancia ni de la caja. */
+  // Sin permiso de Compras a propósito: también lo marca Finanzas → Rentabilidad.
   @Patch(':id/solo-credito-igv')
   @UseGuards(RolesGuard)
   @Roles('ADMIN_EMPRESA')
@@ -249,6 +280,8 @@ export class ComprasController {
   // Anular compra (borrado lógico): marca estado ANULADO y revierte el stock con
   // un movimiento de kardex compensatorio. No borra el registro (auditoría).
   @Delete(':id')
+  @RequiresModule('compras')
+  @RequiresPermission('compras')
   async anular(@Request() req, @Param('id', ParseIntPipe) id: number) {
     return this.comprasService.anular(
       req.user.empresaId,
@@ -259,6 +292,8 @@ export class ComprasController {
   }
 
   @Post(':id/pagos')
+  @RequiresModule('compras')
+  @RequiresPermission('compras')
   async registrarPago(
     @Request() req,
     @Param('id', ParseIntPipe) id: number,
@@ -274,6 +309,8 @@ export class ComprasController {
   }
 
   @Post(':id/registrar-pago')
+  @RequiresModule('compras')
+  @RequiresPermission('compras')
   async registrarPagoAlias(
     @Request() req,
     @Param('id', ParseIntPipe) id: number,
@@ -289,6 +326,8 @@ export class ComprasController {
   }
 
   @Delete(':id/pagos/:pagoId')
+  @RequiresModule('compras')
+  @RequiresPermission('compras')
   async anularPago(
     @Request() req,
     @Param('id', ParseIntPipe) id: number,

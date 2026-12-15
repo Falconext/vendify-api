@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { ConCandado } from '../common/utils/candado-job';
 import { VerificarPendientesSunatService } from './services/verificar-pendientes-sunat.service';
 import { VerificarEnviosShalomService } from './services/verificar-envios-shalom.service';
 import { VerificarEnviosOlvaService } from './services/verificar-envios-olva.service';
@@ -60,6 +61,7 @@ export class SchedulerService {
     name: 'verificar-guias-pendientes',
     timeZone: 'America/Lima',
   })
+  @ConCandado('verificar-guias-pendientes')
   async verificarGuiasPendientesCron(): Promise<void> {
     const couriers = [
       ...(this.shalomJobsEnabled() ? (['SHALOM'] as const) : []),
@@ -77,6 +79,7 @@ export class SchedulerService {
     name: 'verificar-envios-shalom',
     timeZone: 'America/Lima',
   })
+  @ConCandado('verificar-envios-shalom')
   async verificarEnviosShalomCron(): Promise<void> {
     if (!this.shalomJobsEnabled()) return;
     try {
@@ -94,6 +97,7 @@ export class SchedulerService {
     name: 'suscribir-envios-shalom',
     timeZone: 'America/Lima',
   })
+  @ConCandado('suscribir-envios-shalom')
   async suscribirEnviosShalomCron(): Promise<void> {
     if (!this.shalomJobsEnabled()) return;
     try {
@@ -110,6 +114,7 @@ export class SchedulerService {
     name: 'avisos-despacho-diferidos',
     timeZone: 'America/Lima',
   })
+  @ConCandado('avisos-despacho-diferidos')
   async enviarAvisosDiferidosCron(): Promise<void> {
     if (!this.shalomJobsEnabled()) return;
     try {
@@ -143,6 +148,7 @@ export class SchedulerService {
     name: 'verificar-envios-olva',
     timeZone: 'America/Lima',
   })
+  @ConCandado('verificar-envios-olva')
   async verificarEnviosOlvaCron(): Promise<void> {
     if (!this.olvaJobsEnabled()) return;
     try {
@@ -173,6 +179,7 @@ export class SchedulerService {
 
   // Job 1: Check status of PENDIENTE invoices with documentoId (every 5 min)
   @Cron(CronExpression.EVERY_5_MINUTES)
+  @ConCandado('sunat-verificar-pendientes')
   async verificarComprobantesPendientes(): Promise<void> {
     if (!this.sunatJobsEnabled()) return;
     try {
@@ -186,6 +193,7 @@ export class SchedulerService {
 
   // Job 2: Retry FALLIDO_ENVIO invoices and guías that are ready for retry (every 5 min)
   @Cron(CronExpression.EVERY_5_MINUTES)
+  @ConCandado('sunat-reintentar-fallidos')
   async reintentarEnviosFallidos(): Promise<void> {
     if (!this.sunatJobsEnabled()) return;
     try {
@@ -206,6 +214,7 @@ export class SchedulerService {
     name: 'notificar-pendientes-estancados',
     timeZone: 'America/Lima',
   })
+  @ConCandado('notificar-pendientes-estancados')
   async notificarPendientesEstancados(): Promise<void> {
     if (!this.sunatJobsEnabled()) return;
     try {
@@ -226,6 +235,7 @@ export class SchedulerService {
     name: 'notificar-anulaciones-no-confirmadas',
     timeZone: 'America/Lima',
   })
+  @ConCandado('notificar-anulaciones-no-confirmadas')
   async notificarAnulacionesNoConfirmadas(): Promise<void> {
     if (!this.sunatJobsEnabled()) return;
     try {
@@ -242,6 +252,7 @@ export class SchedulerService {
     name: 'verificar-suscripciones',
     timeZone: 'America/Lima',
   })
+  @ConCandado('verificar-suscripciones')
   async verificarSuscripciones(): Promise<void> {
     this.logger.log('🔔 Iniciando verificación de suscripciones...');
     try {
@@ -262,6 +273,7 @@ export class SchedulerService {
     name: 'avisar-libro-reclamaciones',
     timeZone: 'America/Lima',
   })
+  @ConCandado('avisar-libro-reclamaciones')
   async avisarLibroReclamaciones(): Promise<void> {
     if (process.env.LIBRO_RECLAMACIONES_JOBS_ENABLED === 'false') return;
     try {
@@ -277,6 +289,7 @@ export class SchedulerService {
     name: 'verificar-inventario',
     timeZone: 'America/Lima',
   })
+  @ConCandado('verificar-inventario')
   async verificarInventario(): Promise<void> {
     this.logger.log('📦 Iniciando verificación de inventario...');
     try {
@@ -293,6 +306,7 @@ export class SchedulerService {
     name: 'resumen-stock-bajo',
     timeZone: 'America/Lima',
   })
+  @ConCandado('resumen-stock-bajo')
   async resumenStockBajo(): Promise<void> {
     // Un backend de desarrollo apuntando a la base compartida mandaría los
     // mismos correos: se apaga con STOCK_ALERTAS_JOBS_ENABLED=false.
@@ -309,6 +323,7 @@ export class SchedulerService {
     name: 'alertar-lotes-vencimiento',
     timeZone: 'America/Lima',
   })
+  @ConCandado('alertar-lotes-vencimiento')
   async alertarLotesVencimiento(): Promise<void> {
     this.logger.log('💊 Iniciando alertas de vencimiento de lotes...');
     try {
@@ -328,6 +343,7 @@ export class SchedulerService {
     name: 'cobros-marca-blanca',
     timeZone: 'America/Lima',
   })
+  @ConCandado('cobros-marca-blanca')
   async cobrosMarcaBlanca(): Promise<void> {
     this.logger.log('🏷️  Procesando cuotas de marca blanca...');
     try {
@@ -346,6 +362,7 @@ export class SchedulerService {
     name: 'vencimientos-clientes-reseller',
     timeZone: 'America/Lima',
   })
+  @ConCandado('vencimientos-clientes-reseller')
   async vencimientosClientesReseller(): Promise<void> {
     this.logger.log('💼 Procesando vencimientos de clientes reseller...');
     try {
@@ -368,6 +385,7 @@ export class SchedulerService {
     name: 'avisar-renovaciones-reseller',
     timeZone: 'America/Lima',
   })
+  @ConCandado('avisar-renovaciones-reseller')
   async avisarRenovacionesReseller(): Promise<void> {
     this.logger.log('🔔 Enviando avisos de próximas renovaciones reseller...');
     try {
@@ -384,6 +402,7 @@ export class SchedulerService {
     name: 'conciliar-saldos-reseller',
     timeZone: 'America/Lima',
   })
+  @ConCandado('conciliar-saldos-reseller')
   async conciliarSaldosReseller(): Promise<void> {
     this.logger.log('🧮 Conciliando saldos de resellers...');
     try {
@@ -412,6 +431,7 @@ export class SchedulerService {
     name: 'actualizar-contratos-vehiculares',
     timeZone: 'America/Lima',
   })
+  @ConCandado('actualizar-contratos-vehiculares')
   async actualizarContratosVehiculares(): Promise<void> {
     this.logger.log('🚗 Actualizando estados de contratos vehiculares...');
     try {

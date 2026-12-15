@@ -52,6 +52,7 @@ import { ReservaModule } from './reserva/reserva.module';
 import { EnvioDespachoModule } from './envio-despacho/envio-despacho.module';
 import { GuiasRecibidasModule } from './guias-recibidas/guias-recibidas.module';
 import { EncuestasModule } from './encuestas/encuestas.module';
+import { LimpiezaModule } from './limpieza/limpieza.module';
 import { DigemidModule } from './digemid/digemid.module';
 import { RepartidorModule } from './repartidor/repartidor.module';
 import { AnalisisFinancieroModule } from './analisis-financiero/analisis-financiero.module';
@@ -124,6 +125,7 @@ import { AgendaModule } from './agenda/agenda.module';
     EnvioDespachoModule,
     GuiasRecibidasModule,
     EncuestasModule,
+    LimpiezaModule,
     AnalisisFinancieroModule,
     ComisionesModule,
     CampanasModule,

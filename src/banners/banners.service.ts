@@ -1,9 +1,17 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { S3Service } from '../s3/s3.service';
 import { CreateBannerDto } from './dto/create-banner.dto';
 import { UpdateBannerDto } from './dto/update-banner.dto';
 import { FeaturesService } from '../features/features.service';
+import {
+  keyDeUrlS3,
+  keyEsDeLaEmpresa,
+} from '../common/utils/imagen-de-la-empresa';
 
 @Injectable()
 export class BannersService {
@@ -13,7 +21,33 @@ export class BannersService {
     private readonly s3Service: S3Service,
   ) {}
 
+  /**
+   * La key sale de la URL guardada, y la URL la pudo escribir el cliente: solo
+   * se firma si cuelga de una carpeta de ESTA empresa.
+   */
+  private keyFirmable(imagenUrl: string, empresaId: number): string | null {
+    const key = keyDeUrlS3(imagenUrl);
+    return key && keyEsDeLaEmpresa(key, empresaId) ? key : null;
+  }
+
+  /** Para borrar se exige además la carpeta de banners de la empresa. */
+  private keyBorrable(imagenUrl: string, empresaId: number): string | null {
+    const key = keyDeUrlS3(imagenUrl)?.split('?')[0];
+    return key && keyEsDeLaEmpresa(key, empresaId, 'banners') ? key : null;
+  }
+
+  /** En el cuerpo se acepta una URL externa, nunca un archivo de S3 ajeno. */
+  private exigirImagenPropia(imagenUrl: unknown, empresaId: number) {
+    const key = keyDeUrlS3(imagenUrl);
+    if (key !== null && !keyEsDeLaEmpresa(key, empresaId))
+      throw new BadRequestException(
+        'La imagen no pertenece a tu empresa. Súbela de nuevo desde tu equipo.',
+      );
+  }
+
   async create(empresaId: number, createBannerDto: CreateBannerDto) {
+    this.exigirImagenPropia(createBannerDto.imagenUrl, empresaId);
+
     // Validar si tiene feature activado
     await this.featuresService.validarFeature(empresaId, 'tieneBanners');
 
@@ -106,9 +140,8 @@ export class BannersService {
         `[BannersService] Checking for signing. ImageUrl: ${banner.imagenUrl}`,
       );
       if (banner.imagenUrl && banner.imagenUrl.includes('amazonaws.com')) {
-        const urlParts = banner.imagenUrl.split('amazonaws.com/');
-        if (urlParts.length > 1) {
-          const key = urlParts[1];
+        const key = this.keyFirmable(banner.imagenUrl, empresaId);
+        if (key) {
           try {
             const signed = await this.s3Service.getSignedGetUrl(key);
             console.log(
@@ -152,9 +185,8 @@ export class BannersService {
     return Promise.all(
       banners.map(async (banner) => {
         if (banner.imagenUrl && banner.imagenUrl.includes('amazonaws.com')) {
-          const urlParts = banner.imagenUrl.split('amazonaws.com/');
-          if (urlParts.length > 1) {
-            const key = urlParts[1];
+          const key = this.keyFirmable(banner.imagenUrl, empresaId);
+          if (key) {
             try {
               const signed = await this.s3Service.getSignedGetUrl(key);
               // console.log(`✅ Banner ${banner.id} signed: ${signed.substring(0, 30)}...`);
@@ -180,9 +212,8 @@ export class BannersService {
     if (!banner) throw new NotFoundException('Banner no encontrado');
 
     if (banner.imagenUrl && banner.imagenUrl.includes('amazonaws.com')) {
-      const urlParts = banner.imagenUrl.split('amazonaws.com/');
-      if (urlParts.length > 1) {
-        const key = urlParts[1];
+      const key = this.keyFirmable(banner.imagenUrl, empresaId);
+      if (key) {
         try {
           banner.imagenUrl = await this.s3Service.getSignedGetUrl(key);
         } catch (e) {
@@ -200,6 +231,9 @@ export class BannersService {
     file?: Express.Multer.File,
   ) {
     const banner = await this.findOne(id, empresaId); // Verificar propiedad
+    // productoId no existe en la tabla (igual que en create).
+    const { productoId, ...rest } = updateBannerDto;
+    this.exigirImagenPropia(rest.imagenUrl, empresaId);
 
     let imageUrl: string | undefined = undefined;
     if (file) {
@@ -219,11 +253,8 @@ export class BannersService {
       // Optionally delete old image if it's S3
       if (banner.imagenUrl && banner.imagenUrl.includes('amazonaws.com')) {
         try {
-          const urlParts = banner.imagenUrl.split('amazonaws.com/');
-          if (urlParts.length > 1) {
-            const oldKey = urlParts[1].split('?')[0];
-            await this.s3Service.deleteFile(oldKey);
-          }
+          const oldKey = this.keyBorrable(banner.imagenUrl, empresaId);
+          if (oldKey) await this.s3Service.deleteFile(oldKey);
         } catch (e) {
           console.error('Error deleting old banner image:', e);
         }
@@ -233,7 +264,7 @@ export class BannersService {
     return this.prisma.banner.update({
       where: { id },
       data: {
-        ...updateBannerDto,
+        ...rest,
         ...(imageUrl ? { imagenUrl: imageUrl } : {}),
       },
     });
@@ -245,11 +276,9 @@ export class BannersService {
     // Optionally delete from S3
     if (banner.imagenUrl && banner.imagenUrl.includes('amazonaws.com')) {
       try {
-        const urlParts = banner.imagenUrl.split('amazonaws.com/');
-        if (urlParts.length > 1) {
-          const key = urlParts[1].split('?')[0]; // Remove query params
-          await this.s3Service.deleteFile(key);
-        }
+        // Solo se borra lo que está en la carpeta de banners de esta empresa.
+        const key = this.keyBorrable(banner.imagenUrl, empresaId);
+        if (key) await this.s3Service.deleteFile(key);
       } catch (error) {
         console.error('Error deleting banner from S3:', error);
         // Continue with database deletion even if S3 deletion fails

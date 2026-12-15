@@ -13,6 +13,7 @@ import {
 } from './rechazo-0154';
 import type { ComprobanteService } from './comprobante.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { leerSecreto } from '../common/utils/secreto.util';
 import { ComisionesService } from '../comisiones/comisiones.service';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import { S3Service } from '../s3/s3.service';
@@ -586,9 +587,10 @@ export class EnviarSunatService {
       billingApiPassword: string | null;
     } | null;
     const qpseUsername = empresa?.usuarioPse;
-    const qpsePassword = empresa?.contrasenaPse;
+    // Credenciales cifradas o en texto plano: leerSecreto resuelve ambas.
+    const qpsePassword = leerSecreto(empresa?.contrasenaPse);
     const providerId = String(empresa?.providerId || '').trim();
-    const providerToken = String(empresa?.providerToken || '').trim();
+    const providerToken = String(leerSecreto(empresa?.providerToken) || '').trim();
     const billingProvider = resolveBillingProvider(empresa);
     const usaDemo = empresa?.usaDemo ?? false;
     const jambleBaseUrl = String(
@@ -598,7 +600,7 @@ export class EnviarSunatService {
     ).trim();
     const jambleToken = String(empresa?.billingApiToken || '').trim();
     const jambleUser = String(empresa?.billingApiUser || '').trim();
-    const jamblePassword = String(empresa?.billingApiPassword || '').trim();
+    const jamblePassword = String(leerSecreto(empresa?.billingApiPassword) || '').trim();
 
     if (isApisunatProvider(billingProvider)) {
       if (!providerId || !providerToken) {
@@ -4261,13 +4263,13 @@ export class EnviarSunatService {
         400,
       );
     }
-    if (!empresa?.usuarioPse || !empresa?.contrasenaPse) {
+    if (!empresa?.usuarioPse || !leerSecreto(empresa?.contrasenaPse)) {
       throw new HttpException('Credenciales QPSE no configuradas en la empresa.', 400);
     }
     const usaDemo = !!empresa.usaDemo;
     const acceso = await this.qpseClient.obtenerTokenAcceso({
       username: empresa.usuarioPse,
-      password: empresa.contrasenaPse,
+      password: leerSecreto(empresa.contrasenaPse) as string,
       usaDemo,
     });
     if (!acceso.token_acceso) throw new HttpException('No se pudo obtener el token de acceso de QPSE', 502);
@@ -4355,9 +4357,9 @@ export class EnviarSunatService {
         billingApiPassword: string | null;
       } | null;
       const qpseUsername = empresaCreds?.usuarioPse;
-      const qpsePassword = empresaCreds?.contrasenaPse;
+      const qpsePassword = leerSecreto(empresaCreds?.contrasenaPse);
       const providerId = String(empresaCreds?.providerId || '').trim();
-      const providerToken = String(empresaCreds?.providerToken || '').trim();
+      const providerToken = String(leerSecreto(empresaCreds?.providerToken) || '').trim();
       const billingProvider = resolveBillingProvider(empresaCreds);
       const usaDemo = empresaCreds?.usaDemo ?? false;
       const jambleBaseUrl = String(
@@ -4370,7 +4372,7 @@ export class EnviarSunatService {
       const jambleToken = String(empresaCreds?.billingApiToken || '').trim();
       const jambleUser = String(empresaCreds?.billingApiUser || '').trim();
       const jamblePassword = String(
-        empresaCreds?.billingApiPassword || '',
+        leerSecreto(empresaCreds?.billingApiPassword) || '',
       ).trim();
 
       const comprobante = await this.prisma.comprobante.findFirst({

@@ -1,5 +1,6 @@
 import { PrismaService } from '../../prisma/prisma.service';
 import * as bcrypt from 'bcrypt';
+import { randomBytes } from 'crypto';
 import { existsSync, copyFileSync, unlinkSync, statSync, readFileSync } from 'fs';
 import { join } from 'path';
 
@@ -144,7 +145,16 @@ export async function initializeDatabase(prisma: PrismaService) {
     }
 
     // 6. Create Admin User with ADMIN_SISTEMA role
-    const hashedPassword = await bcrypt.hash('admin123', 10);
+    // Base vacía en la nube: nada de clave fija conocida. Se usa la de
+    // `ADMIN_INICIAL_PASSWORD` o una aleatoria que se muestra UNA vez en el log
+    // de arranque. La app de escritorio (SQLite local) conserva la de siempre,
+    // que es la que conoce quien la instala.
+    const esEscritorio = (process.env.DATABASE_URL || '').startsWith('file:');
+    const claveAdmin = esEscritorio
+      ? 'admin123'
+      : process.env.ADMIN_INICIAL_PASSWORD?.trim() ||
+        randomBytes(12).toString('base64url');
+    const hashedPassword = await bcrypt.hash(claveAdmin, 10);
 
     await prisma.usuario.create({
       data: {

@@ -1,3 +1,8 @@
+import { randomBytes } from 'crypto';
+import {
+  exigirImagenDeLaEmpresa,
+  keyEsDeLaEmpresa,
+} from '../common/utils/imagen-de-la-empresa';
 import {
   Injectable,
   NotFoundException,
@@ -551,6 +556,14 @@ export class TiendaService {
       }
     }
 
+    // Los QR se firman en la tienda pública sacando la key de la URL: una URL
+    // de S3 tiene que ser de esta empresa (o la que ya estaba guardada).
+    await exigirImagenDeLaEmpresa(
+      this.prisma,
+      [(dto as any).yapeQrUrl, (dto as any).plinQrUrl],
+      empresaId,
+      [empresa.yapeQrUrl, empresa.plinQrUrl],
+    );
     await this.validarConfigStockTienda(empresaId, dto);
     const datos: Prisma.EmpresaUncheckedUpdateInput = {
       ...dto,
@@ -1199,7 +1212,11 @@ export class TiendaService {
               banner.imagenUrl.includes('amazonaws.com')
             ) {
               const urlParts = banner.imagenUrl.split('amazonaws.com/');
-              if (urlParts.length > 1) {
+              // Solo se firma lo que cuelga de una carpeta de esta empresa.
+              if (
+                urlParts.length > 1 &&
+                keyEsDeLaEmpresa(urlParts[1], empresa.id)
+              ) {
                 const key = urlParts[1];
                 try {
                   banner.imagenUrl = await this.s3.getSignedGetUrl(key);
@@ -2790,9 +2807,11 @@ export class TiendaService {
       );
     }
 
-    // Generar un código de seguimiento único y corto
+    // Generar un código de seguimiento único. Es lo único que protege la
+    // página de rastreo: la parte al azar sale de randomBytes (antes eran 4
+    // letras de Math.random, adivinables). Los códigos viejos siguen valiendo.
     const codigoSeguimiento =
-      `PT-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
+      `PT-${Date.now().toString(36)}-${randomBytes(6).toString('hex')}`.toUpperCase();
 
     // La tarjeta se cobra con el total del servidor, pero el formulario de
     // Niubiz/Culqi se abrió con el que calculó el navegador: si el servidor
@@ -3351,7 +3370,7 @@ export class TiendaService {
 
   private generarCodigoSeguimiento(): string {
     const timestamp = Date.now().toString(36).toUpperCase();
-    const random = Math.random().toString(36).substring(2, 6).toUpperCase();
+    const random = randomBytes(6).toString('hex').toUpperCase();
     return `PED-${timestamp}-${random}`;
   }
 

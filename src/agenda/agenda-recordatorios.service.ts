@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { ConCandado } from '../common/utils/candado-job';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   NotificacionesService,
@@ -111,6 +112,7 @@ export class AgendaRecordatoriosService {
   ) {}
 
   @Cron('* * * * *', { name: 'agenda-recordatorios' })
+  @ConCandado('agenda-recordatorios')
   async ejecutar(): Promise<void> {
     if (this.corriendo) return;
     this.corriendo = true;

@@ -19,6 +19,10 @@
  * Es idempotente: solo toca filas con `sedeId` null.
  */
 import { PrismaClient } from '@prisma/client';
+import { frenoProduccion } from './freno-produccion';
+
+// Sin --aplicar solo reporta.
+frenoProduccion({ escribe: process.argv.includes('--aplicar') });
 
 const prisma = new PrismaClient();
 

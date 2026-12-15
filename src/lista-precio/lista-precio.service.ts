@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
 import { CreateListaPrecioDto } from './dto/create-lista-precio.dto';
 import { UpdateListaPrecioDto } from './dto/update-lista-precio.dto';
 
@@ -16,7 +17,15 @@ export class ListaPrecioService {
     empresaId: number,
     sedeIds?: number[],
     usuarioIds?: number[],
+    productoIds?: number[],
   ) {
+    await exigirDeLaEmpresa(
+      this.prisma,
+      'producto',
+      productoIds ?? [],
+      empresaId,
+      'Uno o más productos no pertenecen a tu empresa',
+    );
     if (sedeIds && sedeIds.length > 0) {
       const validas = await this.prisma.sede.count({
         where: { id: { in: sedeIds }, empresaId },
@@ -40,7 +49,12 @@ export class ListaPrecioService {
   }
 
   async create(dto: CreateListaPrecioDto, empresaId: number) {
-    await this.validarSedesYUsuarios(empresaId, dto.sedeIds, dto.usuarioIds);
+    await this.validarSedesYUsuarios(
+      empresaId,
+      dto.sedeIds,
+      dto.usuarioIds,
+      dto.items?.map((it) => it.productoId),
+    );
 
     const lista = await this.prisma.listaPrecio.create({
       data: {
@@ -132,7 +146,12 @@ export class ListaPrecioService {
     });
     if (!existe) throw new NotFoundException('Lista de precio no encontrada');
 
-    await this.validarSedesYUsuarios(empresaId, dto.sedeIds, dto.usuarioIds);
+    await this.validarSedesYUsuarios(
+      empresaId,
+      dto.sedeIds,
+      dto.usuarioIds,
+      dto.items?.map((it) => it.productoId),
+    );
 
     await this.prisma.listaPrecio.update({
       where: { id },

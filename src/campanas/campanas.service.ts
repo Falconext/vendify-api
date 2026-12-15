@@ -4,6 +4,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
 import { CreateCampanaDto } from './dto/create-campana.dto';
 import { UpdateCampanaDto } from './dto/update-campana.dto';
 import { EstadoCampana } from '@prisma/client';
@@ -228,6 +229,13 @@ export class CampanasService {
   }
 
   async crear(empresaId: number, dto: any) {
+    await exigirDeLaEmpresa(
+      this.prisma,
+      'producto',
+      [dto.productoId],
+      empresaId,
+      'El producto no pertenece a la empresa',
+    );
     const pOrig = dto.presupuestoOriginal ?? dto.presupuestoDiario;
     let pDiario = pOrig;
     if (dto.tipoPresupuesto === 'SEMANAL') pDiario = pOrig / 7;
@@ -265,6 +273,13 @@ export class CampanasService {
 
   async actualizar(empresaId: number, id: number, dto: any) {
     await this.verificarPropietario(empresaId, id);
+    await exigirDeLaEmpresa(
+      this.prisma,
+      'producto',
+      [dto.productoId],
+      empresaId,
+      'El producto no pertenece a la empresa',
+    );
 
     let pDiario = dto.presupuestoDiario;
     if (dto.presupuestoOriginal && dto.tipoPresupuesto) {

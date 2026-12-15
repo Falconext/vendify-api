@@ -15,6 +15,10 @@ import * as crypto from 'crypto';
  */
 const PREFIJO = 'v1';
 
+// scrypt es lento a propósito (~70 ms): se deriva una vez por secreto, no en
+// cada lectura (las credenciales de emisión y WhatsApp se leen en cada envío).
+let llaveDerivada: { base: string; llave: Buffer } | null = null;
+
 function llave(): Buffer {
   const base =
     process.env.CREDENCIALES_SECRET ||
@@ -22,8 +26,11 @@ function llave(): Buffer {
     // Último recurso para entornos de desarrollo sin .env completo. No protege
     // nada: si se llega acá es porque tampoco hay JWT_SECRET.
     'falconext-dev-secret';
+  if (llaveDerivada?.base === base) return llaveDerivada.llave;
   // scrypt deja una llave de 32 bytes estable para el mismo secreto.
-  return crypto.scryptSync(base, 'falconext.secreto.util', 32);
+  const derivada = crypto.scryptSync(base, 'falconext.secreto.util', 32);
+  llaveDerivada = { base, llave: derivada };
+  return derivada;
 }
 
 /** Cifra un texto. Devuelve null si viene vacío (para guardar null en la BD). */
@@ -73,4 +80,63 @@ export function descifrarSecreto(guardado?: string | null): string | null {
 /** ¿Hay un secreto guardado? (sin descifrarlo, para exponerlo al frontend.) */
 export function tieneSecreto(guardado?: string | null): boolean {
   return Boolean(String(guardado ?? '').trim());
+}
+
+/**
+ * ¿El valor tiene el formato que deja `cifrarSecreto`? Se mira estricto (prefijo,
+ * iv de 12 bytes, etiqueta de 16) para no confundir una clave en texto plano
+ * que casualmente tenga dos puntos.
+ */
+export function esSecretoCifrado(valor?: unknown): boolean {
+  if (typeof valor !== 'string') return false;
+  const partes = valor.trim().split(':');
+  if (partes.length !== 4 || partes[0] !== PREFIJO) return false;
+  const base64 = /^[A-Za-z0-9+/]+={0,2}$/;
+  if (!partes.slice(1).every((p) => base64.test(p))) return false;
+  return (
+    Buffer.from(partes[1], 'base64').length === 12 &&
+    Buffer.from(partes[2], 'base64').length === 16
+  );
+}
+
+/**
+ * Lectura TOLERANTE de una credencial de la empresa que puede estar guardada
+ * cifrada o todavía en texto plano (contrasenaPse, tokens de Mercado Pago,
+ * token de WhatsApp, clave de Shalom, credenciales del proveedor de
+ * facturación). Cifrada → la descifra; texto plano → la devuelve tal cual.
+ * Así el código nuevo lee bien antes y después de cifrar los datos existentes.
+ *
+ * Si tiene formato cifrado pero no se puede descifrar (llave rotada) devuelve
+ * null: se trata como "no configurada", igual que `descifrarSecreto`.
+ */
+export function leerSecreto<T extends string | null | undefined>(
+  valor: T,
+): T | string | null {
+  if (!esSecretoCifrado(valor)) return valor;
+  return descifrarSecreto(valor);
+}
+
+/**
+ * ¿Se cifran al GUARDAR esas credenciales? Apagado por defecto, a propósito:
+ * el despliegue es sin corte (la versión anterior sigue atendiendo unos minutos
+ * y no sabe leer lo cifrado) y un rollback dejaría empresas sin poder emitir.
+ * Se prende con `CIFRAR_SECRETOS_EMPRESA=true` cuando TODAS las instancias ya
+ * corren el código que lee con `leerSecreto`.
+ */
+export function cifradoDeEmpresaActivo(): boolean {
+  return String(process.env.CIFRAR_SECRETOS_EMPRESA ?? '').trim() === 'true';
+}
+
+/**
+ * Valor a guardar para una de esas credenciales. Con el cifrado apagado, o si
+ * viene vacío/null/undefined, devuelve lo mismo que recibió (el significado de
+ * "borrar" o "sin cambio" lo decide quien llama, como hasta ahora). No cifra
+ * dos veces lo que ya está cifrado.
+ */
+export function guardarSecreto<T extends string | null | undefined>(
+  valor: T,
+): T | string {
+  if (typeof valor !== 'string' || !valor.trim()) return valor;
+  if (!cifradoDeEmpresaActivo() || esSecretoCifrado(valor)) return valor;
+  return cifrarSecreto(valor) ?? valor;
 }

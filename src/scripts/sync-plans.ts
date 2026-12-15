@@ -1,6 +1,9 @@
 import { PrismaClient } from '@prisma/client';
 import * as fs from 'fs';
 import * as path from 'path';
+import { frenoProduccion } from './freno-produccion';
+
+frenoProduccion();
 
 const prisma = new PrismaClient();
 

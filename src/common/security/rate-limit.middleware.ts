@@ -35,6 +35,11 @@ const LIBRO_RECLAMACIONES_REGLA = { limit: 5, onlyFailed: false };
 // martillee el POST probando tokens o cuerpos.
 const ENCUESTA_RE = /^\/api\/encuesta\/[^/]+\/?$/;
 const ENCUESTA_REGLA = { limit: 20, onlyFailed: false };
+// Rastreo público por código (pedido de la tienda): solo cuentan los códigos
+// que fallan, para que nadie los pruebe al azar. La página de seguimiento se
+// refresca sola y eso (código bueno) no gasta cuota.
+const RASTREO_TIENDA_RE = /^\/api\/public\/store\/track\/[^/]+\/?$/;
+const RASTREO_REGLA = { limit: 30, onlyFailed: true };
 
 // Cupones de la tienda: contra la fuerza bruta de códigos. Solo cuentan los
 // intentos con un código que no sirvió (validar responde 200 con
@@ -50,6 +55,28 @@ function esIntentoDeCupon(req: Request, path: string): boolean {
   if (!PEDIDO_TIENDA_RE.test(path)) return false;
   const codigo = (req.body as { cuponCodigo?: unknown } | undefined)?.cuponCodigo;
   return typeof codigo === 'string' && codigo.trim().length > 0;
+}
+
+// Pedidos de la tienda pública: cada uno aparta stock y avisa al negocio, y
+// antes solo se miraban si traían cupón. Se cuentan los pedidos CREADOS (los
+// rechazados no apartan nada): 10 cada 15 min por IP y, aparte, por el correo
+// y el celular del pedido, para que cambiar de IP no abra otra cuota.
+const PEDIDO_TIENDA_LIMITE = 10;
+
+function clavesDePedido(req: Request, ip: string): string[] {
+  const claves = [`${ip}:pedido-tienda`];
+  const body = req.body as
+    | { clienteEmail?: unknown; clienteTelefono?: unknown }
+    | undefined;
+  const correo =
+    typeof body?.clienteEmail === 'string'
+      ? body.clienteEmail.trim().toLowerCase()
+      : '';
+  if (correo) claves.push(`pedido-correo:${correo}`);
+  // Solo dígitos y los últimos 9: "+51 987 654 321" y "987654321" son el mismo.
+  const celular = String(body?.clienteTelefono ?? '').replace(/\D/g, '');
+  if (celular.length >= 7) claves.push(`pedido-celular:${celular.slice(-9)}`);
+  return claves;
 }
 
 // Regla por ruta.
@@ -133,8 +160,12 @@ export function authRateLimit() {
     const esLibro = req.method === 'POST' && LIBRO_RECLAMACIONES_RE.test(path);
     const esEncuesta = req.method === 'POST' && ENCUESTA_RE.test(path);
     const esCupon = esIntentoDeCupon(req, path);
+    const esRastreo = req.method === 'GET' && RASTREO_TIENDA_RE.test(path);
+    const esPedido = req.method === 'POST' && PEDIDO_TIENDA_RE.test(path);
+    // Pedido sin cupón: solo aplica el tope de pedidos, no la regla por ruta.
+    const soloPedido = esPedido && !esCupon;
     const isSensitive =
-      esEncuesta || esLibro || esCupon || SENSITIVE_PATHS.some((item) => path.startsWith(item));
+      esPedido || esRastreo || esEncuesta || esLibro || esCupon || SENSITIVE_PATHS.some((item) => path.startsWith(item));
     if (!isSensitive) return next();
 
     const ip = clientIp(req);
@@ -146,14 +177,18 @@ export function authRateLimit() {
 
     // El libro se cuenta por IP para todas las tiendas juntas: cambiar de slug
     // no abre una cuota nueva.
-    const key = esEncuesta
+    const key = esRastreo
+      ? `${ip}:rastreo-pedido`
+      : esEncuesta
       ? `${ip}:encuesta-satisfaccion`
       : esLibro
       ? `${ip}:libro-reclamaciones`
       : esCupon
         ? `${ip}:cupon-tienda`
         : `${ip}:${path}`;
-    const { limit, onlyFailed } = esEncuesta
+    const { limit, onlyFailed } = esRastreo
+      ? RASTREO_REGLA
+      : esEncuesta
       ? ENCUESTA_REGLA
       : esLibro
       ? LIBRO_RECLAMACIONES_REGLA
@@ -168,7 +203,7 @@ export function authRateLimit() {
 
     // Bloquear solo cuando ya se acumularon demasiados intentos (fallidos) en la
     // ventana. No se incrementa aquí: el conteo ocurre al finalizar la respuesta.
-    if (count >= limit) {
+    if (!soloPedido && count >= limit) {
       res.setHeader('Retry-After', Math.ceil((resetAt - now) / 1000));
       return res.status(429).json({
         code: 0,
@@ -179,6 +214,20 @@ export function authRateLimit() {
             : 'Demasiados intentos fallidos. Intenta nuevamente en unos minutos.',
         error: 'TooManyRequests',
       });
+    }
+
+    const pedido = esPedido ? clavesDePedido(req, ip) : [];
+    for (const clave of pedido) {
+      const previo = buckets.get(clave);
+      if (previo && previo.resetAt > now && previo.count >= PEDIDO_TIENDA_LIMITE) {
+        res.setHeader('Retry-After', Math.ceil((previo.resetAt - now) / 1000));
+        return res.status(429).json({
+          code: 0,
+          message:
+            'Hiciste varios pedidos seguidos. Intenta nuevamente en unos minutos.',
+          error: 'TooManyRequests',
+        });
+      }
     }
 
     const cuenta = claveDeCuenta(req);
@@ -205,7 +254,8 @@ export function authRateLimit() {
     res.on('finish', () => {
       const failed =
         res.statusCode >= 400 || (esCupon && res.locals?.cuponRechazado === true);
-      if (!onlyFailed || failed) {
+      if (res.statusCode < 400) for (const clave of pedido) bump(clave, Date.now());
+      if (!soloPedido && (!onlyFailed || failed)) {
         const n = bump(key, Date.now());
         // Justo al quedar bloqueado, una vez: aviso al equipo (solo login).
         if (n === limit && path.startsWith('/api/auth/login'))

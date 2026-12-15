@@ -14,6 +14,11 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { ModuleAccessGuard } from '../common/guards/module-access.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { RequiresModule } from '../common/decorators/module.decorator';
+import { RequiresPermission } from '../common/decorators/permission.decorator';
 import { OrdenCompraService } from './orden-compra.service';
 import {
   ActualizarOrdenCompraDto,
@@ -23,12 +28,16 @@ import {
   RecibirOrdenCompraDto,
 } from './dto/orden-compra.dto';
 
+// Igual que ComprasController: las escrituras piden el módulo `compras` en el
+// plan y el permiso del usuario; recibir una orden crea la compra real.
 @Controller('compras/ordenes')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, ModuleAccessGuard, PermissionsGuard)
 export class OrdenCompraController {
   constructor(private readonly service: OrdenCompraService) {}
 
   @Post()
+  @RequiresModule('compras')
+  @RequiresPermission('compras')
   async crear(@Request() req, @Body() body: CrearOrdenCompraDto) {
     return this.service.crear(
       req.user.empresaId,
@@ -40,6 +49,8 @@ export class OrdenCompraController {
 
   // Antes de ':id' para que Nest no lo tome como un id.
   @Post('desde-ventas')
+  @RequiresModule('compras')
+  @RequiresPermission('compras')
   async desdeVentas(@Request() req, @Body() body: DesdeVentasDto) {
     return this.service.desdeVentas(req.user.empresaId, body.comprobanteIds, req.user.sedeId);
   }
@@ -81,6 +92,8 @@ export class OrdenCompraController {
   }
 
   @Put(':id')
+  @RequiresModule('compras')
+  @RequiresPermission('compras')
   async actualizar(
     @Request() req,
     @Param('id', ParseIntPipe) id: number,
@@ -90,11 +103,15 @@ export class OrdenCompraController {
   }
 
   @Patch(':id/anular')
+  @RequiresModule('compras')
+  @RequiresPermission('compras')
   async anular(@Request() req, @Param('id', ParseIntPipe) id: number) {
     return this.service.anular(req.user.empresaId, id);
   }
 
   @Post(':id/recibir')
+  @RequiresModule('compras')
+  @RequiresPermission('compras')
   async recibir(
     @Request() req,
     @Param('id', ParseIntPipe) id: number,
@@ -111,6 +128,8 @@ export class OrdenCompraController {
 
   // Una entrega más de una orden que llega por partes.
   @Post(':id/entregas')
+  @RequiresModule('compras')
+  @RequiresPermission('compras')
   async recibirEntrega(
     @Request() req,
     @Param('id', ParseIntPipe) id: number,
@@ -121,6 +140,8 @@ export class OrdenCompraController {
 
   // El proveedor no mandará el resto.
   @Patch(':id/cerrar')
+  @RequiresModule('compras')
+  @RequiresPermission('compras')
   async cerrar(@Request() req, @Param('id', ParseIntPipe) id: number) {
     return this.service.cerrarConLoRecibido(req.user.empresaId, id);
   }

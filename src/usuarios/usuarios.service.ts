@@ -10,6 +10,7 @@ import {
 } from './usuario-principal';
 import { PrismaService } from '../prisma/prisma.service';
 import * as bcrypt from 'bcrypt';
+import { LARGO_MINIMO_CLAVE, MENSAJE_CLAVE_CORTA } from '../auth/token-sesion';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import {
@@ -493,6 +494,9 @@ export class UsersService {
       id,
     );
 
+    if (nuevaPasswordHash) {
+      await this.prisma.refreshToken.deleteMany({ where: { usuarioId: id } });
+    }
     const updated = await this.prisma.usuario.update({
       where: { id },
       data: {
@@ -500,7 +504,11 @@ export class UsersService {
         email,
         dni,
         celular,
-        ...(nuevaPasswordHash ? { password: nuevaPasswordHash } : {}),
+        // Clave nueva puesta por un administrador: las sesiones abiertas de
+        // ese usuario dejan de valer (ver jwt.strategy y token-sesion.ts).
+        ...(nuevaPasswordHash
+          ? { password: nuevaPasswordHash, sesionVersion: { increment: 1 } }
+          : {}),
         permisos: permisos ? JSON.stringify(permisos) : undefined,
         comisionGlobal:
           comisionGlobal !== undefined ? comisionGlobal : undefined,
@@ -736,11 +744,17 @@ export class UsersService {
 
     const ok = await bcrypt.compare(actual, usuario.password);
     if (!ok) throw new BadRequestException('Contraseña actual incorrecta');
+    // Solo se exige a la contraseña NUEVA; la actual puede ser más corta.
+    if (String(nueva ?? '').length < LARGO_MINIMO_CLAVE) {
+      throw new BadRequestException(MENSAJE_CLAVE_CORTA);
+    }
 
     const hash = await bcrypt.hash(nueva, 10);
+    // Subir la versión invalida los access tokens ya emitidos; el controlador
+    // cierra las otras sesiones y renueva la actual (auth.service).
     await this.prisma.usuario.update({
       where: { id: userId },
-      data: { password: hash },
+      data: { password: hash, sesionVersion: { increment: 1 } },
     });
     return { message: 'Contraseña actualizada correctamente' };
   }
@@ -887,6 +901,9 @@ export class UsersService {
         ? actorScope.sistemaProducto
         : data.sistemaProducto;
 
+    if (nuevaPasswordHash) {
+      await this.prisma.refreshToken.deleteMany({ where: { usuarioId: id } });
+    }
     return this.prisma.usuario.update({
       where: { id },
       data: {
@@ -894,7 +911,9 @@ export class UsersService {
         email: data.email,
         dni: data.dni,
         celular: data.celular,
-        ...(nuevaPasswordHash ? { password: nuevaPasswordHash } : {}),
+        ...(nuevaPasswordHash
+          ? { password: nuevaPasswordHash, sesionVersion: { increment: 1 } }
+          : {}),
         ...(sistemaNegocioFinal !== undefined
           ? { sistemaNegocio: sistemaNegocioFinal }
           : {}),

@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
+import { ConCandado } from '../common/utils/candado-job';
 import { TipoCambioService } from '../tipo-cambio/tipo-cambio.service';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import {
@@ -195,6 +196,7 @@ export class CostoReposicionService {
    * Una vez al día por empresa.
    */
   @Cron('20 8 * * *', { name: 'aviso-tc-margenes', timeZone: 'America/Lima' })
+  @ConCandado('aviso-tc-margenes')
   async avisarRiesgos(): Promise<void> {
     // Un backend de desarrollo contra la base compartida duplicaría el aviso.
     if (process.env.TC_MARGENES_JOBS_ENABLED === 'false') return;

@@ -199,6 +199,7 @@ export class ComprobanteController {
       estadoOT: query.estadoOT,
       soloPendientesSunat: query.soloPendientesSunat,
       sinConvertir: query.sinConvertir,
+      sinAdjuntos: query.sinAdjuntos,
     });
     res.locals.message = 'Comprobantes listados correctamente';
     return resultado;

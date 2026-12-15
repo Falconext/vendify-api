@@ -210,10 +210,14 @@ describe('cargarStockPorSede', () => {
     });
     expect(m.get(7)!.porSede.get(1)!.disponible).toBe(15); // 20 − 5 (provisión 2 no manda)
     expect(m.get(7)!.porSede.get(2)!.disponible).toBe(9); // 10 − 10 % = 9
-    // Reservas solo de estados activos.
-    expect(prisma.reserva.groupBy.mock.calls[0][0].where.estado).toEqual({
-      in: ['PENDIENTE', 'CONFIRMADA'],
-    });
+    // Reservas solo activas: CONFIRMADA, o PENDIENTE sin vencer.
+    expect(prisma.reserva.groupBy.mock.calls[0][0].where.OR).toEqual([
+      { estado: 'CONFIRMADA' },
+      {
+        estado: 'PENDIENTE',
+        OR: [{ fechaVencimiento: null }, { fechaVencimiento: { gt: expect.any(Date) } }],
+      },
+    ]);
   });
 
   it('visible/vendible por sede', async () => {

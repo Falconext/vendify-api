@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { MENSAJE_SIN_GUIA_SHALOM, nroOrdenShalomValido } from './nro-orden-shalom';
 import { PrismaService } from '../prisma/prisma.service';
+import { guardarSecreto, leerSecreto } from '../common/utils/secreto.util';
 import {
   ShalomAgencia,
   ShalomDeclaracion,
@@ -818,7 +819,8 @@ export class ShalomService {
   /** Correo y contraseña de Shalom Pro del negocio, si están completos. */
   private credencialesPro(empresa: { id?: number; shalomEmail?: string | null; shalomPassword?: string | null }) {
     const email = String(empresa?.shalomEmail ?? '').trim();
-    const password = String(empresa?.shalomPassword ?? '');
+    // La clave puede estar cifrada o todavía en texto plano (secreto.util).
+    const password = String(leerSecreto(empresa?.shalomPassword) ?? '');
     if (!email || !password) return null;
     // Con el id del negocio, su cuenta propia en Mathyu (plan Plataforma).
     return empresa.id ? { email, password, cuenta: cuentaMathyu(empresa.id) } : { email, password };
@@ -944,7 +946,7 @@ export class ShalomService {
   async conectarInstancia(empresaId: number, dto: ConectarInstanciaDto) {
     const empresa = await this.empresaConShalomPro(empresaId);
     const username = dto.username?.trim() || empresa.shalomEmail || '';
-    const password = dto.password?.trim() || empresa.shalomPassword || '';
+    const password = dto.password?.trim() || leerSecreto(empresa.shalomPassword) || '';
     if (!username || !password) {
       throw new BadRequestException(
         'Ingresa el correo y la contraseña de tu cuenta Shalom Pro.',
@@ -1000,7 +1002,7 @@ export class ShalomService {
         where: { id: empresaId },
         data: {
           shalomEmail: username,
-          shalomPassword: password,
+          shalomPassword: guardarSecreto(password),
           shalomInstanceId: instanceId,
           shalomInstanceNombre: nombre,
           shalomInstanceEstado: 'CONECTADA',
@@ -1073,7 +1075,7 @@ export class ShalomService {
       await this.lat.loginInstancia(
         empresa.shalomInstanceId,
         empresa.shalomEmail ?? undefined,
-        empresa.shalomPassword ?? undefined,
+        leerSecreto(empresa.shalomPassword) ?? undefined,
       );
       await this.prisma.empresa.update({
         where: { id: empresaId },

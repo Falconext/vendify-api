@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { EstadoReserva, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { filtroReservaActiva } from '../common/utils/stock-disponible-sede';
 import { CreateReservaDto } from './dto/create-reserva.dto';
 import { UpdateReservaDto } from './dto/update-reserva.dto';
 
@@ -54,7 +55,7 @@ export class ReservaService {
       empresaId,
       sedeId,
       productoId,
-      estado: { in: [EstadoReserva.PENDIENTE, EstadoReserva.CONFIRMADA] },
+      ...filtroReservaActiva(),
       ...(excluirReservaId ? { id: { not: excluirReservaId } } : {}),
     };
 

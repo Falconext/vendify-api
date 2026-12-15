@@ -1,3 +1,4 @@
+import { leerSecreto } from './secreto.util';
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import axios, { AxiosError, AxiosInstance } from 'axios';
 
@@ -156,7 +157,10 @@ export class QpseClient {
     usaDemo?: boolean;
   }): Promise<QpseAccessTokenResponse> {
     const username = input.username.trim();
-    const password = input.password.trim();
+    // `contrasenaPse` puede venir cifrada o en texto plano (secreto.util). Se
+    // resuelve acá, en el único punto que la usa, para cubrir a todos los que
+    // emiten por QPSE (comprobantes, guías, reintentos del scheduler).
+    const password = String(leerSecreto(input.password) ?? '').trim();
     const url = `${this.getAuthBaseUrlForDemo(input.usaDemo)}/api/auth/cpe/token`;
 
     try {

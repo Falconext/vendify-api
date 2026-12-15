@@ -23,7 +23,6 @@ import {
 import {
   DisponibilidadProducto,
   Prisma,
-  EstadoReserva,
   EstadoType,
 } from '@prisma/client';
 import {
@@ -97,6 +96,12 @@ import { conStockDeSede } from './stock-variante-sede';
 import { costoDeSede } from '../kardex/costo-sede';
 import { valorDeVariantes } from './valor-inventario-variantes';
 import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
+import { filtroReservaActiva } from '../common/utils/stock-disponible-sede';
+import {
+  exigirImagenDeLaEmpresa,
+  keyDeUrlS3,
+  keyPermitidaParaLaEmpresa,
+} from '../common/utils/imagen-de-la-empresa';
 @Injectable()
 export class ProductoService {
   constructor(
@@ -536,6 +541,7 @@ export class ProductoService {
       empresaId,
       'La marca no pertenece a la empresa',
     );
+    await this.exigirImagenesPropias(empresaId, data);
 
     const porcentajes = this.normalizarPorcentajes(
       porcentajeVenta,
@@ -1404,9 +1410,7 @@ export class ProductoService {
               empresaId,
               ...(params.sedeId ? { sedeId: params.sedeId } : {}),
               productoId: { in: candidatos.map((c) => c.id) },
-              estado: {
-                in: [EstadoReserva.PENDIENTE, EstadoReserva.CONFIRMADA],
-              },
+              ...filtroReservaActiva(),
             },
             _sum: { cantidad: true },
           })
@@ -1607,9 +1611,7 @@ export class ProductoService {
               empresaId,
               ...(params.sedeId ? { sedeId: params.sedeId } : {}),
               productoId: { in: productoIds },
-              estado: {
-                in: [EstadoReserva.PENDIENTE, EstadoReserva.CONFIRMADA],
-              },
+              ...filtroReservaActiva(),
             },
             _sum: { cantidad: true },
           })
@@ -2084,9 +2086,7 @@ export class ProductoService {
               empresaId,
               sedeId,
               productoId: { in: productoIds },
-              estado: {
-                in: [EstadoReserva.PENDIENTE, EstadoReserva.CONFIRMADA],
-              },
+              ...filtroReservaActiva(),
             },
             _sum: { cantidad: true },
           })
@@ -2466,6 +2466,85 @@ export class ProductoService {
    * los códigos apuntan al MISMO producto (mismo precio y stock). Si `codigos` es
    * `undefined` no se toca nada (el cliente no envió el campo).
    */
+  /**
+   * Las imágenes que llegan en el cuerpo (principal, galería, presentaciones,
+   * variantes) se firman luego sacando la key de la URL: una de S3 tiene que
+   * ser de la empresa. Ver `imagen-de-la-empresa.ts`. Lo que el producto ya
+   * tenía guardado no se rechaza.
+   */
+  private async exigirImagenesPropias(
+    empresaId: number,
+    data: {
+      imagenUrl?: unknown;
+      imagenesExtra?: unknown;
+      codigosBarrasExtra?: unknown;
+      variantesConfig?: unknown;
+      atributosTecnicos?: unknown;
+    },
+    producto?: {
+      id: number;
+      imagenUrl?: string | null;
+      imagenesExtra?: unknown;
+      atributosTecnicos?: unknown;
+    },
+  ) {
+    const deLista = (lista: unknown): unknown[] =>
+      Array.isArray(lista)
+        ? lista.map((x) => (x && typeof x === 'object' ? (x as any).imagenUrl : null))
+        : [];
+    // La tienda firma también `atributosTecnicos.galeriaPorColor`.
+    const deGaleria = (atributos: unknown): unknown[] => {
+      let obj: any = atributos;
+      if (typeof obj === 'string') {
+        try {
+          obj = JSON.parse(obj);
+        } catch {
+          return [];
+        }
+      }
+      const galeria = obj?.galeriaPorColor;
+      if (!galeria || typeof galeria !== 'object') return [];
+      return Object.values(galeria).flatMap((l) => (Array.isArray(l) ? l : []));
+    };
+    const urls = [
+      data.imagenUrl,
+      ...(Array.isArray(data.imagenesExtra) ? data.imagenesExtra : []),
+      ...deLista(data.codigosBarrasExtra),
+      ...deLista(data.variantesConfig),
+      ...deGaleria(data.atributosTecnicos),
+    ].filter((u): u is string => typeof u === 'string' && !!u.trim());
+    // Lo normal: todo es externo, propio o del catálogo → sin consultas.
+    const dudosas = urls.filter((u) => {
+      const key = keyDeUrlS3(u);
+      return key !== null && !keyPermitidaParaLaEmpresa(key, empresaId);
+    });
+    if (dudosas.length === 0) return;
+
+    const guardadas: Array<string | null | undefined> = [];
+    if (producto) {
+      guardadas.push(
+        producto.imagenUrl,
+        ...this.parseImagenesExtra(producto.imagenesExtra),
+        ...(deGaleria(producto.atributosTecnicos) as string[]),
+      );
+      const [alternos, variantes] = await Promise.all([
+        this.prisma.productoCodigoBarras.findMany({
+          where: { productoId: producto.id },
+          select: { imagenUrl: true },
+        }),
+        this.prisma.producto.findMany({
+          where: { productoPadreId: producto.id, empresaId },
+          select: { imagenUrl: true },
+        }),
+      ]);
+      guardadas.push(
+        ...alternos.map((a) => a.imagenUrl),
+        ...variantes.map((v) => v.imagenUrl),
+      );
+    }
+    await exigirImagenDeLaEmpresa(this.prisma, dudosas, empresaId, guardadas);
+  }
+
   private async sincronizarCodigosBarrasExtra(
     productoId: number,
     empresaId: number,
@@ -3312,6 +3391,7 @@ export class ProductoService {
       where: { id: data.id, empresaId: data.empresaId },
     });
     if (!producto) throw new NotFoundException('Producto no encontrado');
+    await this.exigirImagenesPropias(data.empresaId, data, producto);
     const esServicio = this.esProductoServicio(
       data.atributosTecnicos ?? (producto.atributosTecnicos as any),
     );
@@ -3482,7 +3562,7 @@ export class ProductoService {
             empresaId: data.empresaId,
             sedeId: sedeValidacionId,
             productoId: data.id,
-            estado: { in: [EstadoReserva.PENDIENTE, EstadoReserva.CONFIRMADA] },
+            ...filtroReservaActiva(),
           },
           _sum: { cantidad: true },
         });
@@ -4410,7 +4490,7 @@ export class ProductoService {
         },
       });
       buffer = Buffer.from(response.data);
-      contentType = response.headers['content-type'] || 'image/jpeg';
+      contentType = String(response.headers['content-type'] || 'image/jpeg');
     } catch (error: any) {
       console.error(
         'Error downloading color image from URL:',
@@ -4456,7 +4536,7 @@ export class ProductoService {
         },
       });
       const buffer = Buffer.from(response.data);
-      const contentType = response.headers['content-type'] || 'image/jpeg';
+      const contentType = String(response.headers['content-type'] || 'image/jpeg');
       if (!contentType.startsWith('image/'))
         throw new ForbiddenException('La URL no apunta a una imagen válida');
 
@@ -4539,11 +4619,16 @@ export class ProductoService {
   ) {
     const producto = await this.prisma.producto.findFirst({
       where: { id: productoId, empresaId },
-      select: { id: true },
+      select: { id: true, imagenUrl: true, imagenesExtra: true },
     });
     if (!producto) throw new NotFoundException('Producto no encontrado');
 
     const limpias = this.parseImagenesExtra(imagenes);
+    await this.exigirImagenesPropias(
+      empresaId,
+      { imagenesExtra: limpias },
+      producto,
+    );
     const maxExtra = await this.getMaxImagenesExtraEmpresa(empresaId);
     if (limpias.length > maxExtra) {
       const maxTotal = maxExtra + 1;
@@ -4648,7 +4733,7 @@ export class ProductoService {
       });
 
       const buffer = Buffer.from(response.data);
-      const contentType = response.headers['content-type'] || 'image/jpeg';
+      const contentType = String(response.headers['content-type'] || 'image/jpeg');
 
       if (!contentType.startsWith('image/')) {
         throw new ForbiddenException('La URL no apunta a una imagen válida');

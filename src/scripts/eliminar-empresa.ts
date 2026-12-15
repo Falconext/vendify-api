@@ -14,6 +14,9 @@
  *   (rollback total) y muestra el error/tabla que faltó.
  */
 import { PrismaClient } from '@prisma/client';
+import { frenoProduccion } from './freno-produccion';
+
+frenoProduccion();
 
 const prisma = new PrismaClient();
 

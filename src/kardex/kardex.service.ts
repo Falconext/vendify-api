@@ -43,6 +43,7 @@ import {
 import { filtroPorCategoria } from '../producto/categorias-extra.util';
 import { exigirSinVariantes } from './modelo-con-variantes';
 import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
+import { motivoDestinoInvalido } from '../common/utils/destino-webhook';
 import { PreventasService } from '../preventas/preventas.service';
 import { normalizarCriterio } from '../finanzas/igv-ventas';
 import { ciudadConstancia } from '../common/utils/lugar-fecha-constancia';
@@ -2732,19 +2733,42 @@ export class KardexService {
 
   private readonly logger = new Logger('KardexService');
 
-  private fetchUrlAsBase64(url: string): Promise<string> {
+  /**
+   * El logo lo guarda el negocio y el servidor lo descarga para el PDF: se
+   * valida el destino (nada de red interna), con tope de tiempo y de tamaño.
+   * Un logo ya guardado como data-URI se usa tal cual.
+   */
+  private async fetchUrlAsBase64(url: string): Promise<string> {
+    if (url.startsWith('data:')) return url;
+    if (await motivoDestinoInvalido(url)) return '';
+    const MAX_BYTES = 5 * 1024 * 1024;
     return new Promise((resolve) => {
       const client = url.startsWith('https') ? https : http;
-      client
-        .get(url, (res) => {
+      const req = client
+        .get(url, { timeout: 10_000 }, (res) => {
           const chunks: Buffer[] = [];
-          res.on('data', (c: Buffer) => chunks.push(c));
+          let total = 0;
+          res.on('data', (c: Buffer) => {
+            total += c.length;
+            if (total > MAX_BYTES) {
+              req.destroy();
+              resolve('');
+              return;
+            }
+            chunks.push(c);
+          });
           res.on('end', () => {
+            // Una redirección o un error no es una imagen: sin logo.
+            if ((res.statusCode ?? 0) >= 300) return resolve('');
             const mime = res.headers['content-type'] || 'image/png';
             const b64 = Buffer.concat(chunks).toString('base64');
             resolve(`data:${mime};base64,${b64}`);
           });
           res.on('error', () => resolve(''));
+        })
+        .on('timeout', () => {
+          req.destroy();
+          resolve('');
         })
         .on('error', () => resolve(''));
     });

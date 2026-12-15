@@ -4,6 +4,7 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
 import { CreateContratoVehicularDto } from './dto/create-contrato.dto';
 import { UpdateContratoVehicularDto } from './dto/update-contrato.dto';
 import { PdfGeneratorService } from '../comprobante/pdf-generator.service';
@@ -141,6 +142,13 @@ export class ContratoVehicularService {
   }
 
   async create(empresaId: number, dto: CreateContratoVehicularDto) {
+    await exigirDeLaEmpresa(
+      this.prisma,
+      'producto',
+      [dto.productoId],
+      empresaId,
+      'El servicio no pertenece a la empresa',
+    );
     // Normaliza la entrada a una lista de { vehiculoId, montoAnual }.
     // Soporta la forma nueva (`vehiculos[]`) y la antigua (`vehiculoId`).
     const items = (
@@ -460,6 +468,13 @@ export class ContratoVehicularService {
       where: { id, empresaId },
     });
     if (!contrato) throw new NotFoundException('Contrato no encontrado');
+    await exigirDeLaEmpresa(
+      this.prisma,
+      'producto',
+      [dto.productoId],
+      empresaId,
+      'El servicio no pertenece a la empresa',
+    );
 
     const data: any = {};
     if (dto.productoId !== undefined) data.productoId = dto.productoId;

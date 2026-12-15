@@ -3,7 +3,7 @@ import { ModuleRef } from '@nestjs/core';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import {
-  ESTADOS_RESERVA_ACTIVA,
+  filtroReservaActiva,
   disponibleParaVenta,
   esProductoServicio,
 } from '../common/utils/stock-disponible-sede';
@@ -139,7 +139,7 @@ export class PreventasService {
               empresaId,
               sedeId,
               productoId,
-              estado: { in: ESTADOS_RESERVA_ACTIVA },
+              ...filtroReservaActiva(),
             },
           }),
         ]);

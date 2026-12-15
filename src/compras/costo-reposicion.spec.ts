@@ -114,6 +114,16 @@ describe('CostoReposicionService', () => {
     return { servicio: new CostoReposicionService(prisma, tipoCambio, notificaciones), prisma, notificaciones };
   };
 
+  it('el aviso diario lleva candado: dos disparos a la vez corren una sola vez', async () => {
+    const { servicio, prisma } = armar();
+    prisma.compra = { findMany: jest.fn().mockResolvedValue([]) };
+    await Promise.all([servicio.avisarRiesgos(), servicio.avisarRiesgos()]);
+    expect(prisma.compra.findMany).toHaveBeenCalledTimes(1);
+    // Suelto el candado, el siguiente disparo sí corre.
+    await servicio.avisarRiesgos();
+    expect(prisma.compra.findMany).toHaveBeenCalledTimes(2);
+  });
+
   it('lista con el TC de hoy y el resumen', async () => {
     const { servicio, prisma } = armar();
     const r = await servicio.listar(7);
