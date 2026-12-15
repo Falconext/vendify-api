@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { EstadoComision } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -7,6 +7,8 @@ import {
   periodoEnPeru,
   type ReglaComision,
 } from './regla-comision';
+import { armarLiquidacion, normalizarSueldo } from './liquidacion';
+import { pagaComision, wherePedidosDelDia } from './pedido-del-dia';
 
 /** Sábado y domingo: la única combinación que hoy se configura desde la pantalla. */
 const FIN_DE_SEMANA = '0,6';
@@ -90,6 +92,55 @@ export class ComisionesService {
     });
   }
 
+  /** Desde qué pedido del día paga comisión (null = desde el primero). */
+  async obtenerComisionDesdePedido(empresaId: number) {
+    const empresa = await this.prisma.empresa.findUnique({
+      where: { id: empresaId },
+      select: { comisionDesdePedido: true },
+    });
+    return { desdePedido: empresa?.comisionDesdePedido ?? null };
+  }
+
+  /** Sueldo fijo + comisiones del mes de cada vendedor. */
+  async liquidacionDelMes(empresaId: number, mes?: number, anio?: number) {
+    const periodo = this.wherePeriodo(mes, anio) as { mes: number; anio: number };
+    const [usuarios, comisiones] = await Promise.all([
+      this.prisma.usuario.findMany({
+        where: { empresaId, estado: 'ACTIVO' },
+        select: { id: true, nombre: true, sueldoFijo: true },
+        orderBy: { nombre: 'asc' },
+      }),
+      this.prisma.comisionVendedor.findMany({
+        where: { empresaId, mes: periodo.mes, anio: periodo.anio },
+        select: { vendedorId: true, montoComision: true, estado: true },
+      }),
+    ]);
+    return { mes: periodo.mes, anio: periodo.anio, ...armarLiquidacion(usuarios, comisiones) };
+  }
+
+  async fijarSueldo(empresaId: number, usuarioId: number, valor: unknown) {
+    const sueldo = normalizarSueldo(valor);
+    if (sueldo === 'invalido') throw new BadRequestException('El sueldo debe ser un monto entre 0 y 1,000,000.');
+    const r = await this.prisma.usuario.updateMany({
+      where: { id: usuarioId, empresaId },
+      data: { sueldoFijo: sueldo },
+    });
+    if (!r.count) throw new NotFoundException('Usuario no encontrado');
+    return { usuarioId, sueldoFijo: sueldo };
+  }
+
+  async fijarComisionDesdePedido(empresaId: number, desde: unknown) {
+    const n = Number(desde);
+    // Vacío, 0 o 1 = paga desde el primero: se guarda null, no un número que
+    // aparente una regla.
+    const valor = Number.isInteger(n) && n > 1 ? Math.min(n, 1000) : null;
+    await this.prisma.empresa.update({
+      where: { id: empresaId },
+      data: { comisionDesdePedido: valor },
+    });
+    return { desdePedido: valor };
+  }
+
   async registrarComisionesDesdeComprobante(params: {
     comprobanteId: number;
     empresaId: number;
@@ -117,6 +168,25 @@ export class ComisionesService {
       },
     });
     if (!vendedor) return;
+
+    // "Comisión desde el pedido N° del día": los anteriores no pagan.
+    const empresa = await this.prisma.empresa.findUnique({
+      where: { id: empresaId },
+      select: { comisionDesdePedido: true },
+    });
+    const desde = empresa?.comisionDesdePedido ?? null;
+    if (desde && desde > 1) {
+      const numeroPedido = await this.prisma.comprobante.count({
+        where: wherePedidosDelDia({
+          empresaId,
+          vendedorId,
+          comprobanteId,
+          fecha: new Date(fechaEmision),
+        }) as any,
+      });
+      if (!pagaComision(numeroPedido, desde)) return;
+    }
+
     const comisionGlobalPct = Number(vendedor?.comisionGlobal ?? 0);
     const comisionGlobalFija = Number(vendedor?.comisionGlobalFija ?? 0);
     const comisionGlobalVenta = Number(vendedor?.comisionGlobalVenta ?? 0);

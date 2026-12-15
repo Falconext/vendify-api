@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { montoEnPen } from '../common/utils/moneda.util';
 import {
@@ -17,10 +18,167 @@ import {
 } from './igv-ventas';
 import { COMPRA_CON_DINERO, PAGO_DE_COMPRA_CON_DINERO } from '../compras/solo-credito-igv';
 import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
+import { NOTA_CONVERTIDA } from '../comprobante/convertidos';
+import { normalizarTurnos, resumirVentasPorHorario, turnosGuardados } from './ventas-horario';
 
 @Injectable()
 export class FinanzasService {
   constructor(private readonly prisma: PrismaService) {}
+
+  // ── Ventas por horario, vendedor y canal ─────────────────────────────────
+
+  async ventasPorHorario(
+    empresaId: number,
+    fechaInicio?: string,
+    fechaFin?: string,
+    sedeId?: number,
+  ) {
+    const valida = (f?: string) => !!f && /^\d{4}-\d{2}-\d{2}$/.test(f);
+    if (!valida(fechaInicio) || !valida(fechaFin)) {
+      throw new BadRequestException('fechaInicio y fechaFin (AAAA-MM-DD) son requeridos.');
+    }
+    const gte = new Date(`${fechaInicio}T00:00:00.000-05:00`);
+    const lte = new Date(`${fechaFin}T23:59:59.999-05:00`);
+    if (lte.getTime() - gte.getTime() > 400 * 86400000) {
+      throw new BadRequestException('El periodo no puede pasar de un año.');
+    }
+
+    const [ventas, empresa] = await Promise.all([
+      this.prisma.comprobante.findMany({
+        where: {
+          empresaId,
+          ...(sedeId ? { sedeId } : {}),
+          fechaEmision: { gte, lte },
+          estadoEnvioSunat: { not: 'ANULADO' as any },
+          // Notas de crédito/débito, cotizaciones y OT no son pedidos; la
+          // nota ya convertida cuenta por su boleta/factura.
+          tipoDoc: { notIn: ['07', '08', 'COT', 'OT'] },
+          NOT: NOTA_CONVERTIDA,
+        },
+        select: {
+          creadoEn: true,
+          usuarioId: true,
+          vendedorCampoId: true,
+          vendedorCampoNombre: true,
+          canalVenta: true,
+          mtoImpVenta: true,
+          tipoMoneda: true,
+          tipoCambio: true,
+          usuario: { select: { nombre: true } },
+        },
+      }),
+      this.prisma.empresa.findUnique({
+        where: { id: empresaId },
+        select: { comisionDesdePedido: true, turnosVenta: true },
+      }),
+    ]);
+
+    // vendedorCampoNombre es texto denormalizado que no todos los clientes
+    // mandan (app, API): si falta, el nombre sale del usuario.
+    const idsCampo = [
+      ...new Set(
+        ventas
+          .filter((v) => v.vendedorCampoId && !v.vendedorCampoNombre?.trim())
+          .map((v) => v.vendedorCampoId as number),
+      ),
+    ];
+    const nombresCampo = new Map(
+      idsCampo.length
+        ? (
+            await this.prisma.usuario.findMany({
+              where: { empresaId, id: { in: idsCampo } },
+              select: { id: true, nombre: true },
+            })
+          ).map((u) => [u.id, u.nombre])
+        : [],
+    );
+
+    return resumirVentasPorHorario(
+      ventas.map((v) => ({
+        creadoEn: v.creadoEn,
+        vendedorId: v.vendedorCampoId ?? v.usuarioId ?? null,
+        vendedorNombre: v.vendedorCampoId
+          ? v.vendedorCampoNombre?.trim() ||
+            nombresCampo.get(v.vendedorCampoId) ||
+            null
+          : (v.usuario?.nombre ?? null),
+        canalVenta: v.canalVenta,
+        monto: montoEnPen(v.mtoImpVenta, v.tipoMoneda, v.tipoCambio),
+      })),
+      empresa?.comisionDesdePedido ?? null,
+      turnosGuardados(empresa?.turnosVenta),
+    );
+  }
+
+  /** Turnos de venta propios (lives). Vacío = mañana/tarde/noche de siempre. */
+  async obtenerTurnos(empresaId: number) {
+    const e = await this.prisma.empresa.findUnique({
+      where: { id: empresaId },
+      select: { turnosVenta: true },
+    });
+    return { turnos: turnosGuardados(e?.turnosVenta) ?? [] };
+  }
+
+  async fijarTurnos(empresaId: number, entrada: unknown) {
+    const turnos = normalizarTurnos(entrada ?? []);
+    if (typeof turnos === 'string') throw new BadRequestException(turnos);
+    await this.prisma.empresa.update({
+      where: { id: empresaId },
+      data: { turnosVenta: turnos.length ? turnos : Prisma.DbNull },
+    });
+    return { turnos };
+  }
+
+  // ── Compromisos mensuales (préstamo, alquiler…) ──────────────────────────
+
+  listarCompromisos(empresaId: number) {
+    return this.prisma.compromisoMensual.findMany({
+      where: { empresaId, activo: true },
+      orderBy: { creadoEn: 'asc' },
+    });
+  }
+
+  private validarCompromiso(body: { nombre?: unknown; monto?: unknown }) {
+    const nombre = String(body?.nombre ?? '').trim();
+    const monto = Number(body?.monto);
+    if (!nombre) throw new BadRequestException('Ponle un nombre al compromiso.');
+    if (!Number.isFinite(monto) || monto <= 0) {
+      throw new BadRequestException('El monto mensual debe ser mayor a 0.');
+    }
+    return { nombre: nombre.slice(0, 120), monto: Math.round(monto * 100) / 100 };
+  }
+
+  crearCompromiso(empresaId: number, body: { nombre?: unknown; monto?: unknown }) {
+    return this.prisma.compromisoMensual.create({
+      data: { empresaId, ...this.validarCompromiso(body) },
+    });
+  }
+
+  async actualizarCompromiso(
+    empresaId: number,
+    id: number,
+    body: { nombre?: unknown; monto?: unknown },
+  ) {
+    const existe = await this.prisma.compromisoMensual.findFirst({
+      where: { id, empresaId, activo: true },
+      select: { id: true },
+    });
+    if (!existe) throw new NotFoundException('Compromiso no encontrado.');
+    return this.prisma.compromisoMensual.update({
+      where: { id },
+      data: this.validarCompromiso(body),
+    });
+  }
+
+  async eliminarCompromiso(empresaId: number, id: number) {
+    const r = await this.prisma.compromisoMensual.updateMany({
+      where: { id, empresaId, activo: true },
+      data: { activo: false },
+    });
+    if (!r.count) throw new NotFoundException('Compromiso no encontrado.');
+    return { ok: true };
+  }
+
 
   private parseRange(fechaInicio?: string, fechaFin?: string) {
     if (!fechaInicio || !fechaFin) {

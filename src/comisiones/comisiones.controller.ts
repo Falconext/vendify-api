@@ -291,4 +291,55 @@ export class ComisionesController {
     );
     return { ok: true };
   }
+
+  /**
+   * GET /comisiones/desde-pedido → { desdePedido: 11 | null }
+   * Desde qué pedido del día de cada vendedor paga comisión.
+   */
+  @Get('desde-pedido')
+  @Roles('ADMIN_EMPRESA')
+  async verComisionDesdePedido(@Req() req: any) {
+    return this.comisionesService.obtenerComisionDesdePedido(
+      req.user.empresaId,
+    );
+  }
+
+  /** PUT /comisiones/desde-pedido { desdePedido: 11 | null } */
+  @Put('desde-pedido')
+  @Roles('ADMIN_EMPRESA')
+  async fijarComisionDesdePedido(
+    @Req() req: any,
+    @Body() body: { desdePedido?: number | null },
+  ) {
+    return this.comisionesService.fijarComisionDesdePedido(
+      req.user.empresaId,
+      body?.desdePedido,
+    );
+  }
+
+  /** GET /comisiones/liquidacion?mes=11&anio=2026 → sueldo + comisiones por vendedor. */
+  @Get('liquidacion')
+  @Roles('ADMIN_EMPRESA')
+  async liquidacion(
+    @Req() req: any,
+    @Query('mes') mes?: string,
+    @Query('anio') anio?: string,
+  ) {
+    return this.comisionesService.liquidacionDelMes(
+      req.user.empresaId,
+      mes ? Number(mes) : undefined,
+      anio ? Number(anio) : undefined,
+    );
+  }
+
+  /** PUT /comisiones/sueldo/:usuarioId { sueldoFijo: 1500 | null } */
+  @Put('sueldo/:usuarioId')
+  @Roles('ADMIN_EMPRESA')
+  async fijarSueldo(
+    @Req() req: any,
+    @Param('usuarioId', ParseIntPipe) usuarioId: number,
+    @Body() body: { sueldoFijo?: number | null },
+  ) {
+    return this.comisionesService.fijarSueldo(req.user.empresaId, usuarioId, body?.sueldoFijo);
+  }
 }

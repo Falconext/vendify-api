@@ -513,6 +513,14 @@ model Empresa {
   encuestaDesde           DateTime?
   /// Texto propio del WhatsApp ({{nombre}} {{empresa}} {{asesor}} {{enlace}}). NULL = el de fábrica.
   encuestaMensaje         String?
+  /// Comisión solo desde el pedido N° del día de cada vendedor (p. ej. 11: los
+  /// primeros 10 no pagan). NULL = desde el primero, como siempre.
+  comisionDesdePedido     Int?
+  /// Turnos de venta propios (p. ej. lives 5:30–8:30) para el reporte de
+  /// horarios: [{ id, nombre, desde: "05:30", hasta: "08:30" }]. NULL = mañana,
+  /// tarde y noche de siempre.
+  turnosVenta             Json?
+  compromisosMensuales    CompromisoMensual[]
 
   agenciasPropias               AgenciaTransportePropia[]
   @@index([providerToken])
@@ -587,6 +595,8 @@ model Usuario {
   comisionGlobal                  Decimal?                @db.Decimal(12, 2)
   comisionGlobalFija              Decimal?                @db.Decimal(12, 2)
   comisionGlobalVenta             Decimal?                @db.Decimal(12, 2)
+  /// Sueldo fijo del mes, para la liquidación (sueldo + comisiones).
+  sueldoFijo                      Decimal?                @db.Decimal(12, 2)
   // Único permiso opt-in en el sentido contrario (default false = SIN el
   // permiso, igual que el comportamiento actual): anular/eliminar
   // comprobantes queda reservado a ADMIN_EMPRESA salvo que se active aquí.
@@ -3407,6 +3417,23 @@ model ComisionVendedor {
   @@index([empresaId, mes, anio])
   @@index([comprobanteId])
   @@index([vendedorId, estado])
+}
+
+/// Lo que el negocio tiene que pagar cada mes con su ganancia (cuota o interés
+/// de un préstamo, alquiler…). Rentabilidad muestra cuánto cubre la ganancia
+/// bruta del mes y cuánto habría que recargar por unidad para llegar.
+model CompromisoMensual {
+  id            Int      @id @default(autoincrement())
+  empresaId     Int
+  nombre        String
+  monto         Decimal  @db.Decimal(12, 2)
+  activo        Boolean  @default(true)
+  creadoEn      DateTime @default(now())
+  actualizadoEn DateTime @updatedAt
+
+  empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+
+  @@index([empresaId, activo])
 }
 
 // =============================================

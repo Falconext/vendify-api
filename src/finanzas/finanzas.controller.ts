@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Patch,
+  Put,
   Delete,
   Param,
   Body,
@@ -21,6 +22,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { RequiresModule } from '../common/decorators/module.decorator';
 import { RequiresPermission } from '../common/decorators/permission.decorator';
 import { User } from '../common/decorators/user.decorator';
+import { sedeIdParaListado } from '../common/utils/alcance-lectura';
 
 /**
  * Flujo de caja, conciliación e ingresos/egresos: es la pantalla de Finanzas,
@@ -169,6 +171,68 @@ export class FinanzasController {
       sedeId,
       usuarioId ?? undefined,
     );
+  }
+
+  /** Pedidos por hora, vendedor y canal (hora de registro, en Perú). */
+  @Get('ventas-por-horario')
+  @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
+  ventasPorHorario(
+    @User() user: any,
+    @Query('fechaInicio') fechaInicio?: string,
+    @Query('fechaFin') fechaFin?: string,
+    @Query('sedeId') sedeIdQuery?: string,
+  ) {
+    const sedeId = sedeIdParaListado(user, sedeIdQuery) ?? null;
+    return this.finanzasService.ventasPorHorario(
+      user.empresaId,
+      fechaInicio,
+      fechaFin,
+      sedeId ?? undefined,
+    );
+  }
+
+  // ── Turnos de venta (lives) ───────────────────────────────────────────────
+
+  @Get('turnos')
+  @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
+  obtenerTurnos(@User() user: any) {
+    return this.finanzasService.obtenerTurnos(user.empresaId);
+  }
+
+  @Put('turnos')
+  @Roles('ADMIN_EMPRESA')
+  fijarTurnos(@User() user: any, @Body() body: { turnos?: unknown }) {
+    return this.finanzasService.fijarTurnos(user.empresaId, body?.turnos);
+  }
+
+  // ── Compromisos mensuales ─────────────────────────────────────────────────
+
+  @Get('compromisos')
+  @Roles('ADMIN_EMPRESA', 'USUARIO_EMPRESA')
+  listarCompromisos(@User() user: any) {
+    return this.finanzasService.listarCompromisos(user.empresaId);
+  }
+
+  @Post('compromisos')
+  @Roles('ADMIN_EMPRESA')
+  crearCompromiso(@User() user: any, @Body() body: { nombre?: string; monto?: number }) {
+    return this.finanzasService.crearCompromiso(user.empresaId, body);
+  }
+
+  @Patch('compromisos/:id')
+  @Roles('ADMIN_EMPRESA')
+  actualizarCompromiso(
+    @User() user: any,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { nombre?: string; monto?: number },
+  ) {
+    return this.finanzasService.actualizarCompromiso(user.empresaId, id, body);
+  }
+
+  @Delete('compromisos/:id')
+  @Roles('ADMIN_EMPRESA')
+  eliminarCompromiso(@User() user: any, @Param('id', ParseIntPipe) id: number) {
+    return this.finanzasService.eliminarCompromiso(user.empresaId, id);
   }
 
   // ── Ingresos Manuales ─────────────────────────────────────────────────────
