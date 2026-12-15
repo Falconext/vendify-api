@@ -3426,6 +3426,12 @@ model Vehiculo {
   nivelCombustible String? // LLENO | 3/4 | 1/2 | 1/4 | VACIO
   clienteId        Int?
   observaciones    String?
+  // Equipo GPS instalado: lo que el técnico necesita para ir a dar
+  // mantenimiento sin desarmar el tablero buscándolo (TECSI, 13-11).
+  gpsUbicacion     String? // dónde se ocultó: fusilera, timón, altura de la radio...
+  gpsEquipo        String? // modelo del equipo: GS900, 303F/G...
+  gpsSim           String? // número del chip
+  gpsOperador      String? // operador del chip: IOT, CUY, Claro...
   creadoEn         DateTime @default(now())
   actualizadoEn    DateTime @updatedAt
 

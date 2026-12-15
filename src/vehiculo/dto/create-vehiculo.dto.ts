@@ -46,4 +46,21 @@ export class CreateVehiculoDto {
   @IsOptional()
   @IsString()
   observaciones?: string;
+
+  // Equipo GPS instalado.
+  @IsOptional()
+  @IsString()
+  gpsUbicacion?: string;
+
+  @IsOptional()
+  @IsString()
+  gpsEquipo?: string;
+
+  @IsOptional()
+  @IsString()
+  gpsSim?: string;
+
+  @IsOptional()
+  @IsString()
+  gpsOperador?: string;
 }

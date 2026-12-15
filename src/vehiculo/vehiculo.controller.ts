@@ -28,12 +28,16 @@ export class VehiculoController {
     @Query('search') search?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @Query('clienteId') clienteId?: string,
   ) {
     const empresaId = req.user.empresaId;
     return this.vehiculoService.findAll(empresaId, {
       search,
+      clienteId: clienteId ? parseInt(clienteId) || undefined : undefined,
       page: page ? parseInt(page) : 1,
-      limit: limit ? parseInt(limit) : 20,
+      // Tope para que "todas las unidades" de la hoja de mantenimiento no
+      // se convierta en una consulta sin límite.
+      limit: limit ? Math.min(parseInt(limit) || 20, 1000) : 20,
     });
   }
 

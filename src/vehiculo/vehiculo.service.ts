@@ -17,20 +17,25 @@ export class VehiculoService {
     empresaId: number,
     params: {
       search?: string;
+      clienteId?: number;
       page?: number;
       limit?: number;
     },
   ) {
-    const { search, page = 1, limit = 20 } = params;
+    const { search, clienteId, page = 1, limit = 20 } = params;
     const skip = (page - 1) * limit;
 
     const where: any = { empresaId };
+    // La flota de un cliente: para imprimir la hoja de mantenimiento.
+    if (clienteId) where.clienteId = clienteId;
     if (search) {
       where.OR = [
         { placa: { contains: search.toUpperCase(), mode: 'insensitive' } },
         { marca: { contains: search, mode: 'insensitive' } },
         { modelo: { contains: search, mode: 'insensitive' } },
         { cliente: { nombre: { contains: search, mode: 'insensitive' } } },
+        { gpsSim: { contains: search, mode: 'insensitive' } },
+        { gpsUbicacion: { contains: search, mode: 'insensitive' } },
       ];
     }
 
@@ -175,6 +180,10 @@ export class VehiculoService {
         clienteId: dto.clienteId,
         sedeId: dto.sedeId ?? sedeId,
         observaciones: dto.observaciones,
+        gpsUbicacion: dto.gpsUbicacion,
+        gpsEquipo: dto.gpsEquipo,
+        gpsSim: dto.gpsSim,
+        gpsOperador: dto.gpsOperador,
       },
       include: {
         cliente: {
@@ -237,6 +246,10 @@ export class VehiculoService {
         clienteId: dto.clienteId,
         sedeId: dto.sedeId,
         observaciones: dto.observaciones,
+        gpsUbicacion: dto.gpsUbicacion,
+        gpsEquipo: dto.gpsEquipo,
+        gpsSim: dto.gpsSim,
+        gpsOperador: dto.gpsOperador,
       },
       include: {
         cliente: {
