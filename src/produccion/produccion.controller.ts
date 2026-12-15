@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseIntPipe,
@@ -92,6 +93,34 @@ export class ProduccionController {
   ) {
     const empresaId = this.resolverEmpresaId(req, empresaIdQuery);
     return this.produccionService.actualizarReceta(empresaId, recetaId, dto);
+  }
+
+  @Delete('recetas/:id')
+  eliminarReceta(
+    @Request() req: RequestConUsuario,
+    @Param('id', ParseIntPipe) recetaId: number,
+    @Query('empresaId') empresaIdQuery?: string,
+  ) {
+    const empresaId = this.resolverEmpresaId(req, empresaIdQuery);
+    return this.produccionService.eliminarReceta(empresaId, recetaId);
+  }
+
+  @Post('recetas/:id/duplicar')
+  duplicarReceta(
+    @Request() req: RequestConUsuario,
+    @Param('id', ParseIntPipe) recetaId: number,
+    @Body() body: { productoFinalId?: number },
+    @Query('empresaId') empresaIdQuery?: string,
+  ) {
+    const empresaId = this.resolverEmpresaId(req, empresaIdQuery);
+    const productoFinalId = Number(body?.productoFinalId);
+    return this.produccionService.duplicarReceta(
+      empresaId,
+      recetaId,
+      Number.isInteger(productoFinalId) && productoFinalId > 0
+        ? productoFinalId
+        : undefined,
+    );
   }
 
   @Post('ordenes')

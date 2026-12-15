@@ -23,6 +23,7 @@ import {
   promedioTrasIngreso,
 } from '../kardex/costo-sede';
 import * as XLSX from 'xlsx';
+import { codigoDeCopia, costearReceta } from './costeo-receta';
 
 @Injectable()
 export class ProduccionService {
@@ -685,7 +686,7 @@ export class ProduccionService {
         ? undefined
         : String(activo).toLowerCase() === 'true';
 
-    return this.prisma.recetaProduccion.findMany({
+    const recetas = await this.prisma.recetaProduccion.findMany({
       where: {
         empresaId,
         ...(filtroActivo === undefined ? {} : { activo: filtroActivo }),
@@ -696,6 +697,9 @@ export class ProduccionService {
             id: true,
             codigo: true,
             descripcion: true,
+            precioUnitario: true,
+            imagenUrl: true,
+            unidadMedida: { select: { codigo: true } },
             variantes: {
               where: { estado: 'ACTIVO' },
               select: {
@@ -709,10 +713,37 @@ export class ProduccionService {
             },
           },
         },
+        componentes: {
+          select: {
+            id: true,
+            productoInsumoId: true,
+            cantidadBase: true,
+            unidadBase: true,
+            productoInsumo: {
+              select: {
+                id: true,
+                codigo: true,
+                descripcion: true,
+                costoPromedio: true,
+                stock: true,
+              },
+            },
+          },
+          orderBy: { orden: 'asc' },
+        },
         _count: { select: { componentes: true, ordenes: true } },
       },
       orderBy: [{ activo: 'desc' }, { creadoEn: 'desc' }],
     });
+
+    return recetas.map((receta) => ({
+      ...receta,
+      costeo: costearReceta(
+        receta.componentes,
+        receta.rendimientoObjetivo,
+        receta.productoFinal?.precioUnitario,
+      ),
+    }));
   }
 
   async obtenerReceta(empresaId: number, recetaId: number) {
@@ -722,7 +753,13 @@ export class ProduccionService {
       where: { id: recetaId, empresaId },
       include: {
         productoFinal: {
-          select: { id: true, codigo: true, descripcion: true },
+          select: {
+            id: true,
+            codigo: true,
+            descripcion: true,
+            precioUnitario: true,
+            unidadMedida: { select: { codigo: true } },
+          },
         },
         componentes: {
           include: {
@@ -732,6 +769,8 @@ export class ProduccionService {
                 codigo: true,
                 descripcion: true,
                 stock: true,
+                costoPromedio: true,
+                unidadMedida: { select: { codigo: true } },
               },
             },
           },
@@ -744,7 +783,93 @@ export class ProduccionService {
       throw new NotFoundException('Receta no encontrada.');
     }
 
-    return receta;
+    return {
+      ...receta,
+      costeo: costearReceta(
+        receta.componentes,
+        receta.rendimientoObjetivo,
+        receta.productoFinal?.precioUnitario,
+      ),
+    };
+  }
+
+  /**
+   * Una receta que ya se usó en órdenes no se borra: se desactiva, para que
+   * esas órdenes sigan mostrando de qué receta salieron.
+   */
+  async eliminarReceta(empresaId: number, recetaId: number) {
+    this.validarEmpresaId(empresaId);
+    await this.asegurarAccesoProduccion(empresaId);
+    await this.obtenerRecetaEmpresa(empresaId, recetaId);
+
+    const ordenes = await this.prisma.ordenProduccion.count({
+      where: { recetaId, empresaId },
+    });
+    if (ordenes > 0) {
+      await this.prisma.recetaProduccion.update({
+        where: { id: recetaId },
+        data: { activo: false },
+      });
+      return { accion: 'desactivada' as const, ordenes };
+    }
+
+    await this.prisma.recetaProduccion.delete({ where: { id: recetaId } });
+    return { accion: 'eliminada' as const, ordenes: 0 };
+  }
+
+  /** Copia la receta con sus insumos (p. ej. para otra talla del mismo producto). */
+  async duplicarReceta(
+    empresaId: number,
+    recetaId: number,
+    productoFinalId?: number,
+  ) {
+    this.validarEmpresaId(empresaId);
+    await this.asegurarAccesoProduccion(empresaId);
+    const origen = await this.obtenerRecetaEmpresa(empresaId, recetaId);
+
+    const destinoId = productoFinalId ?? origen.productoFinalId;
+    if (productoFinalId) {
+      await this.validarProductoEmpresa(
+        empresaId,
+        productoFinalId,
+        'producto final',
+      );
+      if (
+        origen.componentes.some((c) => c.productoInsumoId === productoFinalId)
+      ) {
+        throw new BadRequestException(
+          'El producto final no puede ser también insumo de la misma receta.',
+        );
+      }
+    }
+
+    const codigosBase = origen.codigo.trim().toUpperCase();
+    const existentes = await this.prisma.recetaProduccion.findMany({
+      where: { empresaId, codigo: { startsWith: `${codigosBase}-COPIA` } },
+      select: { codigo: true },
+    });
+    const codigo = codigoDeCopia(
+      codigosBase,
+      new Set(existentes.map((r) => r.codigo)),
+    );
+
+    return this.crearReceta(empresaId, {
+      productoFinalId: destinoId,
+      codigo,
+      nombre: `${origen.nombre} (copia)`,
+      rendimientoObjetivo: Number(origen.rendimientoObjetivo),
+      unidadRendimiento: origen.unidadRendimiento,
+      mermaObjetivoPorcentaje: Number(origen.mermaObjetivoPorcentaje ?? 0),
+      observaciones: origen.observaciones ?? undefined,
+      componentes: origen.componentes.map((c) => ({
+        productoInsumoId: c.productoInsumoId,
+        cantidadBase: Number(c.cantidadBase),
+        unidadBase: c.unidadBase,
+        mermaEsperadaPorcentaje: Number(c.mermaEsperadaPorcentaje ?? 0),
+        esOpcional: c.esOpcional,
+        orden: c.orden,
+      })),
+    });
   }
 
   async actualizarReceta(
