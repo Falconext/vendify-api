@@ -1,4 +1,4 @@
-import { DocumentoInvalido, conceptoKardex, leerDocumento, loteObligatorioPara, numeroVisible } from './reglas';
+import { DocumentoInvalido, conceptoKardex, huellaLineas, leerDocumento, loteObligatorioPara, numeroVisible } from './reglas';
 import { motivoDelConcepto, esPerdida } from '../producto/motivo-ajuste-stock';
 
 const base = { tipo: 'ENTRADA', motivo: 'INVENTARIO_INICIAL', items: [{ productoId: 1, cantidad: 5 }] };
@@ -104,5 +104,25 @@ describe('lotes por rubro', () => {
     ['Bodega', false],
   ])('%s → obligatorio %s', (rubro, esperado) => {
     expect(loteObligatorioPara(rubro)).toBe(esperado);
+  });
+});
+
+describe('huellaLineas: misma carga guardada dos veces', () => {
+  it('no depende del orden de las filas', () => {
+    const a = [{ productoId: 1, cantidad: 2 }, { productoId: 5, cantidad: 1 }];
+    const b = [{ productoId: 5, cantidad: 1 }, { productoId: 1, cantidad: 2 }];
+    expect(huellaLineas(a)).toBe(huellaLineas(b));
+  });
+
+  it('una cantidad distinta es otra carga', () => {
+    expect(huellaLineas([{ productoId: 1, cantidad: 2 }])).not.toBe(huellaLineas([{ productoId: 1, cantidad: 3 }]));
+  });
+
+  it('el Decimal de la base y el número del formulario calzan', () => {
+    expect(huellaLineas([{ productoId: 1, cantidad: '2.000' }])).toBe(huellaLineas([{ productoId: 1, cantidad: 2 }]));
+  });
+
+  it('otro lote es otra carga', () => {
+    expect(huellaLineas([{ productoId: 1, cantidad: 2, lote: 'A' }])).not.toBe(huellaLineas([{ productoId: 1, cantidad: 2, lote: 'B' }]));
   });
 });

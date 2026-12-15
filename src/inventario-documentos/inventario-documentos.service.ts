@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { KardexService } from '../kardex/kardex.service';
@@ -9,10 +9,12 @@ import { etiquetaDeMotivo } from '../producto/motivo-ajuste-stock';
 import {
   DocumentoInvalido,
   DocumentoLeido,
+  MINUTOS_REPETIDA,
   LineaDocumento,
   ProblemaLinea,
   TipoDocumento,
   conceptoKardex,
+  huellaLineas,
   leerDocumento,
   loteObligatorioPara,
   motivosDe,
@@ -162,6 +164,41 @@ export class InventarioDocumentosService {
    * para sacar, que el lote exista— y recién después se toca algo. Así un
    * error en la fila 12 no deja aplicadas las 11 anteriores.
    */
+  /**
+   * ¿El mismo usuario ya guardó esta misma carga hace un momento? Un reintento
+   * tras un error de red (o un doble clic) no debe mover el stock dos veces.
+   */
+  private async buscarRepetido(
+    empresaId: number,
+    sedeId: number,
+    usuarioId: number | undefined,
+    doc: DocumentoLeido,
+  ): Promise<{ numero: number } | null> {
+    const recientes = await this.prisma.documentoInventario.findMany({
+      where: {
+        empresaId,
+        sedeId,
+        tipo: doc.tipo,
+        motivo: doc.motivo,
+        usuarioId: usuarioId ?? null,
+        fecha: { gte: new Date(Date.now() - MINUTOS_REPETIDA * 60_000) },
+      },
+      select: { id: true, numero: true, detalle: true },
+      orderBy: { id: 'desc' },
+      take: 5,
+    });
+    const huella = huellaLineas(doc.lineas);
+    for (const r of recientes) {
+      if ((r.detalle ?? '') !== (doc.detalle ?? '')) continue;
+      const items = await this.prisma.documentoInventarioItem.findMany({
+        where: { documentoId: r.id },
+        select: { productoId: true, cantidad: true, lote: true },
+      });
+      if (huellaLineas(items) === huella) return { numero: r.numero };
+    }
+    return null;
+  }
+
   async crear(empresaId: number, usuarioId: number | undefined, sedeId: number, body: unknown) {
     let doc: DocumentoLeido;
     try {
@@ -182,6 +219,14 @@ export class InventarioDocumentosService {
           problemas.length === 1 ? `Fila ${problemas[0].linea}: ${problemas[0].mensaje}` : `Hay ${problemas.length} filas por corregir.`,
           problemas,
         ),
+      );
+    }
+
+    const repetido = await this.buscarRepetido(empresaId, sedeId, usuarioId, doc);
+    if (repetido) {
+      throw new ConflictException(
+        `Esta misma ${doc.tipo === 'ENTRADA' ? 'entrada' : 'salida'} ya se registró hace un momento ` +
+          `(${numeroVisible(doc.tipo, repetido.numero)}). Revisa el listado antes de volver a guardarla.`,
       );
     }
 

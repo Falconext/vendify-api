@@ -44,6 +44,22 @@ export const MOTIVOS_SALIDA = [
 export const motivosDe = (tipo: TipoDocumento): readonly string[] =>
   tipo === 'ENTRADA' ? MOTIVOS_ENTRADA : MOTIVOS_SALIDA;
 
+/**
+ * Minutos en que una carga idéntica del mismo usuario se toma como repetida.
+ *
+ * WAWABB 14-12: una entrada de 96 productos tardaba 13–26 s y la pantalla se
+ * cansaba de esperar a los 12 s y mostraba error. Se guardaba igual, y cada
+ * reintento la volvía a guardar: quedó 7 veces y el stock sumado 7 veces.
+ */
+export const MINUTOS_REPETIDA = 10;
+
+/** Huella de las líneas, sin importar el orden: producto, cantidad y lote. */
+export const huellaLineas = (lineas: Array<{ productoId: number; cantidad: unknown; lote?: string | null }>): string =>
+  lineas
+    .map((l) => `${l.productoId}:${Number(l.cantidad)}:${l.lote ?? ''}`)
+    .sort()
+    .join('|');
+
 /** Tope de líneas: una carga de inventario inicial grande va por Excel. */
 export const MAX_LINEAS = 300;
 
