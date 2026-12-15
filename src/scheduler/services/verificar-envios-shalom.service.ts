@@ -412,6 +412,9 @@ export class VerificarEnviosShalomService implements OnModuleInit {
       envio.comprobante.id,
       envio.comprobante.empresaId,
       { estado: destino as any } as any,
+      undefined,
+      undefined,
+      { automatico: true },
     );
     this.logger.log(
       `[Shalom] Envío ${envio.id} (empresa ${envio.comprobante.empresaId}, orden ${envio.nroOrden}) pasó a ${destino}.`,

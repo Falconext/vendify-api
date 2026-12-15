@@ -76,6 +76,7 @@ import { parseFechaSoloDia } from '../common/utils/fecha';
 import { cobradoEnOrigenOT } from '../comprobante/cobrado-en-origen';
 import { limpiarPendiente } from '../common/couriers/guia-pendiente';
 import { rastreoPublico } from '../common/couriers/rastreo-publico';
+import { esHorarioDeAvisos } from './horario-avisos';
 
 /** Mensaje que saldría al cliente, armado sin enviarlo (vista previa). */
 type MensajeArmado = { telefono: string; texto: string };
@@ -702,8 +703,12 @@ export class EnvioDespachoService {
     usuarioId?: number,
     /** Nota para el historial cuando el cambio no trae observaciones propias. */
     notaHistorial?: string,
-    /** `hechoEn`: la hora real de la acción del motorizado (sin señal llega después). */
-    opciones: { hechoEn?: Date } = {},
+    /**
+     * `hechoEn`: la hora real de la acción del motorizado (sin señal llega después).
+     * `automatico`: lo cambió el rastreo (Shalom/Olva), no una persona. De
+     * noche su aviso al cliente se guarda para las 8 a. m. (horario-avisos.ts).
+     */
+    opciones: { hechoEn?: Date; automatico?: boolean; ahora?: Date } = {},
   ) {
     const comprobante = await this.validateComprobante(
       comprobanteId,
@@ -776,6 +781,9 @@ export class EnvioDespachoService {
             noEntregadoEn: null,
             noEntregadoMotivo: null,
           }),
+        // Un aviso guardado de la noche ya no corresponde si el estado cambió
+        // otra vez: sale el del estado nuevo (o ninguno, si se cambió a mano).
+        ...(estadoCambia && { avisoDiferido: null }),
         ...(dto.fechaEstimada !== undefined && {
           fechaEstimada: parseFechaSoloDia(dto.fechaEstimada),
         }),
@@ -827,7 +835,12 @@ export class EnvioDespachoService {
       dto.notificar !== false &&
       ESTADOS_NOTIFICABLES.has(estadoAviso)
     ) {
-      this.notificarCambioEstado(
+      if (opciones.automatico && !esHorarioDeAvisos(opciones.ahora)) {
+        await this.prisma.envioDespacho.update({
+          where: { comprobanteId },
+          data: { avisoDiferido: estadoAviso as any },
+        });
+      } else this.notificarCambioEstado(
         comprobanteId,
         empresaId,
         estadoAviso,
@@ -1656,6 +1669,50 @@ export class EnvioDespachoService {
           this.logger.warn(`WA pago completo fallido: ${e.message}`),
         );
     }
+  }
+
+  /**
+   * Manda los avisos automáticos que se guardaron de noche (horario-avisos.ts).
+   * Lo llama el scheduler cada 15 min dentro del horario: si el servidor se
+   * reinicia a las 8:00, la corrida siguiente los recoge igual.
+   */
+  async enviarAvisosDiferidos(ahora = new Date()): Promise<{ enviados: number; pendientes: number }> {
+    if (!esHorarioDeAvisos(ahora)) return { enviados: 0, pendientes: 0 };
+    const envios = await this.prisma.envioDespacho.findMany({
+      where: { avisoDiferido: { not: null } },
+      select: {
+        id: true,
+        comprobanteId: true,
+        avisoDiferido: true,
+        repartidor: true,
+        comprobante: { select: { empresaId: true } },
+      },
+      orderBy: { actualizadoEn: 'asc' },
+      take: 50,
+    });
+    let enviados = 0;
+    for (const e of envios) {
+      if (!e.avisoDiferido || !e.comprobante) continue;
+      // Se reclama antes de mandar: dos réplicas (o una corrida que se pisa)
+      // no le mandan el mismo aviso dos veces al cliente.
+      const reclamado = await this.prisma.envioDespacho.updateMany({
+        where: { id: e.id, avisoDiferido: e.avisoDiferido },
+        data: { avisoDiferido: null },
+      });
+      if (reclamado.count !== 1) continue;
+      try {
+        await this.notificarCambioEstado(
+          e.comprobanteId,
+          e.comprobante.empresaId,
+          e.avisoDiferido as EstadoDespacho,
+          e.repartidor?.nombre ?? null,
+        );
+        enviados++;
+      } catch (err) {
+        this.logger.warn(`Aviso guardado de ${e.comprobanteId} fallido: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    return { enviados, pendientes: envios.length };
   }
 
   /**

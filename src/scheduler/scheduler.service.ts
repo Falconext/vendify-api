@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
 import { VerificarGuiasPendientesService } from './services/verificar-guias-pendientes.service';
 import { LibroReclamacionesService } from '../libro-reclamaciones/libro-reclamaciones.service';
+import { EnvioDespachoService } from '../envio-despacho/envio-despacho.service';
 
 @Injectable()
 export class SchedulerService {
@@ -33,6 +34,7 @@ export class SchedulerService {
     private readonly whatsappService: WhatsAppService,
     private readonly alertaStock: AlertaStockService,
     private readonly libroReclamaciones: LibroReclamacionesService,
+    private readonly envioDespacho: EnvioDespachoService,
   ) {}
 
   /**
@@ -98,6 +100,23 @@ export class SchedulerService {
       await this.verificarEnviosShalom.suscribirPendientes();
     } catch (error: any) {
       this.logger.error(`[Shalom] Error al suscribir envíos: ${error?.message || 'Error desconocido'}`);
+    }
+  }
+
+  // Avisos automáticos que cayeron de noche (rastreo de Shalom/Olva): salen
+  // desde las 8 a. m. Cada 15 min dentro del horario por si el servidor se
+  // reinicia justo a las 8. Mismo interruptor que el rastreo.
+  @Cron('*/15 8-20 * * *', {
+    name: 'avisos-despacho-diferidos',
+    timeZone: 'America/Lima',
+  })
+  async enviarAvisosDiferidosCron(): Promise<void> {
+    if (!this.shalomJobsEnabled()) return;
+    try {
+      const r = await this.envioDespacho.enviarAvisosDiferidos();
+      if (r.pendientes) this.logger.log(`🌙 Avisos guardados de la noche: ${r.enviados} enviados de ${r.pendientes}.`);
+    } catch (error: any) {
+      this.logger.error(`[Avisos] Error al mandar los avisos guardados: ${error?.message || 'Error desconocido'}`);
     }
   }
 

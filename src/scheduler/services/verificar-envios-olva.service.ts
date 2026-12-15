@@ -108,6 +108,9 @@ export class VerificarEnviosOlvaService {
           envio.comprobante.id,
           envio.comprobante.empresaId,
           { estado: destino as any } as any,
+          undefined,
+          undefined,
+          { automatico: true },
         );
         cambios++;
         await this.notificarAdmins(envio, destino, derivado.estado);

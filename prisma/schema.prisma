@@ -2650,6 +2650,8 @@ model EnvioDespacho {
   claveEnvio               String?
   nroOrden                 String?
   claveOrden               String?
+  /// Aviso automático que cayó de noche: sale desde las 8 a. m. (horario-avisos.ts).
+  avisoDiferido            EstadoDespacho?
   establecimiento          String? // Local/sucursal desde donde despacha
   // Estado de rastreo Shalom / Olva (mismos campos que mype; los usa el
   // análisis de clientes y envíos del Análisis Financiero).

@@ -185,7 +185,7 @@ describe('Rastreo de Shalom con el webhook de Mathyu', () => {
     const { svc, envioDespacho, shalom } = armarConEnvios([envio()]);
     const n = await svc.procesarEventoMathyu(evento(['registrado', 'origen', 'transito', 'destino']) as any);
     expect(n).toBe(1);
-    expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' });
+    expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' }, undefined, undefined, { automatico: true });
     expect(shalom.guardarTracking.mock.calls[0][1].eventosMathyu).toBe(4);
   });
 
@@ -200,7 +200,7 @@ describe('Rastreo de Shalom con el webhook de Mathyu', () => {
   it('encuentra la guía aunque la hayan pegado con espacios o guion', async () => {
     const { svc, envioDespacho } = armarConEnvios([envio({ nroOrden: ' 105-098265 ' })]);
     expect(await svc.procesarEventoMathyu(evento(['registrado', 'transito', 'destino']) as any)).toBe(1);
-    expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' });
+    expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' }, undefined, undefined, { automatico: true });
   });
 
   it('no confunde una guía que solo contiene el número', async () => {
@@ -213,7 +213,7 @@ describe('Rastreo de Shalom con el webhook de Mathyu', () => {
     const { svc, shalom, envioDespacho } = armarConEnvios([envio({ shalomTrackingJson: { eventosMathyu: 5 } })]);
     expect(await svc.procesarEventoMathyu(evento(['registrado', 'origen', 'destino']) as any)).toBe(1);
     expect(shalom.guardarTracking).not.toHaveBeenCalled();
-    expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' });
+    expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' }, undefined, undefined, { automatico: true });
   });
 
   it('nunca retrocede: un aviso viejo de "en tránsito" no baja un En agencia', async () => {
@@ -270,7 +270,7 @@ describe('Rastreo de Shalom con el webhook de Mathyu', () => {
       expect(datos.some((d: any) => d.mathyuIntentoEn instanceof Date)).toBe(true);
       expect(datos.some((d: any) => d.mathyuSuscritoEn instanceof Date)).toBe(true);
       expect(shalom.sincronizarEnvio).not.toHaveBeenCalled();
-      expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' });
+      expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' }, undefined, undefined, { automatico: true });
     });
 
     it('sin historial en la respuesta usa su estado (AT_DESTINATION → En agencia)', async () => {
@@ -279,7 +279,7 @@ describe('Rastreo de Shalom con el webhook de Mathyu', () => {
       shalom.suscribirEnMathyu.mockResolvedValue({ tracking: null, estado: 'destino' });
       await correr(svc);
       expect(shalom.sincronizarEnvio).not.toHaveBeenCalled();
-      expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' });
+      expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' }, undefined, undefined, { automatico: true });
     });
 
     it('las más nuevas primero y sin las que fallaron hace menos de 3 h (abrir el modal no las atrasa)', async () => {
@@ -333,7 +333,7 @@ describe('Rastreo de Shalom con el webhook de Mathyu', () => {
       }));
       await correr(svc);
       expect(shalom.sincronizarEnvio).toHaveBeenCalledWith(7, '105098265', 'TDHJ', 9);
-      expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' });
+      expect(envioDespacho.update).toHaveBeenCalledWith(70, 9, { estado: 'EN_AGENCIA' }, undefined, undefined, { automatico: true });
     });
 
     it('al tercer intento fallido avisa al negocio que revise N° y clave (una sola vez)', async () => {
