@@ -17,6 +17,7 @@ import { S3Service } from '../s3/s3.service';
 import { COMPRA_OCUPA_NUMERO } from './numero-ocupado';
 import { resolverSoloCreditoIgv } from './solo-credito-igv';
 import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
+import { resolverFechaPago } from './fecha-pago';
 import { resolverCuentaVinculada } from '../common/utils/cuenta-vinculada.util';
 
 @Injectable()
@@ -1845,6 +1846,7 @@ export class ComprasService {
     const monto = this.roundMoney(Number(data.monto));
     if (monto <= 0)
       throw new BadRequestException('El monto debe ser mayor a 0');
+    const fechaPago = resolverFechaPago(data.fecha, compra.fechaEmision);
     if (monto > Number(compra.saldo) + this.saldoTolerance)
       throw new BadRequestException('El monto excede el saldo pendiente');
     // Moneda del documento: el abono se registra en la misma moneda que el saldo
@@ -1916,6 +1918,7 @@ export class ComprasService {
           metodoPago: data.medioPago || 'EFECTIVO', // Frontend sends 'medioPago', backend uses 'metodoPago'
           referencia: data.referencia,
           cuentaBancariaId: cuentaDelPago ?? undefined,
+          fecha: fechaPago.fecha,
         },
       });
 
