@@ -1,3 +1,4 @@
+import { consultarCarnetExtranjeria, JsonpeError } from '../common/utils/jsonpe.client';
 import {
   BadRequestException,
   ConflictException,
@@ -487,9 +488,28 @@ export class ClienteService {
 
   async consultarDocumento(numero: string, tipo: string) {
     const cleanTipo = String(tipo || '').toUpperCase();
+    // Carnet de extranjería: por json.pe (apiperu no lo tiene).
+    if (cleanTipo === 'CE') {
+      const ce = this.normalizarNumeroDocumento('CE', numero);
+      if (!/^[A-Z0-9]{6,12}$/.test(ce)) {
+        throw new ForbiddenException('El carnet de extranjería debe tener entre 6 y 12 caracteres');
+      }
+      const token = process.env.JSONPE_TOKEN?.trim();
+      if (!token) {
+        throw new BadRequestException(
+          'La consulta automática del carnet de extranjería no está activa: regístralo manualmente.',
+        );
+      }
+      try {
+        return await consultarCarnetExtranjeria(ce, token);
+      } catch (e: any) {
+        if (e instanceof JsonpeError && e.noEncontrado) throw new NotFoundException(e.message);
+        throw new ForbiddenException(e?.message || 'No se pudo consultar el carnet de extranjería');
+      }
+    }
     if (cleanTipo !== 'DNI' && cleanTipo !== 'RUC') {
       throw new BadRequestException(
-        'La consulta automática solo está disponible para DNI y RUC',
+        'La consulta automática solo está disponible para DNI, RUC y carnet de extranjería',
       );
     }
     const cleanNumero = this.normalizarNumeroDocumento(cleanTipo, numero);
