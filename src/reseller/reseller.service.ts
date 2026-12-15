@@ -22,6 +22,7 @@ import { getDiasRestantesLima } from 'src/common/utils/fecha-lima';
 import { QpseClient } from 'src/common/utils/qpse.client';
 import { EmpresaService } from 'src/empresa/empresa.service';
 import axios from 'axios';
+import { emailLiberado, rucLiberado } from './liberar-unicos';
 
 // Sistema/producto que corre la empresa. 'facturacion' vive en este mismo POS;
 // 'restaurante' y 'hotel' se aprovisionan (sync M2M) en sus backends dedicados.
@@ -3016,6 +3017,7 @@ export class ResellerService {
       where: { id: empresaId, resellerId },
       select: {
         id: true,
+        ruc: true,
         razonSocial: true,
         usaDemo: true,
         estado: true,
@@ -3032,23 +3034,35 @@ export class ResellerService {
       );
     }
 
-    return this.prisma.empresa.update({
-      where: { id: empresaId },
-      data: {
-        estado: EstadoType.ELIMINADO,
-        usuarios: {
-          updateMany: {
-            where: {},
-            data: { estado: EstadoType.INACTIVO },
+    // El RUC y los correos son únicos: se liberan para que el distribuidor
+    // pueda volver a usarlos (ver liberar-unicos.ts).
+    return this.prisma.$transaction(async (tx) => {
+      const usuarios = await tx.usuario.findMany({
+        where: { empresaId },
+        select: { id: true, email: true },
+      });
+      for (const u of usuarios) {
+        await tx.usuario.update({
+          where: { id: u.id },
+          data: {
+            estado: EstadoType.INACTIVO,
+            email: emailLiberado(u.email, empresaId, u.id),
           },
+        });
+      }
+      return tx.empresa.update({
+        where: { id: empresaId },
+        data: {
+          estado: EstadoType.ELIMINADO,
+          ruc: rucLiberado(empresa.ruc, empresaId),
         },
-      },
-      select: {
-        id: true,
-        razonSocial: true,
-        estado: true,
-        usaDemo: true,
-      },
+        select: {
+          id: true,
+          razonSocial: true,
+          estado: true,
+          usaDemo: true,
+        },
+      });
     });
   }
 
