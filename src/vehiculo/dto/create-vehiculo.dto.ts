@@ -58,9 +58,26 @@ export class CreateVehiculoDto {
 
   @IsOptional()
   @IsString()
+  gpsImei?: string;
+
+  @IsOptional()
+  @IsString()
   gpsSim?: string;
 
   @IsOptional()
   @IsString()
   gpsOperador?: string;
+
+  // Acceso del cliente a la app de rastreo.
+  @IsOptional()
+  @IsString()
+  gpsApp?: string;
+
+  @IsOptional()
+  @IsString()
+  gpsUsuario?: string;
+
+  @IsOptional()
+  @IsString()
+  gpsClave?: string;
 }

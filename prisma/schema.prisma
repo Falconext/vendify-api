@@ -3430,8 +3430,13 @@ model Vehiculo {
   // mantenimiento sin desarmar el tablero buscándolo (TECSI, 13-11).
   gpsUbicacion     String? // dónde se ocultó: fusilera, timón, altura de la radio...
   gpsEquipo        String? // modelo del equipo: GS900, 303F/G...
+  gpsImei          String? // IMEI del equipo (su número de serie)
   gpsSim           String? // número del chip
   gpsOperador      String? // operador del chip: IOT, CUY, Claro...
+  // Acceso del cliente a la app de rastreo (su Excel lo llevaba: APP / ID / CLAVE).
+  gpsApp           String? // app o plataforma: GPSWOX, Tracksolid...
+  gpsUsuario       String? // usuario / ID de ingreso
+  gpsClave         String? // contraseña de ingreso
   creadoEn         DateTime @default(now())
   actualizadoEn    DateTime @updatedAt
 

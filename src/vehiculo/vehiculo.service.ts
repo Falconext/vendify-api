@@ -35,6 +35,7 @@ export class VehiculoService {
         { modelo: { contains: search, mode: 'insensitive' } },
         { cliente: { nombre: { contains: search, mode: 'insensitive' } } },
         { gpsSim: { contains: search, mode: 'insensitive' } },
+        { gpsImei: { contains: search, mode: 'insensitive' } },
         { gpsUbicacion: { contains: search, mode: 'insensitive' } },
       ];
     }
@@ -182,8 +183,12 @@ export class VehiculoService {
         observaciones: dto.observaciones,
         gpsUbicacion: dto.gpsUbicacion,
         gpsEquipo: dto.gpsEquipo,
+        gpsImei: dto.gpsImei,
         gpsSim: dto.gpsSim,
         gpsOperador: dto.gpsOperador,
+        gpsApp: dto.gpsApp,
+        gpsUsuario: dto.gpsUsuario,
+        gpsClave: dto.gpsClave,
       },
       include: {
         cliente: {
@@ -248,8 +253,12 @@ export class VehiculoService {
         observaciones: dto.observaciones,
         gpsUbicacion: dto.gpsUbicacion,
         gpsEquipo: dto.gpsEquipo,
+        gpsImei: dto.gpsImei,
         gpsSim: dto.gpsSim,
         gpsOperador: dto.gpsOperador,
+        gpsApp: dto.gpsApp,
+        gpsUsuario: dto.gpsUsuario,
+        gpsClave: dto.gpsClave,
       },
       include: {
         cliente: {
