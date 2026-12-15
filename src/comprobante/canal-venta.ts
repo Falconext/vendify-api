@@ -14,6 +14,8 @@ export const CANALES_VENTA = [
   'TIENDA_FISICA',
   'LLAMADA',
   'REFERIDO',
+  // Cliente que vuelve a comprar (MASCOOTAS, 23-11).
+  'RECOMPRA',
   'OTRO',
 ] as const;
 
@@ -28,6 +30,7 @@ export const ETIQUETA_CANAL: Record<CanalVenta, string> = {
   TIENDA_FISICA: 'Tienda física',
   LLAMADA: 'Llamada',
   REFERIDO: 'Recomendación',
+  RECOMPRA: 'Recompra',
   OTRO: 'Otro',
 };
 
