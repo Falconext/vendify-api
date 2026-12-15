@@ -79,6 +79,7 @@ import {
   unirNombresCategorias,
   validarCategoriasExtra,
 } from './categorias-extra.util';
+import { quitarComisionesPendientesDelProducto } from '../comisiones/sin-comision';
 import { etiquetaDeMotivo } from './motivo-ajuste-stock';
 
 import { colorDe, tallaDe, varianteDe } from './atributos-variante';
@@ -3896,6 +3897,14 @@ export class ProductoService {
         this.prisma,
         actualizado.id,
         actualizado.categoriaId,
+      );
+    }
+
+    if (data.sinComision === true) {
+      await quitarComisionesPendientesDelProducto(
+        this.prisma,
+        actualizado.id,
+        data.empresaId,
       );
     }
 

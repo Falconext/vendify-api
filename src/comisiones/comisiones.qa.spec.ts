@@ -17,6 +17,7 @@
  */
 import { PrismaClient } from '@prisma/client';
 import { ComisionesService } from './comisiones.service';
+import { quitarComisionesPendientesDelProducto } from './sin-comision';
 import type { PrismaService } from '../prisma/prisma.service';
 
 const URL = process.env.DATABASE_URL_TEST;
@@ -412,5 +413,44 @@ describeSiHayBase('9. Producto que no paga comisión (delivery de ELEINN, 10-12)
   it('apagado (lo de siempre), el mismo producto vuelve a pagar', async () => {
     await prisma.producto.update({ where: { id: delivery }, data: { sinComision: false, comisionPorVenta: 0 } });
     expect(total(await vender({ fecha: LUNES, productoId: delivery, cantidad: 1, precio: 10, vendedor: vendedoraGlobal }))).toBe(0.5);
+  });
+});
+
+describeSiHayBase('10. Marcar "No paga comisión" después de vender (ELEINN, 11-12)', () => {
+  let vendedora: number;
+  let delivery: number;
+  let zapato: number;
+  beforeAll(async () => {
+    vendedora = await nuevoVendedor(`pierre${Date.now()}@qa.pe`, empresaId, { comisionGlobal: 5 });
+    delivery = await nuevoProducto(`DL${Date.now()}`, empresaId, unidadId);
+    zapato = await nuevoProducto(`ZP${Date.now()}`, empresaId, unidadId);
+  });
+
+  it('quita las pendientes del delivery, deja las pagadas y las de otros productos', async () => {
+    const pendientes = [
+      await vender({ fecha: LUNES, productoId: delivery, cantidad: 1, precio: 10, vendedor: vendedora }),
+      await vender({ fecha: LUNES, productoId: delivery, cantidad: 1, precio: 10, vendedor: vendedora }),
+    ];
+    expect(pendientes.map(total)).toEqual([0.5, 0.5]);
+    const pagada = await vender({ fecha: SABADO, productoId: delivery, cantidad: 1, precio: 10, vendedor: vendedora });
+    const ultima = await prisma.comisionVendedor.findFirstOrThrow({
+      where: { vendedorId: vendedora, productoId: delivery }, orderBy: { id: 'desc' }, select: { id: true },
+    });
+    await prisma.comisionVendedor.update({ where: { id: ultima.id }, data: { estado: 'PAGADO' } });
+    expect(total(pagada)).toBe(0.5);
+    await vender({ fecha: LUNES, productoId: zapato, cantidad: 1, precio: 159, vendedor: vendedora });
+
+    await prisma.producto.update({ where: { id: delivery }, data: { sinComision: true } });
+    expect(await quitarComisionesPendientesDelProducto(prisma, delivery, empresaId)).toBe(2);
+
+    const quedan = await prisma.comisionVendedor.findMany({
+      where: { vendedorId: vendedora }, select: { productoId: true, estado: true, montoComision: true },
+    });
+    expect(quedan.filter((c) => c.productoId === delivery).map((c) => c.estado)).toEqual(['PAGADO']);
+    expect(total(quedan.filter((c) => c.productoId === zapato))).toBe(7.95);
+  });
+
+  it('no toca el mismo producto en otra empresa', async () => {
+    expect(await quitarComisionesPendientesDelProducto(prisma, delivery, otraEmpresaId)).toBe(0);
   });
 });
