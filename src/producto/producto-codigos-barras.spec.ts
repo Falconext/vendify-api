@@ -16,6 +16,7 @@ describe('ProductoService — códigos de barra múltiples', () => {
   beforeEach(() => {
     prisma = {
       producto: { findFirst: jest.fn().mockResolvedValue(null) },
+      combo: { findFirst: jest.fn().mockResolvedValue(null) },
       productoCodigoBarras: {
         findFirst: jest.fn().mockResolvedValue(null),
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -52,6 +53,27 @@ describe('ProductoService — códigos de barra múltiples', () => {
       await expect(
         (service as any).validarColisionCodigosExtra(1, ['EAN-A']),
       ).resolves.toBeUndefined();
+    });
+
+    it('busca el código que se le pasó, no uno vacío', async () => {
+      await (service as any).validarColisionCodigosExtra(1, [{ codigo: 'EAN-A' }]);
+      expect(prisma.producto.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ codigoBarras: 'EAN-A' }),
+        }),
+      );
+      expect(prisma.productoCodigoBarras.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ codigo: 'EAN-A' }),
+        }),
+      );
+    });
+
+    it('lanza si el código ya es la etiqueta de un combo', async () => {
+      prisma.combo.findFirst.mockResolvedValueOnce({ nombre: 'Pack Toffees' });
+      await expect(
+        (service as any).validarColisionCodigosExtra(1, [{ codigo: 'EAN-A' }]),
+      ).rejects.toThrow('combo: Pack Toffees');
     });
 
     it('lanza si choca con el código PRINCIPAL de otro producto', async () => {

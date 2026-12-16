@@ -14,6 +14,14 @@ import {
   resolverItemsDeKit,
   validarSinPadresConVariantes,
 } from './kit-variantes';
+import {
+  exigirCodigoLibreParaCombo,
+  generarEan13ComboAlternativo,
+  generarEan13DesdeComboId,
+  normalizarCodigoBarrasCombo,
+  productoQueUsaCodigo,
+} from './codigo-barras-combo.util';
+import { simbologiaDeCodigo } from '../producto/codigo-imprimible.util';
 
 /**
  * % que el cliente ahorra con el kit frente a comprar por separado. Si el kit
@@ -44,6 +52,65 @@ export function stockDelKit(
     Infinity,
   );
   return stock === Infinity ? 0 : Math.max(0, stock);
+}
+
+/**
+ * Combo vigente cuyo código de barras es `codigo`, con la misma forma que
+ * `findAll` (el POS lo agrega por el mismo camino que al tocarlo en el
+ * catálogo) más los kits que se pueden armar en la sede. null si no hay.
+ * Suelto para que el escaneo de productos (`productos/barcode`) lo use sin
+ * depender del módulo de combos.
+ */
+export async function buscarComboPorCodigoBarras(
+  prisma: { combo: { findFirst: (args: any) => Promise<any> } },
+  empresaId: number,
+  codigo: string,
+  sedeId?: number,
+) {
+  const buscado = String(codigo ?? '').trim();
+  if (!buscado) return null;
+  const ahora = new Date();
+  const combo = await prisma.combo.findFirst({
+    where: {
+      empresaId,
+      activo: true,
+      codigoBarras: { equals: buscado, mode: 'insensitive' },
+      AND: [
+        { OR: [{ fechaInicio: null }, { fechaInicio: { lte: ahora } }] },
+        { OR: [{ fechaFin: null }, { fechaFin: { gte: ahora } }] },
+      ],
+    },
+    include: {
+      items: {
+        include: {
+          producto: {
+            select: {
+              id: true,
+              descripcion: true,
+              imagenUrl: true,
+              precioUnitario: true,
+              stock: true,
+              atributosTecnicos: true,
+              ...PRODUCTO_DE_KIT_EXTRA,
+              categoria: { select: { id: true, nombre: true } },
+              ...(sedeId ? { stocks: { where: { sedeId }, select: { stock: true } } } : {}),
+            },
+          },
+        },
+      },
+    },
+  });
+  if (!combo) return null;
+  const stockDisponible = stockDelKit(combo.items as any, sedeId);
+  const resuelto: any = resolverItemsDeKit(combo);
+  // `stocks` solo sirvió para calcular el armable; el POS mira `producto.stock`.
+  resuelto.items = resuelto.items.map((i: any) => {
+    if (!i.producto) return i;
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { stocks, ...producto } = i.producto;
+    return { ...i, producto };
+  });
+  return { ...resuelto, stockDisponible };
 }
 
 @Injectable()
@@ -89,11 +156,18 @@ export class CombosService {
 
     await exigirImagenDeLaEmpresa(this.prisma, [dto.imagenUrl], empresaId);
 
+    // Código de barras de la etiqueta: libre entre combos y productos.
+    const codigoBarras = normalizarCodigoBarrasCombo(dto.codigoBarras) ?? null;
+    if (codigoBarras) {
+      await exigirCodigoLibreParaCombo(this.prisma, empresaId, codigoBarras);
+    }
+
     // 5. Crear combo con items
     const creado = await this.prisma.combo.create({
       data: {
         empresaId,
         nombre: dto.nombre,
+        codigoBarras,
         descripcion: dto.descripcion,
         imagenUrl: dto.imagenUrl,
         precioRegular,
@@ -222,9 +296,16 @@ export class CombosService {
     ]);
     const yaEnElKit = new Set((actual.items ?? []).map((i) => i.productoId));
 
+    // undefined = no se toca; vacío = se quita el código.
+    const codigoBarras = normalizarCodigoBarrasCombo(dto.codigoBarras);
+    if (codigoBarras && codigoBarras !== (actual as any).codigoBarras) {
+      await exigirCodigoLibreParaCombo(this.prisma, empresaId, codigoBarras, id);
+    }
+
     // Si se actualizan los items, recalcular precios
     let updateData: any = {
       nombre: dto.nombre,
+      codigoBarras,
       descripcion: dto.descripcion,
       imagenUrl: dto.imagenUrl,
       activo: dto.activo,
@@ -373,6 +454,8 @@ export class CombosService {
       where.AND.push({
         OR: [
           { nombre: { contains: q, mode: 'insensitive' } },
+          // Escanear la etiqueta del combo en el buscador también lo encuentra.
+          { codigoBarras: { equals: q, mode: 'insensitive' } },
           {
             items: {
               some: {
@@ -413,6 +496,7 @@ export class CombosService {
     return combos.map((c) => ({
       id: c.id,
       nombre: c.nombre,
+      codigoBarras: c.codigoBarras ?? null,
       imagenUrl: c.imagenUrl,
       precioCombo: Number(c.precioCombo),
       precioRegular: Number(c.precioRegular),
@@ -424,6 +508,139 @@ export class CombosService {
         cantidad: i.cantidad,
         stock: stockDeProducto(i.producto, sedeId),
       })),
+    }));
+  }
+
+  // ─── Código de barras del combo (etiquetas + escaneo en el POS) ────────────
+
+  /** Combo vigente con ese código de barras (ver buscarComboPorCodigoBarras). */
+  async buscarPorCodigoBarras(empresaId: number, codigo: string, sedeId?: number) {
+    return buscarComboPorCodigoBarras(this.prisma, empresaId, codigo, sedeId);
+  }
+
+  /**
+   * Código libre para el botón "Generar" del formulario. Con `comboId` es el
+   * determinista del combo (regenerar no cambia lo ya impreso); sin él (combo
+   * nuevo) se toma el siguiente libre del espacio 29…
+   */
+  async sugerirCodigoBarras(empresaId: number, comboId?: number) {
+    if (comboId) await this.findOne(comboId, empresaId);
+    let base = comboId;
+    if (!base) {
+      const ultimo = await this.prisma.combo.findFirst({
+        orderBy: { id: 'desc' },
+        select: { id: true },
+      });
+      base = (ultimo?.id ?? 0) + 1;
+    }
+    const codigo = await this.primerCodigoLibre(empresaId, base, comboId);
+    if (!codigo) {
+      throw new BadRequestException('No se encontró un código libre. Escribe uno a mano.');
+    }
+    return { codigoBarras: codigo };
+  }
+
+  private async primerCodigoLibre(
+    empresaId: number,
+    base: number,
+    excluirComboId?: number,
+    ocupados: Set<string> = new Set(),
+  ): Promise<string | null> {
+    for (let intento = 0; intento <= 20; intento++) {
+      const codigo =
+        intento === 0 ? generarEan13DesdeComboId(base) : generarEan13ComboAlternativo(base, intento);
+      if (ocupados.has(codigo)) continue;
+      const otroCombo = await this.prisma.combo.findFirst({
+        where: {
+          empresaId,
+          codigoBarras: codigo,
+          ...(excluirComboId ? { id: { not: excluirComboId } } : {}),
+        },
+        select: { id: true },
+      });
+      if (otroCombo) continue;
+      if (await productoQueUsaCodigo(this.prisma, empresaId, codigo)) continue;
+      return codigo;
+    }
+    return null;
+  }
+
+  /**
+   * Asigna el EAN-13 interno a los combos que aún no tienen código. Nunca pisa
+   * uno existente (puede estar ya impreso en las etiquetas).
+   */
+  async generarCodigosBarras(empresaId: number, comboIds: number[]) {
+    const ids = [...new Set((comboIds ?? []).map(Number).filter(Number.isInteger))];
+    if (!ids.length) throw new BadRequestException('Indica al menos un combo.');
+    const combos = await this.prisma.combo.findMany({
+      where: { empresaId, id: { in: ids } },
+      select: { id: true, codigoBarras: true },
+      orderBy: { id: 'asc' },
+    });
+    if (!combos.length) throw new NotFoundException('No se encontraron combos para generar.');
+
+    const generados: { id: number; codigoBarras: string }[] = [];
+    const omitidos: { id: number; motivo: string }[] = [];
+    const usados = new Set<string>();
+    for (const combo of combos) {
+      if (String(combo.codigoBarras ?? '').trim()) {
+        omitidos.push({ id: combo.id, motivo: 'ya tiene código' });
+        continue;
+      }
+      const codigo = await this.primerCodigoLibre(empresaId, combo.id, combo.id, usados);
+      if (!codigo) {
+        omitidos.push({ id: combo.id, motivo: 'no se encontró un código libre' });
+        continue;
+      }
+      usados.add(codigo);
+      generados.push({ id: combo.id, codigoBarras: codigo });
+    }
+    if (generados.length) {
+      await this.prisma.$transaction(
+        generados.map((g) =>
+          this.prisma.combo.update({ where: { id: g.id }, data: { codigoBarras: g.codigoBarras } }),
+        ),
+      );
+    }
+    return { generados, omitidos };
+  }
+
+  /**
+   * Datos para imprimir etiquetas de combos, con la misma forma que las de
+   * productos (el modal de etiquetas es el mismo): precio = precio del combo y
+   * stock = combos que se pueden armar en la sede.
+   */
+  async datosEtiquetas(empresaId: number, comboIds: number[], sedeId?: number) {
+    const ids = [...new Set((comboIds ?? []).map(Number).filter(Number.isInteger))];
+    if (!ids.length) throw new BadRequestException('Indica al menos un combo.');
+    const combos = await this.prisma.combo.findMany({
+      where: { empresaId, id: { in: ids } },
+      orderBy: { nombre: 'asc' },
+      include: {
+        items: {
+          include: {
+            producto: {
+              select: {
+                stock: true,
+                ...(sedeId ? { stocks: { where: { sedeId }, select: { stock: true } } } : {}),
+              },
+            },
+          },
+        },
+      },
+    });
+    return combos.map((c) => ({
+      id: c.id,
+      codigo: c.codigoBarras ?? '',
+      nombre: c.nombre,
+      descripcion: c.nombre,
+      codigoBarras: c.codigoBarras,
+      valido: simbologiaDeCodigo(c.codigoBarras) !== null,
+      simbologia: simbologiaDeCodigo(c.codigoBarras),
+      precio: Number(c.precioCombo ?? 0),
+      variante: null,
+      esVariante: false,
+      stock: stockDelKit(c.items as any, sedeId),
     }));
   }
 

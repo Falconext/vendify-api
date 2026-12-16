@@ -1185,12 +1185,15 @@ export class ProductoController {
     @User() user: any,
     @Query('sedeId') sedeId: string,
     @Res({ passthrough: true }) res: Response,
+    // El POS lo manda: si el código es la etiqueta de un combo, viene el combo.
+    @Query('incluirCombos') incluirCombos?: string,
   ) {
     const resolvedSedeId = sedeId ? Number(sedeId) : user.sedeId;
     const producto = await this.service.getByBarcode(
       user.empresaId,
       codigo,
       resolvedSedeId,
+      { incluirCombos: incluirCombos === '1' || incluirCombos === 'true' },
     );
     res.locals.message = 'Producto obtenido por código de barras';
     // Preventas: el escaneo entra al carrito igual que un clic del catálogo,

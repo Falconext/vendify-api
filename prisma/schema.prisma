@@ -1670,6 +1670,10 @@ model Combo {
   descuentoPorcentaje Decimal?
   activo              Boolean            @default(true)
   stock               Int?
+  /// Código para la etiqueta del combo: al escanearlo en el POS entra el combo
+  /// entero. Único entre los combos de la empresa y no puede repetir el código
+  /// de ningún producto (ver combos/codigo-barras-combo.util.ts).
+  codigoBarras        String?
   fechaInicio         DateTime?
   fechaFin            DateTime?
   creadoEn            DateTime           @default(now())
@@ -1678,6 +1682,7 @@ model Combo {
   items               ComboItem[]
   empresa             Empresa            @relation(fields: [empresaId], references: [id], onDelete: Cascade)
 
+  @@unique([empresaId, codigoBarras])
   @@index([empresaId, activo])
   @@map("combos")
 }

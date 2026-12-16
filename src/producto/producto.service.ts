@@ -49,6 +49,8 @@ import {
   type FilaConVariante,
   type GrupoVariantes,
 } from './carga-variantes';
+import { exigirCodigosSinCombo } from '../combos/codigo-barras-combo.util';
+import { buscarComboPorCodigoBarras } from '../combos/combos.service';
 import { simbologiaDeCodigo } from './codigo-imprimible.util';
 import {
   esRubroComputo,
@@ -596,6 +598,10 @@ export class ProductoService {
         );
       }
     }
+
+    // Ni el SKU ni el código de barras pueden ser el de la etiqueta de un combo:
+    // al escanearlo el POS no sabría si agregar el producto o el combo.
+    await exigirCodigosSinCombo(this.prisma, empresaId, [codigo, codigoBarras]);
 
     // Pre-validar códigos de barra adicionales ANTES de crear (evita productos huérfanos)
     if (data.codigosBarrasExtra !== undefined) {
@@ -2429,6 +2435,12 @@ export class ProductoService {
     codigos: Array<{ codigo: string }>,
     excludeProductoId?: number,
   ) {
+    // Ni el código de una presentación puede ser el de un combo.
+    await exigirCodigosSinCombo(
+      this.prisma,
+      empresaId,
+      codigos.map((c) => c.codigo),
+    );
     for (const { codigo } of codigos) {
       const chocaPrincipal = await this.prisma.producto.findFirst({
         where: {
@@ -2788,7 +2800,7 @@ export class ProductoService {
     empresaId: number,
     excluirProductoIds: number[] = [],
   ): Promise<Set<string>> {
-    const [principales, alternos] = await Promise.all([
+    const [principales, alternos, combos] = await Promise.all([
       this.prisma.producto.findMany({
         where: {
           empresaId,
@@ -2803,8 +2815,14 @@ export class ProductoService {
         where: { empresaId },
         select: { codigo: true },
       }),
+      // Las etiquetas de combos también ocupan su código.
+      this.prisma.combo.findMany({
+        where: { empresaId, codigoBarras: { not: null } },
+        select: { codigoBarras: true },
+      }),
     ]);
     const set = new Set<string>();
+    for (const c of combos) if (c.codigoBarras) set.add(c.codigoBarras);
     for (const p of principales) if (p.codigoBarras) set.add(p.codigoBarras);
     for (const a of alternos) set.add(a.codigo);
     return set;
@@ -2973,7 +2991,12 @@ export class ProductoService {
     return partes.length ? partes.join(' · ') : null;
   }
 
-  async getByBarcode(empresaId: number, codigoBarras: string, sedeId?: number) {
+  async getByBarcode(
+    empresaId: number,
+    codigoBarras: string,
+    sedeId?: number,
+    opts: { incluirCombos?: boolean } = {},
+  ) {
     // Determinar rubro para priorizar la fuente de búsqueda global correcta
     const empresa = await this.prisma.empresa.findFirst({
       where: { id: empresaId },
@@ -2994,6 +3017,20 @@ export class ProductoService {
       sedeId,
     );
     if (exacto) return exacto;
+
+    // 1a. Etiqueta de un combo / pack: el POS agrega el combo entero. Solo si
+    // quien llama lo pide (`incluirCombos`): las versiones que no lo conocen
+    // (app sin actualizar, compras, kardex) tomarían cualquier objeto como un
+    // producto y agregarían una línea sin id.
+    if (opts.incluirCombos) {
+      const combo = await buscarComboPorCodigoBarras(
+        this.prisma,
+        empresaId,
+        codigoBarras,
+        sedeId,
+      );
+      if (combo) return { esCombo: true as const, combo };
+    }
 
     // 1b. Coincidencia por PREFIJO (al menos las primeras 4 letras/números).
     //     Solo si no hubo match exacto. Si hay varias, se avisa al frontend
@@ -3502,6 +3539,14 @@ export class ProductoService {
         );
       }
     }
+
+    // Lo que cambió no puede ser el código de la etiqueta de un combo.
+    await exigirCodigosSinCombo(this.prisma, data.empresaId, [
+      data.codigo,
+      data.codigoBarras && data.codigoBarras !== producto.codigoBarras
+        ? data.codigoBarras
+        : null,
+    ]);
 
     // Pre-validar códigos de barra adicionales ANTES de mutar el producto
     if (data.codigosBarrasExtra !== undefined) {

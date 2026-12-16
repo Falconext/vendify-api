@@ -14,6 +14,8 @@ import {
   UseInterceptors,
   UploadedFile,
   BadRequestException,
+  NotFoundException,
+  HttpCode,
 } from '@nestjs/common';
 import { CombosService } from './combos.service';
 import { CreateComboDto, UpdateComboDto } from './dto';
@@ -52,6 +54,52 @@ export class CombosController {
   ) {
     const sede = sedeId === 'todas' ? undefined : Number(sedeId) || req.user.sedeId || undefined;
     return this.combosService.buscarParaInventario(req.user.empresaId, search ?? '', sede);
+  }
+
+  /** Código libre para el botón "Generar" del formulario del combo. */
+  @Get('codigo-barras/sugerido')
+  sugerirCodigoBarras(@Req() req: any, @Query('comboId') comboId?: string) {
+    return this.combosService.sugerirCodigoBarras(
+      req.user.empresaId,
+      Number(comboId) > 0 ? Number(comboId) : undefined,
+    );
+  }
+
+  /** Escáner del POS: el combo cuyo código es este, listo para el carrito. */
+  @Get('codigo-barras/:codigo')
+  async buscarPorCodigoBarras(
+    @Req() req: any,
+    @Param('codigo') codigo: string,
+    @Query('sedeId') sedeId?: string,
+  ) {
+    const combo = await this.combosService.buscarPorCodigoBarras(
+      req.user.empresaId,
+      codigo,
+      Number(sedeId) || req.user.sedeId || undefined,
+    );
+    if (!combo) throw new NotFoundException('No hay un combo con ese código');
+    return combo;
+  }
+
+  /** Asigna el EAN-13 interno a los combos que no tienen código. */
+  @Post('codigos-barras/generar')
+  @HttpCode(200)
+  generarCodigosBarras(@Req() req: any, @Body() body: { comboIds?: number[] }) {
+    return this.combosService.generarCodigosBarras(
+      req.user.empresaId,
+      Array.isArray(body?.comboIds) ? body.comboIds : [],
+    );
+  }
+
+  /** Datos para imprimir las etiquetas de una selección de combos. */
+  @Post('codigos-barras/etiquetas')
+  @HttpCode(200)
+  datosEtiquetas(@Req() req: any, @Body() body: { comboIds?: number[] }) {
+    return this.combosService.datosEtiquetas(
+      req.user.empresaId,
+      Array.isArray(body?.comboIds) ? body.comboIds : [],
+      req.user.sedeId ?? undefined,
+    );
   }
 
   @Get(':id')

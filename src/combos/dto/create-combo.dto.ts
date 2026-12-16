@@ -34,6 +34,12 @@ export class CreateComboDto {
   @IsOptional()
   imagenUrl?: string;
 
+  // Código de la etiqueta del combo (EAN-13 o código propio en Code 128).
+  // Vacío o null = sin código.
+  @IsString()
+  @IsOptional()
+  codigoBarras?: string | null;
+
   @IsNumber()
   @Min(0)
   precioCombo: number;
