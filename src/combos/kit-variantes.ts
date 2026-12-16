@@ -16,6 +16,33 @@ export const PRODUCTO_DE_KIT_EXTRA = {
   _count: { select: { variantes: { where: { estado: 'ACTIVO' as const } } } },
 };
 
+/**
+ * Lo que el editor de kits del panel muestra de cada producto (código, marca y
+ * costo para "Te cuesta armarlo"). Sin esto, el producto que no estaba entre
+ * los primeros 500 del catálogo salía "Sin costo cargado" aunque lo tuviera.
+ * Solo para el panel: la tienda pública no debe recibir el costo.
+ */
+export const PRODUCTO_DE_KIT_PANEL = {
+  codigo: true,
+  costoPromedio: true,
+  marca: { select: { nombre: true } },
+};
+
+/** Quita el costo de los ítems para el usuario que tiene "ocultar costos". */
+export function sinCostoParaUsuario<T>(
+  data: T,
+  user?: { rol?: string; ocultarPrecioCosto?: boolean },
+): T {
+  if (user?.rol !== 'USUARIO_EMPRESA' || !user?.ocultarPrecioCosto) return data;
+  const limpiar = (combo: any) => {
+    for (const item of combo?.items ?? []) {
+      if (item?.producto) delete item.producto.costoPromedio;
+    }
+    return combo;
+  };
+  return (Array.isArray(data) ? data.map(limpiar) : limpiar(data)) as T;
+}
+
 type ItemConProducto = { producto?: any };
 
 /**

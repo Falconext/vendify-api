@@ -10,6 +10,7 @@ import { CreateComboDto, UpdateComboDto } from './dto';
 import { S3Service } from '../s3/s3.service';
 import {
   PRODUCTO_DE_KIT_EXTRA,
+  PRODUCTO_DE_KIT_PANEL,
   resolverItemsDeKit,
   validarSinPadresConVariantes,
 } from './kit-variantes';
@@ -120,6 +121,7 @@ export class CombosService {
                 stock: true,
                 atributosTecnicos: true,
                 ...PRODUCTO_DE_KIT_EXTRA,
+                ...PRODUCTO_DE_KIT_PANEL,
               },
             },
           },
@@ -159,6 +161,7 @@ export class CombosService {
                 stock: true,
                 atributosTecnicos: true,
                 ...PRODUCTO_DE_KIT_EXTRA,
+                ...PRODUCTO_DE_KIT_PANEL,
                 categoria: {
                   select: {
                     id: true,
@@ -190,6 +193,7 @@ export class CombosService {
                 stock: true,
                 atributosTecnicos: true,
                 ...PRODUCTO_DE_KIT_EXTRA,
+                ...PRODUCTO_DE_KIT_PANEL,
                 categoria: {
                   select: {
                     id: true,
@@ -312,6 +316,7 @@ export class CombosService {
                 stock: true,
                 atributosTecnicos: true,
                 ...PRODUCTO_DE_KIT_EXTRA,
+                ...PRODUCTO_DE_KIT_PANEL,
               },
             },
           },

@@ -17,6 +17,7 @@ import {
 } from '@nestjs/common';
 import { CombosService } from './combos.service';
 import { CreateComboDto, UpdateComboDto } from './dto';
+import { sinCostoParaUsuario } from './kit-variantes';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { imageUploadOptions } from '../common/utils/multer.config';
@@ -27,15 +28,18 @@ export class CombosController {
   constructor(private readonly combosService: CombosService) {}
 
   @Post()
-  create(@Req() req: any, @Body() createComboDto: CreateComboDto) {
-    return this.combosService.create(req.user.empresaId, createComboDto);
+  async create(@Req() req: any, @Body() createComboDto: CreateComboDto) {
+    return sinCostoParaUsuario(
+      await this.combosService.create(req.user.empresaId, createComboDto),
+      req.user,
+    );
   }
 
   @Get()
-  findAll(@Req() req: any, @Query('includeInactive') includeInactive?: string) {
-    return this.combosService.findAll(
-      req.user.empresaId,
-      includeInactive === 'true',
+  async findAll(@Req() req: any, @Query('includeInactive') includeInactive?: string) {
+    return sinCostoParaUsuario(
+      await this.combosService.findAll(req.user.empresaId, includeInactive === 'true'),
+      req.user,
     );
   }
 
@@ -51,8 +55,8 @@ export class CombosController {
   }
 
   @Get(':id')
-  findOne(@Req() req: any, @Param('id', ParseIntPipe) id: number) {
-    return this.combosService.findOne(id, req.user.empresaId);
+  async findOne(@Req() req: any, @Param('id', ParseIntPipe) id: number) {
+    return sinCostoParaUsuario(await this.combosService.findOne(id, req.user.empresaId), req.user);
   }
 
   @Get(':id/stock')
@@ -99,21 +103,27 @@ export class CombosController {
   }
 
   @Patch(':id')
-  update(
+  async update(
     @Req() req: any,
     @Param('id', ParseIntPipe) id: number,
     @Body() updateComboDto: UpdateComboDto,
   ) {
-    return this.combosService.update(id, req.user.empresaId, updateComboDto);
+    return sinCostoParaUsuario(
+      await this.combosService.update(id, req.user.empresaId, updateComboDto),
+      req.user,
+    );
   }
 
   @Put(':id')
-  updatePut(
+  async updatePut(
     @Req() req: any,
     @Param('id', ParseIntPipe) id: number,
     @Body() updateComboDto: UpdateComboDto,
   ) {
-    return this.combosService.update(id, req.user.empresaId, updateComboDto);
+    return sinCostoParaUsuario(
+      await this.combosService.update(id, req.user.empresaId, updateComboDto),
+      req.user,
+    );
   }
 
   @Delete(':id')
