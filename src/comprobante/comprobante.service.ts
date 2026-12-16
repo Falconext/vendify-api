@@ -1,3 +1,4 @@
+import { esGratuita } from './historial-ventas-producto';
 import { normalizarCanalVenta } from './canal-venta';
 import { esEnvioContraentrega } from '../envio-despacho/saldo-contraentrega';
 import { codigoMedioExtra } from '../common/utils/medios-pago';
@@ -531,6 +532,9 @@ export class ComprobanteService {
      * el comportamiento por defecto.
      */
     sinAdjuntos?: string | boolean;
+    /** Solo los que llevan este producto (o una de sus variantes). */
+    productoId?: number;
+    clienteId?: number;
   }) {
     const {
       empresaId,
@@ -669,6 +673,13 @@ export class ComprobanteService {
       // Filtro rápido "Pedidos sin convertir".
       if (pideSinConvertir(params.sinConvertir) && tiposPermitidos.includes('NP')) {
         where.AND = [...(where.AND ?? []), PEDIDOS_SIN_CONVERTIR];
+      }
+      // Filtro por cliente y por producto (historial de precios: "¿a cuánto
+      // le dejé esto a este cliente?").
+      const { condiciones: condProductoCliente, idsProducto: idsProductoFiltro } =
+        await this.filtroProductoCliente(empresaId, params.productoId, params.clienteId);
+      if (condProductoCliente.length) {
+        where.AND = [...(where.AND ?? []), ...condProductoCliente];
       }
 
       const sinAdjuntos = pideSinAdjuntos(params.sinAdjuntos);
@@ -1011,6 +1022,22 @@ export class ComprobanteService {
               !conVentaViva.has(it.id)
                 ? resumenPreventaDeNota(detalles as any[])
                 : null,
+            // Con el filtro de producto: a cuánto salió ese producto en este
+            // comprobante (precio por unidad con IGV, ya con su descuento).
+            ...(idsProductoFiltro
+              ? {
+                  lineasDelProducto: ((it as any).detalles || [])
+                    .filter((d: any) => idsProductoFiltro!.includes(Number(d.productoId)))
+                    .map((d: any) => ({
+                      productoId: d.productoId,
+                      descripcion: d.descripcion,
+                      cantidad: Number(d.cantidad) || 0,
+                      // En la gratuita el campo guarda el valor referencial: no se cobró.
+                      gratuito: esGratuita(d.tipAfeIgv),
+                      precioUnitario: esGratuita(d.tipAfeIgv) ? 0 : Number(d.mtoPrecioUnitario) || 0,
+                    })),
+                }
+              : {}),
             anulacionEnTramite: anulacionEnTramite.has(it.id),
             anulacionEstado: anulacionNoConfirmada.has(it.id)
               ? 'NO_CONFIRMADA'
@@ -10233,6 +10260,32 @@ export class ComprobanteService {
 
   private readonly MAX_EXPORT_COMPROBANTES = 300;
 
+  /**
+   * Filtros de cliente y de producto de los listados (y de su exporte). El
+   * producto padre trae sus variantes; uno que no es de la empresa no trae
+   * nada. `idsProducto` sirve para mostrar a cuánto salió ese producto.
+   */
+  private async filtroProductoCliente(
+    empresaId: number,
+    productoId?: number | string | null,
+    clienteId?: number | string | null,
+  ): Promise<{ condiciones: any[]; idsProducto: number[] | null }> {
+    const condiciones: any[] = [];
+    const cliente = Number(clienteId);
+    if (Number.isInteger(cliente) && cliente > 0) condiciones.push({ clienteId: cliente });
+    const producto = Number(productoId);
+    let idsProducto: number[] | null = null;
+    if (Number.isInteger(producto) && producto > 0) {
+      const p = await this.prisma.producto.findFirst({
+        where: { id: producto, empresaId },
+        select: { id: true, variantes: { select: { id: true } } },
+      });
+      idsProducto = p ? [p.id, ...p.variantes.map((v) => v.id)] : [-1];
+      condiciones.push({ detalles: { some: { productoId: { in: idsProducto } } } });
+    }
+    return { condiciones, idsProducto };
+  }
+
   // Construye el filtro Prisma compartido por exportación y regeneración masiva
   async exportarVentasPorProducto(params: {
     empresaId: number;
@@ -10337,6 +10390,8 @@ export class ComprobanteService {
     sinConvertir?: string | boolean;
     soloPendientesSunat?: string | boolean;
     estadoOT?: string;
+    productoId?: number | string;
+    clienteId?: number | string;
   }): Promise<any> {
     const {
       empresaId,
@@ -10426,6 +10481,11 @@ export class ComprobanteService {
       if (condicionOT && tiposPermitidos.includes('OT')) {
         filtrosPantalla.push({ tipoDoc: 'OT' }, condicionOT);
       }
+    }
+    if (!ids.length) {
+      filtrosPantalla.push(
+        ...(await this.filtroProductoCliente(empresaId, params.productoId, params.clienteId)).condiciones,
+      );
     }
     const delUsuario = ventasDelUsuario(usuarioId);
 
@@ -10647,6 +10707,8 @@ export class ComprobanteService {
     sinConvertir?: string | boolean;
     soloPendientesSunat?: string | boolean;
     estadoOT?: string;
+    productoId?: number | string;
+    clienteId?: number | string;
     /** Filtros que no se pueden deducir acá (pestaña, "sale el"…), para la cabecera. */
     descripcionFiltros?: string;
     /**

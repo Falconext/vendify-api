@@ -200,6 +200,8 @@ export class ComprobanteController {
       soloPendientesSunat: query.soloPendientesSunat,
       sinConvertir: query.sinConvertir,
       sinAdjuntos: query.sinAdjuntos,
+      productoId: query.productoId,
+      clienteId: query.clienteId,
     });
     res.locals.message = 'Comprobantes listados correctamente';
     return resultado;
@@ -490,6 +492,8 @@ export class ComprobanteController {
       sinConvertir: query.sinConvertir,
       soloPendientesSunat: query.soloPendientesSunat,
       estadoOT: query.estadoOT,
+      productoId: query.productoId,
+      clienteId: query.clienteId,
       descripcionFiltros: query.descripcionFiltros,
       listado: query.listado === 'true',
     });

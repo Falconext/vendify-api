@@ -76,6 +76,20 @@ export class ListComprobanteDto {
   @Min(1)
   usuarioId?: number;
 
+  // Solo los comprobantes que llevan este producto (o una de sus variantes).
+  // Junto con clienteId responde "¿a cuánto le dejé esto a este cliente?".
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  productoId?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  clienteId?: number;
+
   // Solo para exportación masiva: formato de salida
   @IsOptional()
   @IsString()

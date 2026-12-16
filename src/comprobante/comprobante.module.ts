@@ -22,6 +22,8 @@ import { ImportarNotaVentaService } from './importar-nota-venta.service';
 import { RegularizarAfectacionController } from './regularizar-afectacion.controller';
 import { RegularizarAfectacionService } from './regularizar-afectacion.service';
 
+import { HistorialVentasProductoController } from './historial-ventas-producto.controller';
+import { HistorialVentasProductoService } from './historial-ventas-producto.service';
 @Module({
   imports: [
     forwardRef(() => EmpresaModule),
@@ -32,10 +34,11 @@ import { RegularizarAfectacionService } from './regularizar-afectacion.service';
     ComisionesModule,
     ClienteModule,
   ],
-  controllers: [ComprobanteController, ComprobantePublicoController, RegularizarAfectacionController],
+  controllers: [ComprobanteController, ComprobantePublicoController, RegularizarAfectacionController, HistorialVentasProductoController],
   providers: [
     ComprobanteService,
     RegularizarAfectacionService,
+    HistorialVentasProductoService,
     ImportarNotaVentaService,
     RolesGuard,
     EnviarSunatService,
