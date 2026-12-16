@@ -68,7 +68,14 @@ import {
   normalizarDetalleAdicional,
 } from './detalle-adicional';
 import { fechaLima, vencimientoCobro } from './utils/vencimiento-cobro';
-import { NOTA_SIN_CONVERTIR, SELECT_CONVERSION, filtroEstadoPagoNota, formalDeNota } from './convertidos';
+import {
+  FORMAL_VIVO,
+  NOTA_SIN_CONVERTIR,
+  SELECT_CONVERSION,
+  filtroEstadoPagoNota,
+  formalDeNota,
+  formalSigueVivo,
+} from './convertidos';
 import {
   SIN_NOTAS_CONVERTIDAS,
   cuantoSumanLasConvertidas,
@@ -820,18 +827,18 @@ export class ComprobanteService {
           },
         });
         for (const d of derivados) {
-          if (d.comprobanteOrigenId != null && String(d.estadoEnvioSunat) !== 'ANULADO') {
-            conVentaViva.add(d.comprobanteOrigenId);
-          }
-          if (d.comprobanteOrigenId != null) {
-            const lista = derivadosPorNota.get(d.comprobanteOrigenId) ?? [];
-            lista.push({ mtoImpVenta: Number(d.mtoImpVenta || 0), detalles: d.detalles });
-            derivadosPorNota.set(d.comprobanteOrigenId, lista);
-          }
-          if (
-            d.comprobanteOrigenId != null &&
-            !convertidoMap.has(d.comprobanteOrigenId)
-          ) {
+          if (d.comprobanteOrigenId == null) continue;
+          // Preventa: la venta rechazada sigue cerrando el pedido, como en
+          // PEDIDO_PREVENTA_ABIERTO; su stock no volvió (solo la anulada lo devuelve).
+          if (String(d.estadoEnvioSunat) !== 'ANULADO') conVentaViva.add(d.comprobanteOrigenId);
+          // Un formal anulado o RECHAZADO por SUNAT ya no es la venta de la
+          // nota: no la marca convertida ni cuenta como parte emitida, igual
+          // que en `formalQueContieneNota` (ver convertidos.ts).
+          if (!formalSigueVivo(d.estadoEnvioSunat)) continue;
+          const lista = derivadosPorNota.get(d.comprobanteOrigenId) ?? [];
+          lista.push({ mtoImpVenta: Number(d.mtoImpVenta || 0), detalles: d.detalles });
+          derivadosPorNota.set(d.comprobanteOrigenId, lista);
+          if (!convertidoMap.has(d.comprobanteOrigenId)) {
             convertidoMap.set(
               d.comprobanteOrigenId,
               `${d.serie}-${String(d.correlativo).padStart(8, '0')}`,
@@ -841,11 +848,15 @@ export class ComprobanteService {
         // Notas facturadas junto con otras (ComprobanteOrigenExtra).
         const extras = await this.prisma.comprobanteOrigenExtra.findMany({
           where: { origenId: { in: informalIds } },
-          select: { origenId: true, formal: { select: { serie: true, correlativo: true } } },
+          select: {
+            origenId: true,
+            formal: { select: { serie: true, correlativo: true, estadoEnvioSunat: true } },
+          },
         });
         for (const x of extras) {
-          consolidadas.add(x.origenId);
           conVentaViva.add(x.origenId);
+          if (!formalSigueVivo(x.formal.estadoEnvioSunat)) continue;
+          consolidadas.add(x.origenId);
           if (!convertidoMap.has(x.origenId)) {
             convertidoMap.set(x.origenId, `${x.formal.serie}-${String(x.formal.correlativo).padStart(8, '0')}`);
           }
@@ -1664,6 +1675,20 @@ export class ComprobanteService {
             'Emitir otro comprobante duplicaría la venta.',
         );
       }
+      // Ya se facturó junto con otras en un formal anulado o rechazado: ese
+      // vínculo sigue (es lo que impide reemitir el rechazado si la nota ya
+      // salió en otro) y una nota solo puede tener uno. Como principal o sola
+      // sí se puede volver a convertir.
+      const juntaAntes = await this.prisma.comprobanteOrigenExtra.findUnique({
+        where: { origenId: n.id },
+        select: { formal: { select: { serie: true, correlativo: true } } },
+      });
+      if (juntaAntes) {
+        throw new BadRequestException(
+          `${doc(n)} ya se facturó junto con otras en ${juntaAntes.formal.serie}-${juntaAntes.formal.correlativo}, ` +
+            'que no quedó vigente. Conviértela sola o elígela como la nota principal.',
+        );
+      }
       const salidas = await this.prisma.movimientoKardex.count({
         where: { comprobanteId: n.id, tipoMovimiento: 'SALIDA' },
       });
@@ -1699,8 +1724,11 @@ export class ComprobanteService {
     // Un formal anulado (nota de crédito por anulación) ya no contiene la
     // venta: la nota se puede volver a convertir. Sin esto no había cómo
     // corregir una boleta emitida con un dato errado (FRUTA PURA, 30-10).
+    // Uno RECHAZADO por SUNAT tampoco: su número se quemó y la venta quedó
+    // sin documento (IRBA, NV01-69 → B0A1-20, 12-12). Ver convertidos.ts.
     const directo = await this.prisma.comprobante.findFirst({
-      where: { comprobanteOrigenId: notaId, estadoEnvioSunat: { not: EstadoSunat.ANULADO } },
+      where: { comprobanteOrigenId: notaId, ...FORMAL_VIVO },
+      orderBy: { id: 'desc' },
       select: { serie: true, correlativo: true },
     });
     if (directo) return directo;
@@ -1708,7 +1736,7 @@ export class ComprobanteService {
       where: { origenId: notaId },
       select: { formal: { select: { serie: true, correlativo: true, estadoEnvioSunat: true } } },
     });
-    return extra?.formal && extra.formal.estadoEnvioSunat !== EstadoSunat.ANULADO
+    return extra?.formal && formalSigueVivo(extra.formal.estadoEnvioSunat)
       ? { serie: extra.formal.serie, correlativo: extra.formal.correlativo }
       : null;
   }
@@ -1728,16 +1756,17 @@ export class ComprobanteService {
   } | null> {
     const consolidada = await this.prisma.comprobanteOrigenExtra.findUnique({
       where: { origenId: notaId },
-      select: { origenId: true },
+      select: { formal: { select: { estadoEnvioSunat: true } } },
     });
-    if (consolidada) return null;
+    if (consolidada && formalSigueVivo(consolidada.formal?.estadoEnvioSunat)) return null;
     const [nota, formales] = await Promise.all([
       this.prisma.detalleComprobante.findMany({
         where: { comprobanteId: notaId },
         orderBy: { id: 'asc' },
       }),
+      // Los anulados y rechazados no cuentan: lo que llevaban vuelve a faltar.
       this.prisma.comprobante.findMany({
-        where: { comprobanteOrigenId: notaId, estadoEnvioSunat: { not: EstadoSunat.ANULADO } },
+        where: { comprobanteOrigenId: notaId, ...FORMAL_VIVO },
         orderBy: { id: 'asc' },
         select: {
           serie: true,
@@ -1889,11 +1918,13 @@ export class ComprobanteService {
    * las dos: mejor reintentar que duplicar una venta en SUNAT.
    */
   async hayOtraConversion(notaId: number, formalId: number): Promise<boolean> {
+    // La boleta rechazada que motivó volver a convertir no es "otra": sin
+    // esto la nueva se descartaba sola (ver convertidos.ts).
     const otra = await this.prisma.comprobante.findFirst({
       where: {
         comprobanteOrigenId: notaId,
         id: { not: formalId },
-        estadoEnvioSunat: { not: EstadoSunat.ANULADO },
+        ...FORMAL_VIVO,
       },
       select: { id: true },
     });
@@ -4037,6 +4068,23 @@ export class ComprobanteService {
     return { cobrado, stockFuera: await this.stockFueraDeNota(origenId, empresaId) };
   }
 
+  /**
+   * Boletas/facturas RECHAZADAS de esta nota que todavía tienen stock fuera.
+   * Solo pasa con una nota de pedido que no descontó: la boleta descontó al
+   * emitirse y el rechazo no lo devuelve. Las anuladas ya lo devolvieron.
+   */
+  private async rechazadosConStockDeNota(notaId: number, empresaId: number): Promise<number[]> {
+    const rechazados = await this.prisma.comprobante.findMany({
+      where: { comprobanteOrigenId: notaId, empresaId, estadoEnvioSunat: EstadoSunat.RECHAZADO },
+      select: { id: true },
+    });
+    const conStock: number[] = [];
+    for (const r of rechazados) {
+      if ((await this.stockFueraDeNota(r.id, empresaId)) > 0) conStock.push(r.id);
+    }
+    return conStock;
+  }
+
   async stockFueraDeNota(notaId: number, empresaId: number): Promise<number> {
     const salidas = await this.prisma.movimientoKardex.findMany({
       where: { comprobanteId: notaId, empresaId, tipoMovimiento: 'SALIDA' },
@@ -4498,6 +4546,8 @@ export class ComprobanteService {
     // ¿El comprobante origen ya movió stock? Se determina por la existencia de un
     // movimiento de kardex SALIDA asociado — robusto incluso para NPs antiguas.
     let origenYaDescontoStock = false;
+    // Boletas rechazadas de la misma nota cuyas salidas de stock pasan a esta.
+    let stockDeRechazados: number[] = [];
     // ¿Cuánta plata del origen YA entró a caja? La conversión no cobra de nuevo:
     // solo emite el documento formal de una venta ya cobrada.
     let montoYaCobradoEnOrigen = 0;
@@ -4590,6 +4640,16 @@ export class ComprobanteService {
       origenYaDescontoStock =
         (await this.stockFueraDeNota(Number(comprobanteOrigenId), empresaId)) > 0 ||
         arrastre.stockFuera > 0;
+      // Nota de pedido que no descontó y cuya boleta fue RECHAZADA: el stock
+      // salió con esa boleta y sigue fuera (el rechazo no lo devuelve). La
+      // nueva no lo descuenta de nuevo; se queda con esas salidas (ver abajo).
+      if (!origenYaDescontoStock) {
+        stockDeRechazados = await this.rechazadosConStockDeNota(
+          Number(comprobanteOrigenId),
+          empresaId,
+        );
+        origenYaDescontoStock = stockDeRechazados.length > 0;
+      }
 
       const pagosOrigen = await this.prisma.pago.aggregate({
         where: { comprobanteId: Number(comprobanteOrigenId) },
@@ -5082,6 +5142,16 @@ export class ComprobanteService {
     // Emisión directa o conversión de una NP que no descontó ⇒ se descuenta aquí.
     // Conversión de un informal que ya descontó (NV/TICKET/NP con descuento) ⇒ no.
     // En importación, solo si afectarStock !== false.
+    // Las salidas de la boleta rechazada pasan a esta, que es ahora la venta:
+    // anular esta devuelve el stock, y anular o descartar la rechazada ya no
+    // lo devuelve dos veces (revertirStock busca las salidas por comprobante).
+    if (stockDeRechazados.length > 0) {
+      await this.prisma.movimientoKardex.updateMany({
+        where: { comprobanteId: { in: stockDeRechazados }, empresaId },
+        data: { comprobanteId: comprobante.id },
+      });
+    }
+
     if (!origenYaDescontoStock && (!importado || afectarStockImport)) {
       await this.ajustarStock(detalleFinal, {
         empresaId,
@@ -5613,7 +5683,78 @@ export class ComprobanteService {
           `Un comprobante aceptado por SUNAT se corrige con una nota de crédito.`,
       );
     }
+    await this.exigirNotaSinOtroFormal(comp);
     return comp;
+  }
+
+  /**
+   * Un formal RECHAZADO libera su nota (ver convertidos.ts): la nota se vuelve
+   * a convertir en otro número. Reemitir después el rechazado dejaría dos
+   * boletas aceptadas por la misma venta. Se rechaza si lo que lleva ya salió
+   * en otro formal vigente de la misma nota; si la nota se convirtió en parte
+   * y lo suyo sigue pendiente, se puede reemitir.
+   */
+  private async exigirNotaSinOtroFormal(comp: { id: number; tipoDoc: string }) {
+    const formal = await this.prisma.comprobante.findUnique({
+      where: { id: comp.id },
+      select: {
+        comprobanteOrigenId: true,
+        detalles: { select: { productoId: true, descripcion: true, cantidad: true } },
+        origenesExtra: { select: { origenId: true } },
+      },
+    });
+    if (!formal) return;
+    const notaIds = [
+      ...(formal.comprobanteOrigenId != null ? [formal.comprobanteOrigenId] : []),
+      ...(formal.origenesExtra ?? []).map((x) => x.origenId),
+    ];
+    const nombre = comp.tipoDoc === '01' ? 'esta factura rechazada' : 'esta boleta rechazada';
+    for (const notaId of notaIds) {
+      const [nota, otros, junta] = await Promise.all([
+        this.prisma.comprobante.findUnique({
+          where: { id: notaId },
+          select: { serie: true, correlativo: true, detalles: { orderBy: { id: 'asc' } } },
+        }),
+        this.prisma.comprobante.findMany({
+          where: { comprobanteOrigenId: notaId, id: { not: comp.id }, ...FORMAL_VIVO },
+          orderBy: { id: 'asc' },
+          select: {
+            serie: true,
+            correlativo: true,
+            detalles: { select: { productoId: true, descripcion: true, cantidad: true } },
+          },
+        }),
+        this.prisma.comprobanteOrigenExtra.findUnique({
+          where: { origenId: notaId },
+          select: { formalId: true, formal: { select: { serie: true, correlativo: true, estadoEnvioSunat: true } } },
+        }),
+      ]);
+      if (!nota) continue;
+      const doc = (c: { serie: string; correlativo: number }) => `${c.serie}-${c.correlativo}`;
+      const enOtro =
+        junta && junta.formalId !== comp.id && formalSigueVivo(junta.formal.estadoEnvioSunat)
+          ? junta.formal
+          : null;
+      // Si el rechazado la facturó junto con otras, la nota iba entera: con
+      // cualquier otro formal vigente ya salió. Si la apunta directo, solo
+      // choca lo que se pase de lo que todavía falta convertir.
+      let choca: { serie: string; correlativo: number } | null = enOtro;
+      if (!choca && otros.length > 0) {
+        const esPrincipal = formal.comprobanteOrigenId === notaId;
+        const pendientes = lineasPorConvertir(
+          nota.detalles,
+          otros.flatMap((o) => o.detalles),
+        );
+        if (!esPrincipal || excesosSobreSaldo(pendientes, formal.detalles).length > 0) {
+          choca = otros[otros.length - 1];
+        }
+      }
+      if (choca) {
+        throw new BadRequestException(
+          `La nota ${doc(nota)} ya se volvió a emitir en ${doc(choca)}; ${nombre} no se reemite.`,
+        );
+      }
+    }
   }
 
   async conciliarComprobante(id: number, empresaId: number) {

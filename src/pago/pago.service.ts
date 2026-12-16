@@ -10,6 +10,7 @@ import { resolverCuentaVinculada } from '../common/utils/cuenta-vinculada.util';
 import { exigirDeLaEmpresa } from '../common/utils/pertenece-a-empresa';
 import { resolverFechaPago } from '../compras/fecha-pago';
 import { exigirOperacionLibre } from './nro-operacion-unico';
+import { FORMAL_VIVO, formalSigueVivo } from '../comprobante/convertidos';
 
 
 // Saldo en céntimos exactos. Restar 300 + 300 + 12.30 de 612.30 en coma
@@ -224,12 +225,15 @@ export class PagoService {
     }
   }
 
-  /** El formal no anulado en que terminó una nota (ver convertidos.ts), o null. */
+  /**
+   * El formal vigente (ni anulado ni rechazado por SUNAT) en que terminó una
+   * nota (ver convertidos.ts), o null.
+   */
   private async formalVigenteDeNota(
     notaId: number,
   ): Promise<{ serie: string; correlativo: number } | null> {
     const directo = await this.prisma.comprobante.findFirst({
-      where: { comprobanteOrigenId: notaId, estadoEnvioSunat: { not: 'ANULADO' } },
+      where: { comprobanteOrigenId: notaId, ...FORMAL_VIVO },
       select: { serie: true, correlativo: true },
     });
     if (directo) return directo;
@@ -237,7 +241,7 @@ export class PagoService {
       where: { origenId: notaId },
       select: { formal: { select: { serie: true, correlativo: true, estadoEnvioSunat: true } } },
     });
-    return extra?.formal && extra.formal.estadoEnvioSunat !== 'ANULADO'
+    return extra?.formal && formalSigueVivo(extra.formal.estadoEnvioSunat)
       ? { serie: extra.formal.serie, correlativo: extra.formal.correlativo }
       : null;
   }
