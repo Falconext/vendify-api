@@ -362,9 +362,18 @@ export class ResellerService {
     return { cobrado: false, monto, yaEstaba: false };
   }
 
-  // Días a extender el vencimiento según el ciclo.
+  // Días de un ciclo, solo para prorratear cobros (cambio de plan).
   private getCicloDias(ciclo: string): number {
     return String(ciclo).toUpperCase() === 'ANUAL' ? 365 : 30;
+  }
+
+  // Extiende el vencimiento un ciclo de calendario (1 o 12 meses) conservando
+  // el día: 20/12 -> 20/01, no 19/01 como al sumar 30 días.
+  private extenderCiclo(fecha: Date, ciclo: string): Date {
+    return sumarMeses(
+      fecha,
+      String(ciclo).toUpperCase() === 'ANUAL' ? 12 : 1,
+    );
   }
 
   // Mismo criterio que el frontend (Clientes.tsx): el plan "X ANUAL" es la
@@ -402,10 +411,7 @@ export class ResellerService {
     fechaExpiracion: Date;
   } {
     const fechaActivacion = new Date();
-    const fechaExpiracion = new Date(fechaActivacion);
-    fechaExpiracion.setDate(
-      fechaExpiracion.getDate() + this.getCicloDias(ciclo),
-    );
+    const fechaExpiracion = this.extenderCiclo(fechaActivacion, ciclo);
     return { fechaActivacion, fechaExpiracion };
   }
 
@@ -1611,11 +1617,7 @@ export class ResellerService {
             rubroId: data.rubroId ? Number(data.rubroId) : null,
             usaCodigoBarrasManual: Boolean(data.usaCodigoBarrasManual),
             fechaActivacion: new Date(),
-            fechaExpiracion: new Date(
-              new Date().setDate(
-                new Date().getDate() + this.getCicloDias(ciclo),
-              ),
-            ), // +30 (mensual) o +365 (anual)
+            fechaExpiracion: this.extenderCiclo(new Date(), ciclo), // +1 mes (mensual) o +12 (anual)
             cicloFacturacion: ciclo,
             planId: plan.id,
             resellerId: resellerId,
@@ -2223,10 +2225,7 @@ export class ResellerService {
           empresa.fechaExpiracion > now
             ? new Date(empresa.fechaExpiracion)
             : new Date(now);
-        const nuevaFechaExpiracion = new Date(base);
-        nuevaFechaExpiracion.setDate(
-          nuevaFechaExpiracion.getDate() + this.getCicloDias(ciclo),
-        );
+        const nuevaFechaExpiracion = this.extenderCiclo(base, ciclo);
 
         await tx.empresa.update({
           where: { id: empresa.id },
