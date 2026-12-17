@@ -318,6 +318,35 @@ describe('ResellerService - seguridad de cobros', () => {
     expect(res.ok).toBe(true);
   });
 
+  it('#5c la renovación mensual suma un mes de calendario, no 30 días', async () => {
+    jest
+      .spyOn(service as any, 'notifyResellerUsers')
+      .mockResolvedValue(undefined);
+
+    const vence = new Date();
+    vence.setFullYear(vence.getFullYear() + 1, 11, 20); // 20/12 del próximo año
+    prismaMock.empresa.findFirst.mockResolvedValue({
+      id: 10,
+      razonSocial: 'Cliente SAC',
+      usaDemo: false,
+      fechaExpiracion: vence,
+      cicloFacturacion: 'MENSUAL',
+      plan: { id: 1, nombre: 'Negocio', costo: 30 },
+    });
+    prismaMock.reseller.findUnique.mockResolvedValue({
+      id: 5,
+      saldo: 100,
+      porcentajeDescuento: 20,
+    });
+    prismaMock.empresa.count.mockResolvedValue(0);
+    txMock.reseller.updateMany.mockResolvedValue({ count: 1 });
+
+    const res: any = await service.renovarCliente(5, 10);
+
+    expect(res.nuevaFechaExpiracion.getMonth()).toBe(0);
+    expect(res.nuevaFechaExpiracion.getDate()).toBe(20);
+  });
+
   it('#5b la renovación manual NO cobra si el saldo no alcanza', async () => {
     jest
       .spyOn(service as any, 'notifyResellerUsers')
