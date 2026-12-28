@@ -8,6 +8,13 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
+/**
+ * El almacén se comparte con Krezka y otros sistemas, que arman la misma ruta
+ * (`comprobantes/empresa-N/...`) con números de empresa que se repiten: sin
+ * carpeta propia, la boleta de una empresa reemplaza la de otra.
+ */
+const CARPETA_COMPROBANTES = 'vendify/';
+
 @Injectable()
 export class S3Service implements OnModuleInit {
   private readonly logger = new Logger(S3Service.name);
@@ -81,6 +88,8 @@ export class S3Service implements OnModuleInit {
     if (!this.isEnabled()) {
       throw new Error('S3 no está configurado');
     }
+
+    if (key.startsWith('comprobantes/')) key = CARPETA_COMPROBANTES + key;
 
     try {
       const command = new PutObjectCommand({
